@@ -557,176 +557,6 @@
       }
     },
     {
-      "name": "account_registration_legal_receipt_v1",
-      "applied_version": "20261008065750",
-      "state": "applied",
-      "ledger_source_relation": "exact",
-      "source": {
-        "repository": "ordaxsystems/ordax-platform",
-        "path": "control-plane/supabase/applied-ledger/20261008065750_account_registration_legal_receipt_v1.sql",
-        "blob_sha": "01df99bb026ecb93317d4ee8da121ea6a1b9f8f7"
-      },
-      "recovered_from": {
-        "kind": "supabase_applied_ledger_statement",
-        "relation": "supabase_migrations.schema_migrations",
-        "observed_at": "2026-10-30",
-        "statement_md5": "8b8fccd56e4f808856311723062e8be0"
-      }
-    },
-    {
-      "name": "account_registration_policy_projection_v1",
-      "applied_version": "20261008065754",
-      "state": "applied",
-      "ledger_source_relation": "exact",
-      "source": {
-        "repository": "ordaxsystems/ordax-platform",
-        "path": "control-plane/supabase/applied-ledger/20261008065754_account_registration_policy_projection_v1.sql",
-        "blob_sha": "5658a6115f1bf0cde30b0fbcc718eb12acb6e6de"
-      },
-      "recovered_from": {
-        "kind": "supabase_applied_ledger_statement",
-        "relation": "supabase_migrations.schema_migrations",
-        "observed_at": "2026-10-30",
-        "statement_md5": "8c2411aeda911473fd93a31764781eeb"
-      }
-    },
-    {
-      "name": "account_registration_legal_fk_indexes_v1",
-      "applied_version": "20261008065758",
-      "state": "applied",
-      "ledger_source_relation": "exact",
-      "source": {
-        "repository": "ordaxsystems/ordax-platform",
-        "path": "control-plane/supabase/applied-ledger/20261008065758_account_registration_legal_fk_indexes_v1.sql",
-        "blob_sha": "3d87407041811d817781833c1c725033c9f60241"
-      },
-      "recovered_from": {
-        "kind": "supabase_applied_ledger_statement",
-        "relation": "supabase_migrations.schema_migrations",
-        "observed_at": "2026-10-30",
-        "statement_md5": "41027681ca92ba5b457f075db41c6b98"
-      }
-    },
-    {
-      "name": "public_login_legal_receipt_guard_v1",
-      "applied_version": "20261008065929",
-      "state": "applied",
-      "ledger_source_relation": "exact",
-      "source": {
-        "repository": "ordaxsystems/ordax-platform",
-        "path": "control-plane/supabase/applied-ledger/20261008065929_public_login_legal_receipt_guard_v1.sql",
-        "blob_sha": "db990138773b900a27e8d79c505fb0cb552c0eb5"
-      },
-      "recovered_from": {
-        "kind": "supabase_applied_ledger_statement",
-        "relation": "supabase_migrations.schema_migrations",
-        "observed_at": "2026-10-30",
-        "statement_md5": "8799b239ceb1d58c49b4929757d33909"
-      }
-    },
-    {
-      "name": "account_legal_policy_activation_v1",
-      "applied_version": "20261008065933",
-      "state": "applied",
-      "ledger_source_relation": "exact",
-      "source": {
-        "repository": "ordaxsystems/ordax-platform",
-        "path": "control-plane/supabase/applied-ledger/20261008065933_account_legal_policy_activation_v1.sql",
-        "blob_sha": "148990865635f42aeaac8448061245252b757114"
-      },
-      "recovered_from": {
-        "kind": "supabase_applied_ledger_statement",
-        "relation": "supabase_migrations.schema_migrations",
-        "observed_at": "2026-10-30",
-        "statement_md5": "e6566ac0ee9fcfa7fd6cc8f9ad477c34"
-      }
-    },
-    {
-      "name": "account_registration_intent_email_validation_v2",
-      "applied_version": "20261008070410",
-      "state": "applied",
-      "ledger_source_relation": "exact",
-      "source": {
-        "repository": "ordaxsystems/ordax-platform",
-        "path": "control-plane/supabase/applied-ledger/20261008070410_account_registration_intent_email_validation_v2.sql",
-        "blob_sha": "0517a895dfbfb1de780ec7f009e2054fc5692a3a"
-      },
-      "recovered_from": {
-        "kind": "supabase_applied_ledger_statement",
-        "relation": "supabase_migrations.schema_migrations",
-        "observed_at": "2026-10-30",
-        "statement_md5": "129cb15cf02bd9ec70dd524801836632"
-      }
-    },
-    {
-      "name": "public_auth_rate_limit_v1",
-      "applied_version": "20261008071405",
-      "state": "applied",
-      "ledger_source_relation": "exact",
-      "source": {
-        "repository": "ordaxsystems/ordax-platform",
-        "path": "control-plane/supabase/applied-ledger/20261008071405_public_auth_rate_limit_v1.sql",
-        "blob_sha": "25002e16109aad2093e3ebf0393b0f011295edad"
-      },
-      "recovered_from": {
-        "kind": "supabase_applied_ledger_statement",
-        "relation": "supabase_migrations.schema_migrations",
-        "observed_at": "2026-10-30",
-        "statement_md5": "9e83acb0091b0001b7ec27e3bfbee6ab"
-      }
-    },
-    {
-      "name": "account_legacy_legal_quarantine_v1",
-      "applied_version": "20261008071410",
-      "state": "applied",
-      "ledger_source_relation": "exact",
-      "source": {
-        "repository": "ordaxsystems/ordax-platform",
-        "path": "control-plane/supabase/applied-ledger/20261008071410_account_legacy_legal_quarantine_v1.sql",
-        "blob_sha": "2c6b02ea198c5580b13490ac7bf780cfd43dc543"
-      },
-      "recovered_from": {
-        "kind": "supabase_applied_ledger_statement",
-        "relation": "supabase_migrations.schema_migrations",
-        "observed_at": "2026-10-30",
-        "statement_md5": "4f9b14091348ae98d2813095e0540c94"
-      }
-    },
-    {
-      "name": "account_sync_export_destination_atomic_v1",
-      "applied_version": "20261008080635",
-      "state": "applied",
-      "ledger_source_relation": "exact",
-      "source": {
-        "repository": "ordaxsystems/ordax-platform",
-        "path": "control-plane/supabase/applied-ledger/20261008080635_account_sync_export_destination_atomic_v1.sql",
-        "blob_sha": "3ff94a0b2af486c43c67fed2e811620dc62ba958"
-      },
-      "recovered_from": {
-        "kind": "supabase_applied_ledger_statement",
-        "relation": "supabase_migrations.schema_migrations",
-        "observed_at": "2026-10-30",
-        "statement_md5": "ad77a03bb18ea1f765e3a48e8bbbd6ff"
-      }
-    },
-    {
-      "name": "sync_request_subject_bridge_v1",
-      "applied_version": "20261008081516",
-      "state": "applied",
-      "ledger_source_relation": "exact",
-      "source": {
-        "repository": "ordaxsystems/ordax-platform",
-        "path": "control-plane/supabase/applied-ledger/20261008081516_sync_request_subject_bridge_v1.sql",
-        "blob_sha": "fc31d6c5ec08b0d766dea4775531820954771320"
-      },
-      "recovered_from": {
-        "kind": "supabase_applied_ledger_statement",
-        "relation": "supabase_migrations.schema_migrations",
-        "observed_at": "2026-10-30",
-        "statement_md5": "51e69e7b21374468aece28cae91f87ff"
-      }
-    },
-    {
       "name": "20261015133000_central_device_attested_session_v1",
       "applied_version": "20261015062329",
       "state": "applied",
@@ -735,6 +565,23 @@
         "repository": "ordaxsystems/ordax-platform",
         "path": "control-plane/supabase/migrations/20261015133000_central_device_attested_session_v1.sql",
         "blob_sha": "4f3ecfd7ca89baeb3f8605a17241b9679c0b0088"
+      }
+    },
+    {
+      "name": "20261015153000_space_semantics_v1",
+      "applied_version": "20261015203102",
+      "state": "applied",
+      "ledger_source_relation": "exact",
+      "source": {
+        "repository": "ordaxsystems/ordax-platform",
+        "path": "control-plane/supabase/applied-ledger/20261015203102_20261015153000_space_semantics_v1.sql",
+        "blob_sha": "9b842f2a92801e7363748f78d1eff44aaa2cc210"
+      },
+      "recovered_from": {
+        "kind": "supabase_applied_ledger_statement",
+        "relation": "supabase_migrations.schema_migrations",
+        "observed_at": "2026-10-30",
+        "statement_md5": "6e679664a7234ff6b1dc902573393edc"
       }
     },
     {
@@ -762,23 +609,6 @@
       "ledger_name": "product_mcp_target_discovery_auto_v1"
     },
     {
-      "name": "20261015153000_space_semantics_v1",
-      "applied_version": "20261015203102",
-      "state": "applied",
-      "ledger_source_relation": "exact",
-      "source": {
-        "repository": "ordaxsystems/ordax-platform",
-        "path": "control-plane/supabase/applied-ledger/20261015203102_20261015153000_space_semantics_v1.sql",
-        "blob_sha": "9b842f2a92801e7363748f78d1eff44aaa2cc210"
-      },
-      "recovered_from": {
-        "kind": "supabase_applied_ledger_statement",
-        "relation": "supabase_migrations.schema_migrations",
-        "observed_at": "2026-10-30",
-        "statement_md5": "6e679664a7234ff6b1dc902573393edc"
-      }
-    },
-    {
       "name": "20261015195800_space_semantics_write_guard_v1",
       "applied_version": "20261015231940",
       "state": "applied",
@@ -793,57 +623,6 @@
         "relation": "supabase_migrations.schema_migrations",
         "observed_at": "2026-10-30",
         "statement_md5": "8d129ad2f0b62837e326a4a4f9b8818c"
-      }
-    },
-    {
-      "name": "space_creation_authority_v1",
-      "applied_version": "20261016015610",
-      "state": "applied",
-      "ledger_source_relation": "exact",
-      "source": {
-        "repository": "ordaxsystems/ordax-platform",
-        "path": "control-plane/supabase/applied-ledger/20261016015610_space_creation_authority_v1.sql",
-        "blob_sha": "991d99e1aab9df0d3d35854a53117e3f85261359"
-      },
-      "recovered_from": {
-        "kind": "supabase_applied_ledger_statement",
-        "relation": "supabase_migrations.schema_migrations",
-        "observed_at": "2026-10-30",
-        "statement_md5": "76de62674de156ac7ba7c0d7ab082ddb"
-      }
-    },
-    {
-      "name": "space_active_quota_guard_v1",
-      "applied_version": "20261016035015",
-      "state": "applied",
-      "ledger_source_relation": "exact",
-      "source": {
-        "repository": "ordaxsystems/ordax-platform",
-        "path": "control-plane/supabase/applied-ledger/20261016035015_space_active_quota_guard_v1.sql",
-        "blob_sha": "563ac83161d3c3b6ce6f6e59b4a4dea42adde511"
-      },
-      "recovered_from": {
-        "kind": "supabase_applied_ledger_statement",
-        "relation": "supabase_migrations.schema_migrations",
-        "observed_at": "2026-10-30",
-        "statement_md5": "6b6bb8c5e37fdcd64c9f41055d13b573"
-      }
-    },
-    {
-      "name": "remove_legacy_space_actor_authority_v1",
-      "applied_version": "20261016035553",
-      "state": "applied",
-      "ledger_source_relation": "exact",
-      "source": {
-        "repository": "ordaxsystems/ordax-platform",
-        "path": "control-plane/supabase/applied-ledger/20261016035553_remove_legacy_space_actor_authority_v1.sql",
-        "blob_sha": "5c6c1c44a109fadf40f6b62dfd25d592cb6d1c72"
-      },
-      "recovered_from": {
-        "kind": "supabase_applied_ledger_statement",
-        "relation": "supabase_migrations.schema_migrations",
-        "observed_at": "2026-10-30",
-        "statement_md5": "67f7dc8200828d030f822e19fb58a1a5"
       }
     },
     {
@@ -881,23 +660,6 @@
         "blob_sha": "7e46b641180b5b3c1fc5a40d14ae825856c1431b"
       },
       "ledger_name": "owner_mcp_grant_authority_v1"
-    },
-    {
-      "name": "product_artifact_authority_v1",
-      "applied_version": "20261016064536",
-      "state": "applied",
-      "ledger_source_relation": "exact",
-      "source": {
-        "repository": "ordaxsystems/ordax-platform",
-        "path": "control-plane/supabase/applied-ledger/20261016064536_product_artifact_authority_v1.sql",
-        "blob_sha": "f514db00a3764c85b4e14a9f703d396652756178"
-      },
-      "recovered_from": {
-        "kind": "supabase_applied_ledger_statement",
-        "relation": "supabase_migrations.schema_migrations",
-        "observed_at": "2026-10-30",
-        "statement_md5": "e91acb9c8d4a9f436415303ed6ce11ba"
-      }
     },
     {
       "name": "20261016113000_product_action_runtime_provenance_v1",
@@ -1581,6 +1343,256 @@
         "blob_sha": "5abeb8b34f526ea0e77fb99370f7eb444228d7f1"
       },
       "ledger_name": "project_local_service_read_capability_v1"
+    },
+    {
+      "name": "20261129235500_product_mcp_oauth_confidential_discovery_v1",
+      "applied_version": "20261130030101",
+      "state": "applied",
+      "ledger_source_relation": "exact",
+      "source": {
+        "repository": "ordaxsystems/ordax-platform",
+        "path": "control-plane/supabase/migrations/20261129235500_product_mcp_oauth_confidential_discovery_v1.sql",
+        "blob_sha": "997dffa7d9930b7b8a4959b5e632850464baa873"
+      },
+      "ledger_name": "product_mcp_oauth_confidential_discovery_v1"
+    },
+    {
+      "name": "account_legacy_legal_quarantine_v1",
+      "applied_version": "20261008071410",
+      "state": "applied",
+      "ledger_source_relation": "exact",
+      "source": {
+        "repository": "ordaxsystems/ordax-platform",
+        "path": "control-plane/supabase/applied-ledger/20261008071410_account_legacy_legal_quarantine_v1.sql",
+        "blob_sha": "2c6b02ea198c5580b13490ac7bf780cfd43dc543"
+      },
+      "recovered_from": {
+        "kind": "supabase_applied_ledger_statement",
+        "relation": "supabase_migrations.schema_migrations",
+        "observed_at": "2026-10-30",
+        "statement_md5": "4f9b14091348ae98d2813095e0540c94"
+      }
+    },
+    {
+      "name": "account_legal_policy_activation_v1",
+      "applied_version": "20261008065933",
+      "state": "applied",
+      "ledger_source_relation": "exact",
+      "source": {
+        "repository": "ordaxsystems/ordax-platform",
+        "path": "control-plane/supabase/applied-ledger/20261008065933_account_legal_policy_activation_v1.sql",
+        "blob_sha": "148990865635f42aeaac8448061245252b757114"
+      },
+      "recovered_from": {
+        "kind": "supabase_applied_ledger_statement",
+        "relation": "supabase_migrations.schema_migrations",
+        "observed_at": "2026-10-30",
+        "statement_md5": "e6566ac0ee9fcfa7fd6cc8f9ad477c34"
+      }
+    },
+    {
+      "name": "account_registration_intent_email_validation_v2",
+      "applied_version": "20261008070410",
+      "state": "applied",
+      "ledger_source_relation": "exact",
+      "source": {
+        "repository": "ordaxsystems/ordax-platform",
+        "path": "control-plane/supabase/applied-ledger/20261008070410_account_registration_intent_email_validation_v2.sql",
+        "blob_sha": "0517a895dfbfb1de780ec7f009e2054fc5692a3a"
+      },
+      "recovered_from": {
+        "kind": "supabase_applied_ledger_statement",
+        "relation": "supabase_migrations.schema_migrations",
+        "observed_at": "2026-10-30",
+        "statement_md5": "129cb15cf02bd9ec70dd524801836632"
+      }
+    },
+    {
+      "name": "account_registration_legal_fk_indexes_v1",
+      "applied_version": "20261008065758",
+      "state": "applied",
+      "ledger_source_relation": "exact",
+      "source": {
+        "repository": "ordaxsystems/ordax-platform",
+        "path": "control-plane/supabase/applied-ledger/20261008065758_account_registration_legal_fk_indexes_v1.sql",
+        "blob_sha": "3d87407041811d817781833c1c725033c9f60241"
+      },
+      "recovered_from": {
+        "kind": "supabase_applied_ledger_statement",
+        "relation": "supabase_migrations.schema_migrations",
+        "observed_at": "2026-10-30",
+        "statement_md5": "41027681ca92ba5b457f075db41c6b98"
+      }
+    },
+    {
+      "name": "account_registration_legal_receipt_v1",
+      "applied_version": "20261008065750",
+      "state": "applied",
+      "ledger_source_relation": "exact",
+      "source": {
+        "repository": "ordaxsystems/ordax-platform",
+        "path": "control-plane/supabase/applied-ledger/20261008065750_account_registration_legal_receipt_v1.sql",
+        "blob_sha": "01df99bb026ecb93317d4ee8da121ea6a1b9f8f7"
+      },
+      "recovered_from": {
+        "kind": "supabase_applied_ledger_statement",
+        "relation": "supabase_migrations.schema_migrations",
+        "observed_at": "2026-10-30",
+        "statement_md5": "8b8fccd56e4f808856311723062e8be0"
+      }
+    },
+    {
+      "name": "account_registration_policy_projection_v1",
+      "applied_version": "20261008065754",
+      "state": "applied",
+      "ledger_source_relation": "exact",
+      "source": {
+        "repository": "ordaxsystems/ordax-platform",
+        "path": "control-plane/supabase/applied-ledger/20261008065754_account_registration_policy_projection_v1.sql",
+        "blob_sha": "5658a6115f1bf0cde30b0fbcc718eb12acb6e6de"
+      },
+      "recovered_from": {
+        "kind": "supabase_applied_ledger_statement",
+        "relation": "supabase_migrations.schema_migrations",
+        "observed_at": "2026-10-30",
+        "statement_md5": "8c2411aeda911473fd93a31764781eeb"
+      }
+    },
+    {
+      "name": "account_sync_export_destination_atomic_v1",
+      "applied_version": "20261008080635",
+      "state": "applied",
+      "ledger_source_relation": "exact",
+      "source": {
+        "repository": "ordaxsystems/ordax-platform",
+        "path": "control-plane/supabase/applied-ledger/20261008080635_account_sync_export_destination_atomic_v1.sql",
+        "blob_sha": "3ff94a0b2af486c43c67fed2e811620dc62ba958"
+      },
+      "recovered_from": {
+        "kind": "supabase_applied_ledger_statement",
+        "relation": "supabase_migrations.schema_migrations",
+        "observed_at": "2026-10-30",
+        "statement_md5": "ad77a03bb18ea1f765e3a48e8bbbd6ff"
+      }
+    },
+    {
+      "name": "product_artifact_authority_v1",
+      "applied_version": "20261016064536",
+      "state": "applied",
+      "ledger_source_relation": "exact",
+      "source": {
+        "repository": "ordaxsystems/ordax-platform",
+        "path": "control-plane/supabase/applied-ledger/20261016064536_product_artifact_authority_v1.sql",
+        "blob_sha": "f514db00a3764c85b4e14a9f703d396652756178"
+      },
+      "recovered_from": {
+        "kind": "supabase_applied_ledger_statement",
+        "relation": "supabase_migrations.schema_migrations",
+        "observed_at": "2026-10-30",
+        "statement_md5": "e91acb9c8d4a9f436415303ed6ce11ba"
+      }
+    },
+    {
+      "name": "public_auth_rate_limit_v1",
+      "applied_version": "20261008071405",
+      "state": "applied",
+      "ledger_source_relation": "exact",
+      "source": {
+        "repository": "ordaxsystems/ordax-platform",
+        "path": "control-plane/supabase/applied-ledger/20261008071405_public_auth_rate_limit_v1.sql",
+        "blob_sha": "25002e16109aad2093e3ebf0393b0f011295edad"
+      },
+      "recovered_from": {
+        "kind": "supabase_applied_ledger_statement",
+        "relation": "supabase_migrations.schema_migrations",
+        "observed_at": "2026-10-30",
+        "statement_md5": "9e83acb0091b0001b7ec27e3bfbee6ab"
+      }
+    },
+    {
+      "name": "public_login_legal_receipt_guard_v1",
+      "applied_version": "20261008065929",
+      "state": "applied",
+      "ledger_source_relation": "exact",
+      "source": {
+        "repository": "ordaxsystems/ordax-platform",
+        "path": "control-plane/supabase/applied-ledger/20261008065929_public_login_legal_receipt_guard_v1.sql",
+        "blob_sha": "db990138773b900a27e8d79c505fb0cb552c0eb5"
+      },
+      "recovered_from": {
+        "kind": "supabase_applied_ledger_statement",
+        "relation": "supabase_migrations.schema_migrations",
+        "observed_at": "2026-10-30",
+        "statement_md5": "8799b239ceb1d58c49b4929757d33909"
+      }
+    },
+    {
+      "name": "remove_legacy_space_actor_authority_v1",
+      "applied_version": "20261016035553",
+      "state": "applied",
+      "ledger_source_relation": "exact",
+      "source": {
+        "repository": "ordaxsystems/ordax-platform",
+        "path": "control-plane/supabase/applied-ledger/20261016035553_remove_legacy_space_actor_authority_v1.sql",
+        "blob_sha": "5c6c1c44a109fadf40f6b62dfd25d592cb6d1c72"
+      },
+      "recovered_from": {
+        "kind": "supabase_applied_ledger_statement",
+        "relation": "supabase_migrations.schema_migrations",
+        "observed_at": "2026-10-30",
+        "statement_md5": "67f7dc8200828d030f822e19fb58a1a5"
+      }
+    },
+    {
+      "name": "space_active_quota_guard_v1",
+      "applied_version": "20261016035015",
+      "state": "applied",
+      "ledger_source_relation": "exact",
+      "source": {
+        "repository": "ordaxsystems/ordax-platform",
+        "path": "control-plane/supabase/applied-ledger/20261016035015_space_active_quota_guard_v1.sql",
+        "blob_sha": "563ac83161d3c3b6ce6f6e59b4a4dea42adde511"
+      },
+      "recovered_from": {
+        "kind": "supabase_applied_ledger_statement",
+        "relation": "supabase_migrations.schema_migrations",
+        "observed_at": "2026-10-30",
+        "statement_md5": "6b6bb8c5e37fdcd64c9f41055d13b573"
+      }
+    },
+    {
+      "name": "space_creation_authority_v1",
+      "applied_version": "20261016015610",
+      "state": "applied",
+      "ledger_source_relation": "exact",
+      "source": {
+        "repository": "ordaxsystems/ordax-platform",
+        "path": "control-plane/supabase/applied-ledger/20261016015610_space_creation_authority_v1.sql",
+        "blob_sha": "991d99e1aab9df0d3d35854a53117e3f85261359"
+      },
+      "recovered_from": {
+        "kind": "supabase_applied_ledger_statement",
+        "relation": "supabase_migrations.schema_migrations",
+        "observed_at": "2026-10-30",
+        "statement_md5": "76de62674de156ac7ba7c0d7ab082ddb"
+      }
+    },
+    {
+      "name": "sync_request_subject_bridge_v1",
+      "applied_version": "20261008081516",
+      "state": "applied",
+      "ledger_source_relation": "exact",
+      "source": {
+        "repository": "ordaxsystems/ordax-platform",
+        "path": "control-plane/supabase/applied-ledger/20261008081516_sync_request_subject_bridge_v1.sql",
+        "blob_sha": "fc31d6c5ec08b0d766dea4775531820954771320"
+      },
+      "recovered_from": {
+        "kind": "supabase_applied_ledger_statement",
+        "relation": "supabase_migrations.schema_migrations",
+        "observed_at": "2026-10-30",
+        "statement_md5": "51e69e7b21374468aece28cae91f87ff"
+      }
     }
   ]
 }
