@@ -121,7 +121,7 @@ function validAttestedDevice(value: AttestedMcpDevice | null): value is Attested
 
 function requiredProfile(action: string): string | null {
   if (COMPUTER_DEVICE_ACTIONS.has(action)) return FULL_COMPUTER_CONTROL_MODE;
-  if (DEVICE_BLENDER_ACTIONS.has(action)) return "device-blender-control";
+  if (DEVICE_BLENDER_ACTIONS.has(action)) return FULL_COMPUTER_CONTROL_MODE;
   if (USB_MEDIA_DEVICE_ACTIONS.has(action)) return "usb-media-read";
   if (action === "forge.app_read") return "forge-app-read";
   if (action === "ordax.surface.status") return "ordax-surface-read";
@@ -490,8 +490,6 @@ export function catalogAllowsAttestedDeviceAction(
     if (typeof expires === "string" && Date.parse(expires) <= Date.now()) continue;
     if ((action === "forge.app_read" || USB_MEDIA_DEVICE_ACTIONS.has(action))
       && rawGroup.profile_key !== profile) continue;
-    if (DEVICE_BLENDER_ACTIONS.has(action)
-      && rawGroup.profile_key !== profile && rawGroup.profile_key !== FULL_COMPUTER_CONTROL_MODE) continue;
     // OrdaX Native authority cannot be inherited from Windows full-computer-control.
     if ((NATIVE_SURFACE_DEVICE_ACTIONS.has(action) || NATIVE_INTELLIGENCE_DEVICE_ACTIONS.has(action))
       && !(rawGroup.profile_key === profile
