@@ -465,7 +465,7 @@ export function catalogAllowsAttestedDeviceAction(
   }
   if (!target || !Array.isArray(target.grant_groups)
     || target.grant_groups.length > 128) return false;
-  if (target.client_connected === true) return productCapabilityAccessMode(action) !== null;
+  if (target.client_connected === true && target.online === true) return productCapabilityAccessMode(action) !== null;
   if (target.grant_groups.length < 1) return false;
 
   const profile = requiredProfile(action);
