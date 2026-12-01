@@ -5,7 +5,6 @@ import {
   REPOSITORY_CATALOG_DEVICE_ACTIONS,
   deviceBlenderAction,
 } from "./product_action_scope.ts";
-import { OWNER_MCP_GRANT_PROFILES } from "./product_owner_grant_profiles.ts";
 import { readBoundedJsonObject } from "./request_json.ts";
 import { isCanonicalUuid } from "./product_remote_grant_contract.ts";
 import { validChatGptSessionMarker } from "./product_central_admission.ts";
@@ -571,35 +570,13 @@ export function sanitizeTargets(payload: JsonObject): JsonObject {
       });
       const profileKey = boundedText(group.profile_key);
       const validUntil = timestamp(group.valid_until);
-      const canonicalProfile = profileKey ? OWNER_MCP_GRANT_PROFILES[profileKey] : null;
-      // A previously consented Owner grant is a snapshot: adding a new action
-      // to a profile never enlarges an existing grant. Compare with the ONE
-      // canonical Owner profile catalog and only diagnose, never reauthorize.
-      // Incomplete, expired and project-scoped grants cannot be diagnosed as
-      // current device-wide authority.
-      const comparable = canonicalProfile?.scope === "device"
-        && group.space_id === null && group.project_id === null
-        && Array.isArray(group.capabilities) && rawCapabilities.length <= 128
-        && (group.valid_until === null
-          || (validUntil !== null && Date.parse(validUntil) > Date.now()));
-      const present = new Set(capabilities.map(item => item.capability + ":" + item.access_mode));
-      const missing = comparable ? canonicalProfile.capabilities.filter(item =>
-        !present.has(item.capability + ":" + item.accessMode)).map(item => ({
-        capability: item.capability, access_mode: item.accessMode,
-      })) : [];
+
       return [{
         profile_key: profileKey,
         space_id: boundedText(group.space_id),
         project_id: boundedText(group.project_id),
         valid_until: validUntil,
         capabilities,
-        ...(!clientConnected && missing.length ? { profile_alignment: {
-          state: "owner_reauthorization_required",
-          missing_capabilities: missing,
-          authorization_required: true,
-          owner_action: "reauthorize_existing_profile_in_ordax_owner",
-          attested: false,
-        } } : {}),
       }];
     });
     // This is only a device-token-authenticated ActionRegistry projection,
@@ -663,66 +640,43 @@ export function sanitizeTargets(payload: JsonObject): JsonObject {
     return { ok: true, targets };
   }
   const now = Date.now();
-  const candidates = targets.filter(target => {
-    if (typeof target.device_id !== "string" ||
-        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(target.device_id))
-      return false;
-    if (target.online === true && target.client_connected === true) return true;
-    return Array.isArray(target.grant_groups) &&
-      target.grant_groups.some((group: unknown) => {
-        if (!group || typeof group !== "object" || Array.isArray(group)) return false;
-        const g = group as JsonObject;
-        return typeof g.profile_key === "string" && g.profile_key !== "mcp-discovery" &&
-          g.space_id === null && g.project_id === null &&
-          (g.valid_until === null ||
-            (typeof g.valid_until === "string" && Date.parse(g.valid_until) > now)) &&
-          Array.isArray(g.capabilities) && g.capabilities.some((cap: unknown) =>
-            cap && typeof cap === "object" && !Array.isArray(cap) &&
-            typeof (cap as JsonObject).capability === "string" &&
-            (cap as JsonObject).capability !== "product.target.read");
-      });
-  });
+  const candidates = targets.filter(target =>
+    typeof target.device_id === "string"
+    && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(target.device_id)
+    && target.client_connected === true
+    && target.online === true);
   const candidateIds = new Set(candidates.map(target => target.device_id));
-  // Reuse the exact routing candidate computation, not another permissions
-  // inventory. Presence + a grant snapshot is NOT attested readiness. A grant
-  // profile that gained new capabilities does not revoke existing actions and
-  // cannot be silently extended on behalf of the Owner.
+  // Only an OAuth client connected to an online, account-owned device is
+  // a device-control candidate. Grant groups are retained as a diagnostic
+  // snapshot; the database revalidates consent and destination per action.
   const targetsWithDiagnostics = targets.map(target => {
     const hasCandidate = candidateIds.has(target.device_id);
-    const profileOutdated = target.client_connected !== true && target.grant_groups.some(group =>
-      "profile_alignment" in group && group.profile_alignment?.state === "owner_reauthorization_required");
     const missingRuntime = target.runtime_capability_diagnostic?.state === "device_reported"
       && Array.isArray(target.runtime_capability_diagnostic.unsupported_granted_actions)
       && target.runtime_capability_diagnostic.unsupported_granted_actions.length > 0;
     const state = target.online === false ? "reported_offline"
       : target.online !== true ? "presence_unknown"
-      : missingRuntime ? "online_grant_runtime_mismatch"
+      : missingRuntime ? "online_runtime_capability_mismatch"
       : target.client_connected === true && hasCandidate ? "online_connected_client"
-      : !hasCandidate ? "device_action_grant_required"
-      : profileOutdated ? "online_partial_grant_unverified"
-      : "online_grant_unverified";
+      : "mcp_client_not_connected";
     return { ...target, connection_diagnostic: {
       state,
       attested: false,
       dispatch_proven: false,
-      ...(state === "device_action_grant_required"
-        ? { owner_action: "authorize_in_ordax_owner_permissions" }
-        : state === "online_partial_grant_unverified"
-          ? { owner_action: "reauthorize_existing_profile_in_ordax_owner" }
-          : {}),
+      ...(state === "mcp_client_not_connected"
+        ? { next_step: "connect_mcp_app_to_account" }
+        : {}),
     } };
   });
   const routing = candidates.length === 1
-    ? { state: "single_action_grant_candidate",
+    ? { state: "single_connected_online_device",
         candidate_device_id: candidates[0].device_id,
         reported_online: candidates[0].online }
     : candidates.length === 0
-      ? { state: "no_device_action_grant",
-          owner_action: "authorize_in_ordax_owner_permissions" }
-      : { state: "multiple_action_grant_candidates",
+      ? { state: "no_connected_online_device",
+          next_step: "connect_mcp_app_to_account_and_online_device" }
+      : { state: "multiple_connected_online_devices",
           selection_mode: "explicit_device_id_per_action",
-          owner_action: "authorize_missing_target_grants_only",
-          owner_action_scope: "ungranted_action_only",
           // This is only a descriptive view of the EXISTING current OAuth
           // grant candidates, never execution authority. Never truncate choices.
           ...(candidates.length <= 20 ? { options: candidates.map(target => ({
