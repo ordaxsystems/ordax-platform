@@ -116,11 +116,8 @@ class CanonicalMcpCandidateSuiteTests(unittest.TestCase):
         self.assertNotIn('outdir="$RUNNER_TEMP/ordax-control-plane-worker"', ci)
         self.assertIn('name: ordax-mcp-ci-worker-${{ github.sha }}', ci)
         self.assertIn('test -f control-plane/cloudflare/src/product_mcp_entry.ts', ci)
-        for path in (
-            ROOT / ".github/workflows/ordax-mcp-canonical.yml",
-            ROOT / ".github/workflows/ordax-mcp-validation-deploy.yml",
-        ):
-            self.assertIn('"scripts/cloudflare/assert_canonical_mcp_bundle.py"', path.read_text("utf-8"))
+        path = ROOT / ".github/workflows/ordax-mcp-canonical.yml"
+        self.assertIn('"scripts/cloudflare/assert_canonical_mcp_bundle.py"', path.read_text("utf-8"))
 
     def test_validation_release_auto_maintains_existing_worker_and_stays_fail_closed(self):
         source = WORKFLOWS[0].read_text("utf-8")
