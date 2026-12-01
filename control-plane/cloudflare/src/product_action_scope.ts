@@ -78,6 +78,7 @@ export const NATIVE_SURFACE_DEVICE_ACTIONS = new Set<string>([
 
 export const COMPUTER_DEVICE_ACTIONS = new Set<string>([
   "computer.access_status",
+  "computer.activity_status",
   "computer.active_window",
   "computer.click",
   "computer.clipboard_read",
