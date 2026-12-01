@@ -33,7 +33,6 @@ on:
       - "control-plane/tests/*.test.mts"
       - "scripts/cloudflare/check_mcp_release.py"
       - "tests/test_canonical_mcp_release.py"
-      - ".github/workflows/ordax-mcp-validation-deploy.yml"
       - "tests/test_mcp_candidate_suite_ssot.py"
       - "scripts/cloudflare/assert_canonical_mcp_bundle.py"
       - "scripts/cloudflare/run_mcp_candidate_tests.sh"
@@ -161,21 +160,36 @@ jobs:
         shell: bash
         run: |
           python - <<'PY'
-          import json, urllib.request
+          import json, time, urllib.request
           base='https://mcp.ordax.com.br'
-          def get(path):
+          def get(path, timeout=5):
               req=urllib.request.Request(base+path,headers={'accept':'application/json'})
-              with urllib.request.urlopen(req,timeout=15) as r:
+              with urllib.request.urlopen(req,timeout=timeout) as r:
                   assert r.status==200, (path,r.status)
                   return json.load(r)
-          health=get('/health')
+          deadline=time.monotonic()+30
+          health=None
+          last_error='no response'
+          while time.monotonic()<deadline:
+              try:
+                  health=get('/health')
+                  if health.get('conversation_topology')=='direct_oauth_mcp_client':
+                      break
+                  last_error=f"stale topology: {health.get('conversation_topology')!r}"
+              except Exception as exc:
+                  last_error=f"{type(exc).__name__}: {exc}"
+              remaining=deadline-time.monotonic()
+              if remaining>0:
+                  time.sleep(min(2,remaining))
+          if not health or health.get('conversation_topology')!='direct_oauth_mcp_client':
+              raise AssertionError(f"Worker did not serve current main health topology within 30s: {last_error}")
           assert health.get('ok') is True, health
           assert health.get('mode')=='attested-device-control', health
           assert health.get('supports_attested_remote_reads') is True, health
           assert health.get('supports_remote_actions') is True, health
-          assert health.get('conversation_topology')=='user_chatgpt_direct', health
+          assert health.get('conversation_topology')=='direct_oauth_mcp_client', health
           assert health.get('model_relay') is False, health
-          ready=get('/ready')
+          ready=get('/ready',timeout=15)
           assert ready.get('ok') is True, ready
           assert ready.get('oauth_discovery_ready') is True, ready
           assert ready.get('postgres_ready') is True, ready
