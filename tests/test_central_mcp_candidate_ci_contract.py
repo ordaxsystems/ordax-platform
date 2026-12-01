@@ -87,6 +87,13 @@ class ProductionMcpHealthSmokeTests(unittest.TestCase):
         self.assertNotIn('".github/workflows/ordax-mcp-validation-deploy.yml"', push)
         self.assertNotIn('"control-plane/tests/*.test.mts"', push)
         self.assertNotIn('"tests/test_mcp_candidate_suite_ssot.py"', push)
+        for validation_only in (
+            '"tests/test_canonical_mcp_release.py"',
+            '"scripts/cloudflare/check_mcp_release.py"',
+            '"scripts/cloudflare/assert_canonical_mcp_bundle.py"',
+            '"scripts/cloudflare/run_mcp_candidate_tests.sh"',
+        ):
+            self.assertNotIn(validation_only, push)
         grant_test = (ROOT / "control-plane/tests/product_owner_grant_admin.test.mts").read_text("utf-8")
         self.assertIn("new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()", grant_test)
         self.assertNotIn('"2026-12-01T12:00:00.000Z"', grant_test)
