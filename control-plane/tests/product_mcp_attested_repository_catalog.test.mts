@@ -58,6 +58,12 @@ test("repository catalog requires exact least-privilege device grant", () => {
   assert.equal(catalogAllowsRepositoryCatalog(catalog("repository-catalog-read", "write"), DEVICE), false);
 });
 
+test("persistent mcp-connected-app grant authorizes only the exact repository read capability",()=>{
+  assert.equal(catalogAllowsRepositoryCatalog(catalog("mcp-connected-app"),DEVICE),true);
+  const wrong={ok:true,targets:[{device_id:DEVICE,grant_groups:[{profile_key:"mcp-connected-app",space_id:null,project_id:null,valid_until:null,capabilities:[{capability:"computer.terminal_exec",access_mode:"write"}]}]}]};
+  assert.equal(catalogAllowsRepositoryCatalog(wrong,DEVICE),false);
+});
+
 test("connected OAuth MCP app can read repository catalog without a separate profile",()=>{
   assert.equal(catalogAllowsRepositoryCatalog({
     ok:true,targets:[{device_id:DEVICE,client_connected:true,grant_groups:[]}],

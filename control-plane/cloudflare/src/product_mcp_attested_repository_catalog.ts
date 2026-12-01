@@ -98,7 +98,7 @@ export function catalogAllowsRepositoryCatalog(catalog: unknown, trustedDeviceId
   for (const rawGroup of target.grant_groups) {
     if (!isRecord(rawGroup) || !Array.isArray(rawGroup.capabilities)
       || rawGroup.capabilities.length < 1 || rawGroup.capabilities.length > 128) return false;
-    if ((rawGroup.profile_key !== PROFILE && rawGroup.profile_key !== "repository-catalog-read") || rawGroup.space_id !== null || rawGroup.project_id !== null) continue;
+    if ((rawGroup.profile_key !== PROFILE && rawGroup.profile_key !== "repository-catalog-read" && rawGroup.profile_key !== "mcp-connected-app") || rawGroup.space_id !== null || rawGroup.project_id !== null) continue;
     const expires = rawGroup.valid_until;
     if (expires !== undefined && expires !== null
       && (typeof expires !== "string" || !Number.isFinite(Date.parse(expires)))) return false;

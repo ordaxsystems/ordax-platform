@@ -196,7 +196,11 @@ export function catalogAllowsAttestedProjectContinuityAction(
     if (id === trustedDeviceId.toLowerCase()) target = rawTarget;
   }
   if (!target || !Array.isArray(target.grant_groups)
-    || target.grant_groups.length < 1 || target.grant_groups.length > 128) return false;
+    || target.grant_groups.length > 128) return false;
+  // OAuth app consent is the one-time connection. The enqueue RPC still
+  // resolves the exact Owner-bound project and capability ceiling.
+  if (target.client_connected === true) return true;
+  if (target.grant_groups.length < 1) return false;
 
   const accessMode = productCapabilityAccessMode(action);
   let allowed = false;
