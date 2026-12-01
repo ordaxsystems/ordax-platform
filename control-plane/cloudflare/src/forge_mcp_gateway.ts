@@ -23,7 +23,7 @@ type ForgeTool=Readonly<{
   annotations?:Readonly<Record<string,unknown>>;
 }>;
 
-export const FORGE_MCP_HOSTNAME="forge-mcp.ordax.com.br";
+export const ORDAX_MCP_HOSTNAME="mcp.ordax.com.br";
 export const FORGE_INSTANCE_REGISTER_PATH="/v1/forge/instance/register";
 export const FORGE_INSTANCE_PRESENCE_PATH="/v1/forge/instance/presence";
 export const FORGE_INSTANCE_CLAIM_PATH="/v1/forge/instance/claim";
@@ -169,7 +169,7 @@ function metadata(origin:string,issuer:string):Json{
   };
 }
 function authChallenge():string{
-  return `Bearer resource_metadata="https://${FORGE_MCP_HOSTNAME}${FORGE_RESOURCE_METADATA_PATH}"`;
+  return `Bearer resource_metadata="https://${ORDAX_MCP_HOSTNAME}${FORGE_RESOURCE_METADATA_PATH}"`;
 }
 function nativeOwner(identity:Awaited<ReturnType<typeof authenticateProductRequest>>):
   {ok:true;ownerUserId:string}|{ok:false;error:string;status:number}{
@@ -333,7 +333,7 @@ export function createForgeMcpGateway(env:Env,deps:Dependencies={}){
 
   return async function handleForge(request:Request):Promise<Response>{
     const url=new URL(request.url);
-    if(url.hostname!==FORGE_MCP_HOSTNAME)return json({ok:false,error:"not_found"},404);
+    if(url.hostname!==ORDAX_MCP_HOSTNAME)return json({ok:false,error:"not_found"},404);
 
     if(request.method==="GET"&&
       (url.pathname===FORGE_RESOURCE_METADATA_PATH||url.pathname===FORGE_RESOURCE_METADATA_PATH+"/mcp")){
