@@ -1,5 +1,5 @@
 import {
-  OWNER_DEVICE_COMPUTER_GRANT_PROFILES,
+  COMPUTER_DEVICE_ACTIONS,
   DEVICE_BLENDER_ACTIONS,
   PROJECT_CONTINUITY_ACTIONS,
   REPOSITORY_CATALOG_DEVICE_ACTIONS,
@@ -981,11 +981,10 @@ const APP_INTELLIGENCE_GRANT_SURFACE = "OrdaX Owner: /v3/owner/remote-grant-grou
 const PROJECT_GRANT_SURFACE = "OrdaX Owner: /v3/owner/remote-grant-groups (projeto vinculado)";
 
 const OWNER_GRANT_HINT_BY_ACTION = new Map<string, OwnerGrantHint>([
-  // Reuse the same canonical capability sets as Owner profile issuance and
-  // the attested action handlers. A computer-control grant is NOT an
-  // alternative to either repository discovery or project continuity.
-  ...[...REPOSITORY_CATALOG_DEVICE_ACTIONS].map((action) =>
-    [action, { profile: "repository-catalog-read", surface: COMPUTER_GRANT_SURFACE }] as const),
+  // All local computer operations, including repository discovery and typed
+  // Blender actions, share the one device-wide Account activation.
+  ...[...COMPUTER_DEVICE_ACTIONS, ...DEVICE_BLENDER_ACTIONS].map((action) =>
+    [action, { profile: "full-computer-control", surface: COMPUTER_GRANT_SURFACE }] as const),
   ...[...PROJECT_CONTINUITY_ACTIONS].map((action) =>
     [action, { profile: "project-continuity", surface: PROJECT_GRANT_SURFACE }] as const),
   ["ordax.intelligence.respond", { profile: "ordax-intelligence-consult", surface: APP_INTELLIGENCE_GRANT_SURFACE }],
@@ -995,9 +994,6 @@ const OWNER_GRANT_HINT_BY_ACTION = new Map<string, OwnerGrantHint>([
     "intelligence.app_catalog",
     "intelligence.app_detail",
   ].map((action) => [action, { profile: "app-intelligence-read", surface: APP_INTELLIGENCE_GRANT_SURFACE }] as const),
-  ...Object.entries(OWNER_DEVICE_COMPUTER_GRANT_PROFILES).flatMap(([profile, actions]) =>
-    actions.map((action) => [action, { profile, surface: COMPUTER_GRANT_SURFACE }] as const),
-  ),
   ...[
     "browser.click",
     "browser.list",
@@ -1011,7 +1007,6 @@ const OWNER_GRANT_HINT_BY_ACTION = new Map<string, OwnerGrantHint>([
     "browser.stop",
     "browser.type",
   ].map((action) => [action, { profile: "project-browser-automation", surface: BROWSER_GRANT_SURFACE }] as const),
-  ...[...DEVICE_BLENDER_ACTIONS].map((action) => [action, { profile: "device-blender-control", surface: COMPUTER_GRANT_SURFACE }] as const),
   ["artifact.preview", "artifacts.list"].map((action) =>
     [action, { profile: "project-artifact-read", surface: PROJECT_GRANT_SURFACE }] as const),
   ["artifact.local_service_preview"].map((action) =>
