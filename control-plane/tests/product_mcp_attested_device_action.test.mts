@@ -110,7 +110,7 @@ test("device process lifecycle validates payload and grant scope independently",
     let calls = 0;
     const handler = createAttestedDeviceActionHandler(ENV, TRUSTED, {
       authenticate: identity,
-      listTargets: async () => catalog(grantGroup("device-native-process", action, mode)),
+      listTargets: async () => catalog(grantGroup("full-computer-control", action, mode)),
       enqueue: async (_env, input) => {
         calls++;
         assert.equal(input.capability, action);
@@ -144,7 +144,7 @@ test("device process lifecycle validates payload and grant scope independently",
   }
 });
 
-test("device terminal requires its own Owner grant and no project binding", async () => {
+test("device terminal is included in the one full computer activation", async () => {
   assert.equal(validAttestedDeviceActionArguments("computer.terminal_exec", {
     argv: ["node", "--version"], cwd: "C:\\\\projects", timeout_seconds: 30,
   }), true);
@@ -161,7 +161,7 @@ test("device terminal requires its own Owner grant and no project binding", asyn
   const args = { argv: ["node", "--version"] };
   const granted = createAttestedDeviceActionHandler(ENV, TRUSTED, {
     authenticate: identity,
-    listTargets: async () => catalog(grantGroup("device-native-terminal", "computer.terminal_exec", "write")),
+    listTargets: async () => catalog(grantGroup("full-computer-control", "computer.terminal_exec", "write")),
     enqueue: async (_env, input) => {
       calls += 1;
       assert.equal(input.capability, "computer.terminal_exec");
@@ -276,11 +276,11 @@ test("attested device argument allowlist covers observation, interactive and pro
   assert.equal(validAttestedDeviceActionArguments("computer.clipboard_read", { max_bytes: 1_048_577 }), false);
 });
 
-test("observation enqueue remains least-privilege read authority", async () => {
+test("full computer activation includes observation actions with their read access mode", async () => {
   let observed: any = null;
   const handler = createAttestedDeviceActionHandler(ENV, TRUSTED, {
     authenticate: identity,
-    listTargets: async () => catalog(grantGroup("computer-observe", "computer.windows", "read")),
+    listTargets: async () => catalog(grantGroup("full-computer-control", "computer.windows", "read")),
     enqueue: async (_env, input) => {
       observed = input;
       return { ok: true, replayed: false, request_id: REQUEST, effect_id: EFFECT, status: "queued" };
@@ -297,11 +297,11 @@ test("observation enqueue remains least-privilege read authority", async () => {
   assert.equal(observed.idempotencyKey, `mcp-read-${OPERATION}`);
 });
 
-test("promoted filesystem read uses the dedicated filesystem profile", async () => {
+test("full computer activation includes filesystem reads", async () => {
   let observed: any = null;
   const handler = createAttestedDeviceActionHandler(ENV, TRUSTED, {
     authenticate: identity,
-    listTargets: async () => catalog(grantGroup("computer-filesystem", "computer.text_read", "read")),
+    listTargets: async () => catalog(grantGroup("full-computer-control", "computer.text_read", "read")),
     enqueue: async (_env, input) => {
       observed = input;
       return { ok: true, replayed: false, request_id: REQUEST, effect_id: EFFECT, status: "queued" };
@@ -315,7 +315,7 @@ test("promoted filesystem read uses the dedicated filesystem profile", async () 
   assert.deepEqual(observed.payload, { path: "C:\\work\\readme.txt" });
 });
 
-test("typed text create and patch are independently granted and preserve write scope", async () => {
+test("full computer activation includes typed text create and patch", async () => {
   for (const [action, args] of [
     ["computer.text_write", { path: "/safe/notes.txt", content: "created", create: true }],
     ["computer.text_patch", { path: "/safe/notes.txt", expected_sha256: "a".repeat(64), replacements: [{ old: "old", new: "new" }] }],
@@ -359,11 +359,11 @@ test("computer-text-edit cannot borrow observation, interactive or wrong access 
   }
 });
 
-test("promoted clipboard read uses the dedicated clipboard profile", async () => {
+test("full computer activation includes clipboard read", async () => {
   let observed: any = null;
   const handler = createAttestedDeviceActionHandler(ENV, TRUSTED, {
     authenticate: identity,
-    listTargets: async () => catalog(grantGroup("computer-clipboard", "computer.clipboard_read", "read")),
+    listTargets: async () => catalog(grantGroup("full-computer-control", "computer.clipboard_read", "read")),
     enqueue: async (_env, input) => {
       observed = input;
       return { ok: true, replayed: false, request_id: REQUEST, effect_id: EFFECT, status: "queued" };
@@ -376,11 +376,11 @@ test("promoted clipboard read uses the dedicated clipboard profile", async () =>
   assert.equal(observed.accessMode, "read");
 });
 
-test("interactive write enqueue requires interactive profile and preserves write access mode", async () => {
+test("full computer activation includes interactive write actions", async () => {
   let observed: any = null;
   const handler = createAttestedDeviceActionHandler(ENV, TRUSTED, {
     authenticate: identity,
-    listTargets: async () => catalog(grantGroup("interactive-computer-control", "computer.click", "write")),
+    listTargets: async () => catalog(grantGroup("full-computer-control", "computer.click", "write")),
     enqueue: async (_env, input) => {
       observed = input;
       return { ok: true, replayed: false, request_id: REQUEST, effect_id: EFFECT, status: "queued" };
@@ -395,20 +395,20 @@ test("interactive write enqueue requires interactive profile and preserves write
   assert.equal(observed.idempotencyKey, `mcp-write-${OPERATION}`);
 });
 
-test("interactive screenshot stays read-mode but cannot borrow computer-observe", async () => {
+test("screenshot keeps read-mode inside the full computer activation", async () => {
   assert.equal(catalogAllowsAttestedDeviceAction(
     catalog(grantGroup("computer-observe", "computer.screenshot", "read")),
     DEVICE,
     "computer.screenshot",
   ), false);
   assert.equal(catalogAllowsAttestedDeviceAction(
-    catalog(grantGroup("interactive-computer-control", "computer.screenshot", "read")),
+    catalog(grantGroup("full-computer-control", "computer.screenshot", "read")),
     DEVICE,
     "computer.screenshot",
   ), true);
 });
 
-test("filesystem and clipboard reads cannot borrow observation or interactive grants", () => {
+test("filesystem and clipboard reads are covered by the full computer activation", () => {
   assert.equal(catalogAllowsAttestedDeviceAction(
     catalog(grantGroup("computer-observe", "computer.text_read", "read")),
     DEVICE,
@@ -420,20 +420,20 @@ test("filesystem and clipboard reads cannot borrow observation or interactive gr
     "computer.clipboard_read",
   ), false);
   assert.equal(catalogAllowsAttestedDeviceAction(
-    catalog(grantGroup("computer-filesystem", "computer.text_read", "read")),
+    catalog(grantGroup("full-computer-control", "computer.text_read", "read")),
     DEVICE,
     "computer.text_read",
   ), true);
   assert.equal(catalogAllowsAttestedDeviceAction(
-    catalog(grantGroup("computer-clipboard", "computer.clipboard_read", "read")),
+    catalog(grantGroup("full-computer-control", "computer.clipboard_read", "read")),
     DEVICE,
     "computer.clipboard_read",
   ), true);
 });
 
-test("overlapping observe and interactive groups remain deterministic", () => {
+test("one full computer grant supports read and write actions", () => {
   const mixed = catalog(
-    grantGroup("computer-observe", "computer.windows", "read"),
+    grantGroup("full-computer-control", "computer.windows", "read"),
     grantGroup("interactive-computer-control", "computer.click", "write"),
   );
   assert.equal(catalogAllowsAttestedDeviceAction(mixed, DEVICE, "computer.windows"), true);
@@ -504,14 +504,14 @@ test("ungranted target cannot borrow the conversation device grant", async () =>
 });
 
 test("missing grant returns the capability family's owner remediation without enqueue", async () => {
-  for (const [action, args, expectedProfile] of [
-    ["computer.windows", {}, "computer-observe"],
-    ["computer.click", { x: 1, y: 2 }, "interactive-computer-control"],
-    ["computer.screenshot", {}, "interactive-computer-control"],
-    ["computer.text_read", { path: "C:\\work\\x.txt" }, "computer-text-edit"],
-    ["computer.text_write", { path: "/safe/new.txt", content: "new", create: true }, "computer-text-edit"],
-    ["computer.text_patch", { path: "/safe/x.txt", expected_sha256: "a".repeat(64), replacements: [{ old: "x", new: "y" }] }, "computer-text-edit"],
-    ["computer.clipboard_read", {}, "computer-clipboard"],
+  for (const [action, args] of [
+    ["computer.windows", {}, "full-computer-control"],
+    ["computer.click", { x: 1, y: 2 }, "full-computer-control"],
+    ["computer.screenshot", {}, "full-computer-control"],
+    ["computer.text_read", { path: "C:\\work\\x.txt" }, "full-computer-control"],
+    ["computer.text_write", { path: "/safe/new.txt", content: "new", create: true }, "full-computer-control"],
+    ["computer.text_patch", { path: "/safe/x.txt", expected_sha256: "a".repeat(64), replacements: [{ old: "x", new: "y" }] }, "full-computer-control"],
+    ["computer.clipboard_read", {}, "full-computer-control"],
   ] as const) {
     let enqueued = false;
     const handler = createAttestedDeviceActionHandler(ENV, TRUSTED, {
@@ -524,7 +524,7 @@ test("missing grant returns the capability family's owner remediation without en
     assert.deepEqual(await response.json(), {
       ok: false,
       error: "product_grant_not_resolved",
-      required_profile: expectedProfile,
+      required_profile: "full-computer-control",
       owner_action: "authorize_in_ordax_owner_permissions",
     });
     assert.equal(enqueued, false);
@@ -550,7 +550,7 @@ test("OAuth owner mismatch and unpublished mutation capability both fail closed"
   assert.equal((await blocked.json()).error, "product_device_action_invalid");
 });
 
-test("canonical filesystem owner grant dispatches typed create move remove as writes", async () => {
+test("full computer activation dispatches typed create move remove as writes", async () => {
   for (const [action, args] of [
     ["computer.directory_create", { path: "C:/scratch/new", parents: true }],
     ["computer.path_move", { source: "C:/scratch/a", destination: "C:/scratch/b", overwrite: false }],
@@ -559,7 +559,7 @@ test("canonical filesystem owner grant dispatches typed create move remove as wr
     let observed: any = null;
     const handler = createAttestedDeviceActionHandler(ENV, TRUSTED, {
       authenticate: identity,
-      listTargets: async () => catalog(grantGroup("computer-filesystem", action, "write")),
+      listTargets: async () => catalog(grantGroup("full-computer-control", action, "write")),
       enqueue: async (_env, input) => {
         observed = input;
         return { ok: true, replayed: false, request_id: REQUEST, effect_id: EFFECT, status: "queued" };
@@ -598,7 +598,7 @@ test("filesystem mutation rejects read grants, observation grants and unsigned d
   assert.equal(dispatched, false);
 });
 
-test("Owner clipboard and guarded process control enqueue exact write authority", async () => {
+test("full computer activation includes clipboard and guarded process control", async () => {
   for (const [action, args, profile] of [
     ["computer.clipboard_write", { text: "hello from owner" }, "computer-clipboard"],
     ["computer.terminate_process", { pid: 4321, expected_name: "notepad.exe", force: false, tree: false }, "computer-process-control"],
@@ -724,7 +724,7 @@ test("attested device reads stay fresh even when the retry digest is reused", as
   const keys: string[] = [];
   const handler = createAttestedDeviceActionHandler(ENV, TRUSTED, {
     authenticate: identity,
-    listTargets: async () => catalog(grantGroup("computer-observe", "computer.screen_info", "read")),
+    listTargets: async () => catalog(grantGroup("full-computer-control", "computer.screen_info", "read")),
     enqueue: async (_env, input) => {
       keys.push(input.idempotencyKey);
       return { ok: true, replayed: false,
@@ -745,7 +745,7 @@ test("attested device action forwards only the trusted Worker wake scheduler", a
   let received: any = null;
   const handler = createAttestedDeviceActionHandler(ENV, TRUSTED, {
     authenticate: identity,
-    listTargets: async () => catalog(grantGroup("computer-observe", "computer.screen_info", "read")),
+    listTargets: async () => catalog(grantGroup("full-computer-control", "computer.screen_info", "read")),
     enqueue: async (_env, input) => {
       received = input;
       return { ok: true, replayed: false, request_id: REQUEST, effect_id: EFFECT, status: "queued" };
@@ -758,7 +758,7 @@ test("attested device action forwards only the trusted Worker wake scheduler", a
   assert.equal(Object.hasOwn(received.payload, "scheduleWake"), false);
   const noContext = createAttestedDeviceActionHandler(ENV, TRUSTED, {
     authenticate: identity,
-    listTargets: async () => catalog(grantGroup("computer-observe", "computer.screen_info", "read")),
+    listTargets: async () => catalog(grantGroup("full-computer-control", "computer.screen_info", "read")),
     enqueue: async (_env, input) => {
       assert.equal(Object.hasOwn(input, "scheduleWake"), false);
       return { ok: true, replayed: false, request_id: REQUEST, effect_id: EFFECT, status: "queued" };
@@ -847,7 +847,7 @@ test("offline device is reported immediately without a fabricated queued receipt
   let accepted = 0;
   const handler = createAttestedDeviceActionHandler(ENV, TRUSTED, {
     authenticate: identity,
-    listTargets: async () => catalog(grantGroup("device-native-terminal", "computer.terminal_exec", "write")),
+    listTargets: async () => catalog(grantGroup("full-computer-control", "computer.terminal_exec", "write")),
     enqueue: async () => {
       accepted++;
       return { ok: false, error: "product_device_offline" };
@@ -864,7 +864,7 @@ test("offline device is reported immediately without a fabricated queued receipt
 test("saturated device reports busy immediately without creating a pending receipt", async () => {
   const handler = createAttestedDeviceActionHandler(ENV, TRUSTED, {
     authenticate: identity,
-    listTargets: async () => catalog(grantGroup("device-native-terminal", "computer.terminal_exec", "write")),
+    listTargets: async () => catalog(grantGroup("full-computer-control", "computer.terminal_exec", "write")),
     enqueue: async () => ({ ok: false, error: "product_device_busy" }),
   });
   const response = await handler(
@@ -877,14 +877,14 @@ test("saturated device reports busy immediately without creating a pending recei
   });
 });
 
-test("local Blender uses a separate device grant, typed arguments and null project/Space", async () => {
+test("local Blender uses the full computer activation, typed arguments and null project/Space", async () => {
   const action = "computer.blender_rig_create";
   const args = { name: "Rig", bones: [{ name: "Root", head: [0,0,0], tail: [0,0,1] }] };
   assert.equal(validAttestedDeviceActionArguments(action, args), true);
   assert.equal(validAttestedDeviceActionArguments(action, { ...args, project: "repo" }), false);
   assert.equal(validAttestedDeviceActionArguments("computer.blender_run_script", {}), false);
-  const allowed = catalog(grantGroup("device-blender-control", action, "write"));
-  for (const profile of ["full-computer-control", "project-blender-control"]) {
+  const allowed = catalog(grantGroup("full-computer-control", action, "write"));
+  for (const profile of ["project-blender-control"]) {
     assert.equal(catalogAllowsAttestedDeviceAction(catalog(grantGroup(profile, action, "write")), DEVICE, action), false);
   }
   assert.equal(catalogAllowsAttestedDeviceAction(catalog(grantGroup("device-blender-control", action, "read")), DEVICE, action), false);
@@ -913,8 +913,8 @@ test("second granted Owner device is routed without borrowing the bound device",
   const handler = createAttestedDeviceActionHandler(ENV, TRUSTED, {
     authenticate: identity,
     listTargets: async () => ({ ok: true, targets: [
-      { device_id: DEVICE, grant_groups: [grantGroup("computer-observe", "computer.windows", "read")] },
-      { device_id: other, grant_groups: [grantGroup("device-native-terminal", "computer.terminal_exec", "write")] },
+      { device_id: DEVICE, grant_groups: [grantGroup("full-computer-control", "computer.windows", "read")] },
+      { device_id: other, grant_groups: [grantGroup("full-computer-control", "computer.terminal_exec", "write")] },
     ] }),
     enqueue: async (_env, input) => {
       delivered = input;
@@ -938,7 +938,7 @@ test("Native Desktop denies Windows-only actions before any queue or executor at
       ok: true,
       targets: [{
         device_id: DEVICE,
-        grant_groups: [grantGroup("computer-observe", "computer.processes", "read")],
+        grant_groups: [grantGroup("full-computer-control", "computer.processes", "read")],
         runtime_capabilities: [
           "agent.status", "computer.access_status",
           "ordax.surface.open", "ordax.surface.status",
