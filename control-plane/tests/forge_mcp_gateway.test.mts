@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {createHash} from "node:crypto";
 import {
-  createForgeMcpGateway,FORGE_MCP_HOSTNAME,FORGE_INSTANCE_REGISTER_PATH,
+  createForgeMcpGateway,ORDAX_MCP_HOSTNAME,FORGE_INSTANCE_REGISTER_PATH,
   FORGE_INSTANCE_CLAIM_PATH,FORGE_INSTANCE_REPORT_PATH,validForgeCatalog,
 } from "../cloudflare/src/forge_mcp_gateway.ts";
 
@@ -27,7 +27,7 @@ const env:any={
 };
 
 function request(body:unknown,path="/mcp"){
-  return new Request("https://"+FORGE_MCP_HOSTNAME+path,{
+  return new Request("https://"+ORDAX_MCP_HOSTNAME+path,{
     method:"POST",headers:{authorization:"Bearer test","content-type":"application/json"},
     body:JSON.stringify(body),
   });
