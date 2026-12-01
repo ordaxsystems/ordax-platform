@@ -553,6 +553,10 @@ export function sanitizeTargets(payload: JsonObject): JsonObject {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
     const target = raw as JsonObject;
     if (typeof target.device_id !== "string" || !/^[a-zA-Z0-9:_-]{1,128}$/.test(target.device_id)) return [];
+    // PostgreSQL scopes this to the exact authenticated OAuth client and the
+    // account-owned device. Preserve it: an active connected app gets the
+    // supported device-wide capabilities without replaying an old profile grant.
+    const clientConnected = target.client_connected === true;
     const rawGroups = Array.isArray(target.grant_groups) ? target.grant_groups : [];
     const grantGroups = rawGroups.slice(0, 128).flatMap((rawGroup) => {
       if (!rawGroup || typeof rawGroup !== "object" || Array.isArray(rawGroup)) return [];
@@ -589,7 +593,7 @@ export function sanitizeTargets(payload: JsonObject): JsonObject {
         project_id: boundedText(group.project_id),
         valid_until: validUntil,
         capabilities,
-        ...(missing.length ? { profile_alignment: {
+        ...(!clientConnected && missing.length ? { profile_alignment: {
           state: "owner_reauthorization_required",
           missing_capabilities: missing,
           authorization_required: true,
@@ -620,6 +624,7 @@ export function sanitizeTargets(payload: JsonObject): JsonObject {
       name,
       device_name: name,
       online: typeof target.online === "boolean" ? target.online : null,
+      client_connected: clientConnected,
       last_seen_at: timestamp(target.last_seen_at),
       device_kind: boundedText(target.device_kind),
       channel: boundedText(target.channel),
@@ -662,6 +667,7 @@ export function sanitizeTargets(payload: JsonObject): JsonObject {
     if (typeof target.device_id !== "string" ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(target.device_id))
       return false;
+    if (target.online === true && target.client_connected === true) return true;
     return Array.isArray(target.grant_groups) &&
       target.grant_groups.some((group: unknown) => {
         if (!group || typeof group !== "object" || Array.isArray(group)) return false;
@@ -683,15 +689,16 @@ export function sanitizeTargets(payload: JsonObject): JsonObject {
   // cannot be silently extended on behalf of the Owner.
   const targetsWithDiagnostics = targets.map(target => {
     const hasCandidate = candidateIds.has(target.device_id);
-    const profileOutdated = target.grant_groups.some(group =>
+    const profileOutdated = target.client_connected !== true && target.grant_groups.some(group =>
       "profile_alignment" in group && group.profile_alignment?.state === "owner_reauthorization_required");
     const missingRuntime = target.runtime_capability_diagnostic?.state === "device_reported"
       && Array.isArray(target.runtime_capability_diagnostic.unsupported_granted_actions)
       && target.runtime_capability_diagnostic.unsupported_granted_actions.length > 0;
     const state = target.online === false ? "reported_offline"
       : target.online !== true ? "presence_unknown"
-      : !hasCandidate ? "device_action_grant_required"
       : missingRuntime ? "online_grant_runtime_mismatch"
+      : target.client_connected === true && hasCandidate ? "online_connected_client"
+      : !hasCandidate ? "device_action_grant_required"
       : profileOutdated ? "online_partial_grant_unverified"
       : "online_grant_unverified";
     return { ...target, connection_diagnostic: {
@@ -729,7 +736,7 @@ export function sanitizeTargets(payload: JsonObject): JsonObject {
   return { ok: true, targets: targetsWithDiagnostics, client_device_routing: {
     ...routing, basis: "current_oauth_client_target_catalog",
     authoritative_for_current_session: false,
-    current_session_authority: "authenticated_owner_client_and_exact_device_grant",
+    current_session_authority: "authenticated_account_client_and_exact_device_connection",
     attested: false, dispatch_authorized: false,
   } };
 }
