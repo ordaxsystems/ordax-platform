@@ -527,8 +527,11 @@ test("OAuth-connected MCP device tools do not require a ChatGPT central session 
   let authenticates=0,resolves=0,opens=0;
   const gateway=createCanonicalProductMcpGateway(ENV,fakeHandlers().handlers,fetch,
     PRODUCT_MCP_DIRECT_TOOLS,{
-      authenticate:async()=>{
+      authenticate:async(candidate,candidateEnv)=>{
         authenticates++;
+        assert.equal(candidateEnv,ENV,"device-scoped OAuth authentication must receive the canonical Platform environment");
+        assert.equal(candidate.headers.get("authorization"),"Bearer test-product-mcp-token",
+          "device-scoped authentication must reuse the original MCP OAuth bearer");
         return {ok:true,ownerUserId:owner,clientId:client,expiresAt:Math.floor(Date.now()/1000)+3600} as any;
       },
       resolve:async()=>{
@@ -561,8 +564,12 @@ test("repository catalog uses OAuth app identity and explicit device without cen
   let resolves=0,opens=0;
   const gateway=createCanonicalProductMcpGateway(ENV,fakeHandlers().handlers,fetch,
     PRODUCT_MCP_DIRECT_TOOLS,{
-      authenticate:async()=>({ok:true,ownerUserId:owner,clientId:client,
-        expiresAt:Math.floor(Date.now()/1000)+3600} as any),
+      authenticate:async(candidate,candidateEnv)=>{
+        assert.equal(candidateEnv,ENV,"repository catalog authentication must receive the canonical Platform environment");
+        assert.equal(candidate.headers.get("authorization"),"Bearer test-product-mcp-token");
+        return {ok:true,ownerUserId:owner,clientId:client,
+          expiresAt:Math.floor(Date.now()/1000)+3600} as any;
+      },
       resolve:async()=>{resolves++;return {ok:false,error:"central_session_marker_required"};},
       open:async()=>{opens++;throw new Error("repository catalog must not open a conversation binding");},
     });
@@ -587,7 +594,7 @@ test("device tools fail closed without an authenticated OAuth client", async () 
     assert.equal(response.status, 200);
     const json = await response.json();
     assert.equal(json.result.isError, true);
-    assert.equal(json.result.structuredContent.error, "product_mcp_app_not_connected");
+    assert.equal(json.result.structuredContent.error, "product_auth_required");
   }
 });
 
