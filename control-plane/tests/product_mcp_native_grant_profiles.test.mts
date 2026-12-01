@@ -96,9 +96,9 @@ test("one full computer activation includes typed device Blender and repository 
   const full = ownerMcpGrantProfile("full-computer-control");
   assert.equal(full?.scope, "device");
   const capabilities = new Map(full?.capabilities.map(item => [item.capability, item.accessMode]));
-  assert.equal(capabilities.size, 49);
+  assert.equal(capabilities.size, 50);
   for (const action of [
-    "computer.terminal_exec", "computer.process_start", "computer.process_stop",
+    "computer.terminal_exec", "computer.process_start", "computer.process_stop", "computer.activity_status",
     "computer.text_read", "computer.text_write", "computer.path_remove",
     "computer.blender_start", "computer.blender_save", "workspace.repository_catalog",
   ]) assert.ok(capabilities.has(action), action);
