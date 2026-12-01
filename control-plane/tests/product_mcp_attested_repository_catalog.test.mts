@@ -36,7 +36,7 @@ function request(deviceId = DEVICE, args: Record<string, unknown> = {}) {
   });
 }
 
-function catalog(profile = "repository-catalog-read", access_mode: "read" | "write" = "read") {
+function catalog(profile = "full-computer-control", access_mode: "read" | "write" = "read") {
   return {
     ok: true,
     targets: [{
@@ -52,13 +52,14 @@ function catalog(profile = "repository-catalog-read", access_mode: "read" | "wri
   };
 }
 
-test("repository catalog requires exact least-privilege device grant", () => {
+test("repository catalog is included only in the full computer activation", () => {
   assert.equal(catalogAllowsRepositoryCatalog(catalog(), DEVICE), true);
   assert.equal(catalogAllowsRepositoryCatalog(catalog("computer-observe"), DEVICE), false);
-  assert.equal(catalogAllowsRepositoryCatalog(catalog("repository-catalog-read", "write"), DEVICE), false);
+  assert.equal(catalogAllowsRepositoryCatalog(catalog("repository-catalog-read"), DEVICE), false);
+  assert.equal(catalogAllowsRepositoryCatalog(catalog("full-computer-control", "write"), DEVICE), false);
 });
 
-test("repository catalog enqueues read-only action for attested device", async () => {
+test("repository catalog enqueues read-only action for an activated computer", async () => {
   let observed: any = null;
   const handler = createAttestedRepositoryCatalogHandler(ENV, TRUSTED, {
     authenticate: identity,
@@ -165,7 +166,7 @@ test("repository catalog retries reuse the signed MCP correlation instead of que
   assert.equal(keys.length, 2);
 });
 
-test("second Owner device repository catalog respects its own read grant", async () => {
+test("second Owner device repository catalog requires its own full computer activation", async () => {
   const other = "66666666-6666-4666-8666-666666666666";
   let delivered: any = null;
   const handler = createAttestedRepositoryCatalogHandler(ENV, TRUSTED, {
