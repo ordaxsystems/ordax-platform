@@ -31,6 +31,7 @@ import {
   NATIVE_SURFACE_DEVICE_ACTIONS,
   NATIVE_INTELLIGENCE_DEVICE_ACTIONS,
   DEVICE_BLENDER_ACTIONS,
+  COMPUTER_DEVICE_ACTIONS,
   USB_MEDIA_DEVICE_ACTIONS,
 } from "./product_action_scope.ts";
 import { validAttestedBlenderActionArguments } from "./product_mcp_attested_project_action.ts";
@@ -465,7 +466,15 @@ export function catalogAllowsAttestedDeviceAction(
   }
   if (!target || !Array.isArray(target.grant_groups)
     || target.grant_groups.length > 128) return false;
-  if (target.client_connected === true && target.online === true) return productCapabilityAccessMode(action) !== null;
+  // Computer control is device-wide and follows the active OAuth connection
+  // to this exact online device. Legacy per-capability/profile grants are not
+  // a fallback for computer actions; revoking/disconnecting the client ends
+  // this authority. Other device capabilities retain their dedicated grants.
+  if (COMPUTER_DEVICE_ACTIONS.has(action) || DEVICE_BLENDER_ACTIONS.has(action)) {
+    return target.client_connected === true
+      && target.online === true
+      && productCapabilityAccessMode(action) !== null;
+  }
   if (target.grant_groups.length < 1) return false;
 
   const profile = requiredProfile(action);
