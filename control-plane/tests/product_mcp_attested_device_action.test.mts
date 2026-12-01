@@ -442,7 +442,7 @@ test("overlapping observe and interactive groups remain deterministic", () => {
 
 test("connected OAuth MCP app receives device access without per-profile grants",()=>{
   const connected={ok:true,targets:[{
-    device_id:DEVICE,client_connected:true,grant_groups:[],
+    device_id:DEVICE,online:true,client_connected:true,grant_groups:[],
   }]};
   for(const action of ["computer.terminal_exec","computer.type","computer.screenshot",
     "forge.app_read","ordax.surface.status","usb.list","workspace.repository_catalog"]){
@@ -450,6 +450,9 @@ test("connected OAuth MCP app receives device access without per-profile grants"
   }
   assert.equal(catalogAllowsAttestedDeviceAction({
     ok:true,targets:[{device_id:DEVICE,client_connected:false,grant_groups:[]}],
+  },DEVICE,"computer.terminal_exec"),false);
+  assert.equal(catalogAllowsAttestedDeviceAction({
+    ok:true,targets:[{device_id:DEVICE,online:false,client_connected:true,grant_groups:[]}],
   },DEVICE,"computer.terminal_exec"),false);
 });
 test("full-computer-control is an explicit alternative authority for published actions", () => {
