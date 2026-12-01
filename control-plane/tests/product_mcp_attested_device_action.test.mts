@@ -174,7 +174,7 @@ test("device terminal is included in the one full computer activation", async ()
   assert.equal(calls, 1);
   const denied = createAttestedDeviceActionHandler(ENV, TRUSTED, {
     authenticate: identity,
-    listTargets: async () => catalog(grantGroup("full-computer-control", "computer.terminal_exec", "write")),
+    listTargets: async () => catalog(grantGroup("device-native-terminal", "computer.terminal_exec", "write")),
     enqueue: async () => { throw Error("must not enqueue"); },
   });
   assert.equal((await denied(actionRequest("computer.terminal_exec", args))).status, 403);
