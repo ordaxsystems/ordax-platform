@@ -174,7 +174,7 @@ test("device terminal is included in the one full computer activation", async ()
   assert.equal(calls, 1);
   const denied = createAttestedDeviceActionHandler(ENV, TRUSTED, {
     authenticate: identity,
-    listTargets: async () => catalog(grantGroup("computer-filesystem", "computer.terminal_exec", "write")),
+    listTargets: async () => catalog(grantGroup("full-computer-control", "computer.terminal_exec", "write")),
     enqueue: async () => { throw Error("must not enqueue"); },
   });
   assert.equal((await denied(actionRequest("computer.terminal_exec", args))).status, 403);
@@ -512,7 +512,7 @@ test("missing grant returns the capability family's owner remediation without en
     let enqueued = false;
     const handler = createAttestedDeviceActionHandler(ENV, TRUSTED, {
       authenticate: identity,
-      listTargets: async () => catalog(grantGroup("computer-observe", "computer.active_window", "read")),
+      listTargets: async () => catalog(grantGroup("full-computer-control", "computer.active_window", "read")),
       enqueue: async () => { enqueued = true; throw new Error("must not enqueue"); },
     });
     const response = await handler(actionRequest(action, args));
