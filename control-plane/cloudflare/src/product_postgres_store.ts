@@ -393,7 +393,7 @@ const RPC_SPECS = {
     keys: ["p_owner_user_id", "p_device_id"],
     casts: ["uuid", "uuid"],
   },
-  ordax_retire_owner_product_device_v1: {
+  ordax_revoke_owner_product_device_v1: {
     keys: ["p_owner_user_id", "p_device_id"],
     casts: ["uuid", "uuid"],
   },
@@ -1460,15 +1460,15 @@ export async function listOwnerMcpDevices(
   });
 }
 
-/** Retire only the signed Owner's exact offline DEV device.
- * The PostgreSQL authority atomically revokes device credentials and grants.
+/** Revoke the signed Owner's exact active device regardless of presence or channel.
+ * PostgreSQL atomically revokes its credential and all app grants.
  */
-export async function retireOwnerProductDevice(
+export async function revokeOwnerProductDevice(
   env: ProductPostgresEnv, ownerUserId: string, deviceId: string,
 ): Promise<JsonObject> {
   if (!isCanonicalUuid(ownerUserId) || !isCanonicalUuid(deviceId))
-    throw new ProductPostgresError("owner_device_retire_invalid", 400);
-  return callRpc<JsonObject>(env, "ordax_retire_owner_product_device_v1", {
+    throw new ProductPostgresError("owner_device_revoke_invalid", 400);
+  return callRpc<JsonObject>(env, "ordax_revoke_owner_product_device_v1", {
     p_owner_user_id: ownerUserId, p_device_id: deviceId,
   });
 }

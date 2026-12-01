@@ -103,6 +103,13 @@ test("continuity argument contracts are repository-bound and reject caller-injec
   }), false);
 });
 
+test("connected OAuth app reuses one project binding for continuity without a per-tool profile",()=>{
+  const connected={ok:true,targets:[{device_id:DEVICE,client_connected:true,grant_groups:[]}]};
+  assert.equal(catalogAllowsAttestedProjectContinuityAction(connected,DEVICE,SPACE,PROJECT,"continuity.get"),true);
+  assert.equal(catalogAllowsAttestedProjectContinuityAction(connected,DEVICE,SPACE,PROJECT,"continuity.update"),true);
+  assert.equal(catalogAllowsAttestedProjectContinuityAction(connected,DEVICE,SPACE,PROJECT,"unpublished.action"),false);
+});
+
 test("read continuity action resolves canonical project and injects immutable scope", async () => {
   let observed: any = null;
   const handler = createAttestedProjectContinuityHandler(ENV, TRUSTED, {

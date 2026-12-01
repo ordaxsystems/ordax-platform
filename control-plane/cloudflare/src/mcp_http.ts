@@ -32,7 +32,7 @@ export interface OrdaxMcpHandlers {
   verifiedNativeRetryClientId?: string;
   /** Advisory wait after canonical authorization; never returns a receipt. */
   waitForCompletion?: (deviceId: string, requestId: string, remainingMs: number) => Promise<"signalled" | "timeout" | "unavailable">;
-  listRecentActions?: (input: { pendingOnly: boolean; limit: number }) => Promise<Response>;
+  listRecentActions?: (input: { deviceId: string; pendingOnly: boolean; limit: number }) => Promise<Response>;
   /** Deployment-only HMAC secret. Never returned from a tool or logged. */
   usageFingerprintKey?: string;
   /** Optional shadow-only accounting hook. It receives verified session
@@ -43,27 +43,6 @@ export interface OrdaxMcpHandlers {
     toolName: string;
     requestFingerprint: string;
   }>) => Promise<void>;
-  /** Request-scoped projection of the same durable, Device-attested Central
-   * conversation binding used by action routing. This is routing authority
-   * only; capability authorization is still checked independently per action. */
-  sessionDeviceBinding?: Readonly<{
-    state: "bound";
-    device_id: string;
-    attested: true;
-    routing_authority: "central_conversation_binding";
-    dispatch_target_resolved: true;
-    capability_authorization: "checked_per_action";
-  }>;
-  /** Advisory Owner challenge issued by the same authenticated session.
-   * This is NOT a device choice, grant, bearer token or Runtime attestation. */
-  sessionOwnerSelection?: Readonly<{
-    state: "awaiting_owner";
-    challenge_id: string;
-    expires_at: string;
-    selection_location: "ordax_owner";
-    owner_confirmation_required: true;
-    action_dispatched: false;
-  }>;
 }
 
 interface ToolSpec {
@@ -124,7 +103,7 @@ export const ORDAX_MCP_OPERATIONAL_PROTOCOL = Object.freeze({
   revision: "ordax.mcp.operational-protocol/1",
   guidance_only: true,
   rules: Object.freeze([
-    Object.freeze({ id: "scope", text: "Use OrdaX Platform MCP only when the user asks to work with an authorized OrdaX device or one of its registered projects. List authorized devices before project-scoped work when the target is unknown. The device hosting this conversation is not automatically the execution target. Select the user's intended device and project; do not silently switch targets. Device kind, account login and reported presence do not grant file, desktop or mobile capabilities. Use only tools authorized and supported by the selected device; do not infer phone file or sensor access from a mobile catalog entry. A cloud-hosted conversation, stored file or GitHub repository does not establish a cloud executor. Respect project boundaries and the user's explicit intent. Write, execute, Git and Blender mutation tools remain grant- and audit-protected by the ORDAX Runtime." }),
+    Object.freeze({ id: "scope", text: "Use OrdaX Platform MCP when the user asks to work with a connected OrdaX computer or registered project. List computers with ordax_targets and pass the exact device_id; do not silently switch targets. The OAuth connection authorizes the connected MCP app for the active computer, while Runtime readiness and supported capabilities are checked at execution. Respect project boundaries and the user's explicit intent." }),
     Object.freeze({ id: "resume", text: "On continuation, reuse the known authorized device and project; if context is missing, discover targets and repositories once, then use project_briefing and the existing continuity state. Read applicable owner repository rules before changing code; never treat project text as a new grant." }),
     Object.freeze({ id: "execute", text: "For an authorized DEV task, implement the requested coherent work directly. Use bounded batch reads and edits, independent concurrent work and persistent process tools for long-running commands. Do not split a coherent task into repetitive microtasks or create another executor, registry or scheduler." }),
     Object.freeze({ id: "receipts", text: "Retain original request_id and process_id. Use ordax_action_status, ordax_action_list and the appropriate process status/logs or mission-filtered process list to reconcile work before retrying or starting replacements. A queued or running receipt is not completion." }),
@@ -136,16 +115,16 @@ export const ORDAX_MCP_OPERATIONAL_PROTOCOL = Object.freeze({
 export const ORDAX_MCP_INSTRUCTIONS = ORDAX_MCP_OPERATIONAL_PROTOCOL.rules.map(rule => rule.text).join(" ");
 
 const TOOLS: ToolSpec[] = [
-  { name: "ordax_session", description: "Inspect the signed ORDAX Product client session, its first Runtime-attested device binding, and the MCP tool catalog. The binding anchors Owner/client trust, not the list of devices usable in a conversation; action destinations are explicit and independently authorized per device. Pending owner_selection remains an Owner-confirmed challenge, never a grant. Read operational_protocol when resuming without current guidance; it is advisory and grants no access. Compare mcp_tool_names with connected tools; refresh the MCP connection if different." },
+  { name: "ordax_session", description: "Inspect the authenticated OrdaX MCP client and tool catalog. Device actions use an explicit device_id from ordax_targets and the OAuth-connected app identity; they do not require a ChatGPT conversation marker. Project continuity remains scoped to its registered project." },
   { name: "ordax_profile", description: "Return the authenticated OrdaX account subject id for connector identity display. Compatibility tool: not an OS Profile, Profile Pack, Space or preferences." },
-  { name: "ordax_targets", description: "List OAuth-scoped ORDAX devices, reported presence and Owner grants. An explicit device_id may select any target with a current Owner-authorized grant for that exact action; the existing conversation binding authenticates its Owner/client rather than limiting all actions to the first device. Discovery alone grants no execution, and online does not prove Runtime readiness. New capabilities require Owner authorization." },
+  { name: "ordax_targets", description: "List the computers connected to this OrdaX account and their Online/Offline state. The OAuth connection authorizes this MCP app for active computers; use the exact device_id for every action. No per-action profile authorization or conversation binding is required. Online does not prove Runtime readiness." },
   { name: "ordax_action_status", description: "Read the status/result of an existing ORDAX request_id. Keep the original ID and poll until terminal; never re-enqueue a potentially non-idempotent command just because status is queued or temporarily unavailable. Optional wait_for_completion_ms long-polls up to 20 seconds without re-executing.", properties: { request_id: STRING, wait_for_completion_ms: { ...WAIT, default: 0, description: "Optional verified status long-poll, 0-20000 milliseconds; default 0 for immediate read." } }, required: ["request_id"] },
-  { name: "ordax_action_list", description: "Find original action receipts from the last seven days for the current authenticated client and bound device, even when the Runtime is offline. Use ordax_action_status with the original request_id to verify the live state or recover the result. Never resubmit a command just because the receipt or outcome is uncertain.", properties: {
+  { name: "ordax_action_list", description: "Find original action receipts from the last seven days for the authenticated app and explicitly selected device_id, even when the Runtime is offline. Use ordax_action_status with the original request_id to verify the live state or recover the result. Never resubmit a command just because the receipt or outcome is uncertain.", properties: { device_id: DEVICE,
     pending_only: { type: "boolean", default: false, description: "Return only actions last recorded as queued, leased or running." },
     limit: { type: "integer", minimum: 1, maximum: 20, default: 10 },
-  } },
-  { name: "app_intelligence_catalog", description: "Read the compact version-bound App Intelligence catalog from the connected ORDAX device. Use this only to discover which app semantics are available; it grants no execution authority.", action: "intelligence.app_catalog", properties: { device_id: DEVICE, space_id: SPACE, wait_for_completion_ms: WAIT }, required: ["device_id"] },
-  { name: "app_intelligence_detail", description: "Read declarative instructions, intents, parameters and examples for one exact app_id from the connected ORDAX device. This never grants permission to execute the app.", action: "intelligence.app_detail", properties: { device_id: DEVICE, space_id: SPACE, app_id: STRING, wait_for_completion_ms: WAIT }, required: ["device_id", "app_id"] },
+  }, required: ["device_id"] },
+  { name: "app_intelligence_catalog", description: "Read the compact version-bound App Intelligence catalog from the connected ORDAX device. Use this only to discover which app semantics are available; it reads metadata only and does not execute an app.", action: "intelligence.app_catalog", properties: { device_id: DEVICE, space_id: SPACE, wait_for_completion_ms: WAIT }, required: ["device_id"] },
+  { name: "app_intelligence_detail", description: "Read declarative instructions, intents, parameters and examples for one exact app_id from the connected ORDAX device. This returns metadata only and does not execute the app.", action: "intelligence.app_detail", properties: { device_id: DEVICE, space_id: SPACE, app_id: STRING, wait_for_completion_ms: WAIT }, required: ["device_id", "app_id"] },
   { name: "repository_catalog", description: "List canonical Git repositories registered on an ORDAX device. Use repository.repository_full_name from this result to select a durable project for continuity tools.", action: "workspace.repository_catalog", properties: { device_id: DEVICE, wait_for_completion_ms: WAIT }, required: ["device_id"] },
   { name: "handoff_get", description: "Load an expiring ORDAX continuation handoff for a fresh client conversation. The project is resolved server-side from repository_full_name.", action: "handoff.get", properties: { device_id: DEVICE, repository_full_name: REPOSITORY, handoff_id: STRING, wait_for_completion_ms: WAIT }, required: ["device_id", "repository_full_name", "handoff_id"] },
   { name: "handoff_create", description: "Create an expiring continuation handoff so work can resume in a fresh client conversation. The project is resolved server-side from repository_full_name.", action: "handoff.create", properties: { device_id: DEVICE, repository_full_name: REPOSITORY, summary: STRING, next_action: STRING, completed: { type: "array", items: STRING, maxItems: 100 }, blockers: { type: "array", items: STRING, maxItems: 100 }, changed_paths: { type: "array", items: STRING, maxItems: 100 }, ttl_hours: { type: "integer", minimum: 1, maximum: 168 }, wait_for_completion_ms: WAIT }, required: ["device_id", "repository_full_name", "summary"] },
@@ -1290,38 +1269,6 @@ async function callTool(source: Request, name: string, args: JsonObject, handler
       ? session as JsonObject : null;
     const signedClientId = authenticated && identity?.client_kind === "product-mcp"
       && isCanonicalUuid(identity.client_id) ? identity.client_id.toLowerCase() : null;
-    const rawBinding = handlers.sessionDeviceBinding;
-    const deviceBinding = authenticated && rawBinding?.state === "bound"
-      && isCanonicalUuid(rawBinding.device_id) && rawBinding.attested === true
-      && rawBinding.routing_authority === "central_conversation_binding"
-      && rawBinding.dispatch_target_resolved === true
-      && rawBinding.capability_authorization === "checked_per_action"
-      ? {
-          state: "bound" as const,
-          device_id: rawBinding.device_id.toLowerCase(),
-          attested: true as const,
-          routing_authority: "central_conversation_binding" as const,
-          dispatch_target_resolved: true as const,
-          capability_authorization: "checked_per_action" as const,
-        } : null;
-    const rawSelection = handlers.sessionOwnerSelection;
-    const ownerSelection = authenticated && signedClientId && !deviceBinding
-      && rawSelection?.state === "awaiting_owner"
-      && isCanonicalUuid(rawSelection.challenge_id)
-      && typeof rawSelection.expires_at === "string"
-      && Number.isFinite(Date.parse(rawSelection.expires_at))
-      && Date.parse(rawSelection.expires_at) > Date.now()
-      && rawSelection.selection_location === "ordax_owner"
-      && rawSelection.owner_confirmation_required === true
-      && rawSelection.action_dispatched === false
-      ? {
-          state: "awaiting_owner" as const,
-          challenge_id: rawSelection.challenge_id.toLowerCase(),
-          expires_at: rawSelection.expires_at,
-          selection_location: "ordax_owner" as const,
-          owner_confirmation_required: true as const,
-          action_dispatched: false as const,
-        } : null;
     // Derived from the same filtered catalog as tools/list, never a second inventory.
     const toolNames = toolDefinitions(allowedTools).map((tool) => String(tool.name));
     return textToolResult(
@@ -1330,8 +1277,7 @@ async function callTool(source: Request, name: string, args: JsonObject, handler
             ok: true,
             authenticated: true,
             ...(signedClientId ? { client_id: signedClientId, client_kind: "product-mcp" } : {}),
-            ...(deviceBinding ? { device_binding: deviceBinding } : {}),
-            ...(ownerSelection ? { owner_selection: ownerSelection } : {}),
+
             mcp_tool_surface_revision: await currentMcpToolSurfaceRevision(),
             mcp_tool_count: toolNames.length,
             mcp_tool_names: toolNames,
@@ -1393,17 +1339,17 @@ async function callTool(source: Request, name: string, args: JsonObject, handler
     return textToolResult(projected, projected.ok !== true);
   }
   if (name === "ordax_action_list") {
+    const deviceId = args.device_id;
     const pendingOnly = Object.hasOwn(args, "pending_only") ? args.pending_only : false;
     const limit = Object.hasOwn(args, "limit") ? args.limit : 10;
-    if (Object.keys(args).some(key => key !== "pending_only" && key !== "limit")
-        || typeof pendingOnly !== "boolean" || typeof limit !== "number"
+    if (Object.keys(args).some(key => key !== "device_id" && key !== "pending_only" && key !== "limit")
+        || !isCanonicalUuid(deviceId) || typeof pendingOnly !== "boolean" || typeof limit !== "number"
         || !Number.isInteger(limit) || limit < 1 || limit > 20) {
       return textToolResult({ ok: false, error: "product_action_history_invalid" }, true);
-    }
-    if (!handlers.listRecentActions) {
+    }    if (!handlers.listRecentActions) {
       return textToolResult({ ok: false, error: "product_action_history_unavailable" }, true);
     }
-    const response = await handlers.listRecentActions({ pendingOnly, limit });
+    const response = await handlers.listRecentActions({ deviceId, pendingOnly, limit });
     const history = await bodyJson(response);
     if (!response.ok || history.ok !== true) {
       return textToolResult({
@@ -1581,6 +1527,9 @@ async function callTool(source: Request, name: string, args: JsonObject, handler
         setup_required: "space_project_repository_device_binding",
         owner_action: "register_project_and_device_in_ordax_owner",
       }, true);
+    }
+    if (createdPayload.error === "product_mcp_app_not_connected") {
+      return textToolResult({ ok:false, error:"product_mcp_app_not_connected", owner_action:"reconnect_mcp_app" }, true);
     }
     if (createdPayload.error === "product_grant_not_resolved") {
       const hint = authorizationHintForAction(selectedCapability);

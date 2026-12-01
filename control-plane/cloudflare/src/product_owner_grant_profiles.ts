@@ -49,7 +49,9 @@ function profile(scope: "device" | "project", capabilities: Iterable<string>): O
   });
 }
 
-const fullComputer = profile("device", COMPUTER_DEVICE_ACTIONS);
+// DEV Blender is inherited by the broad profile only on development targets. Native OrdaX apps keep dedicated profiles.
+const computerWithoutUsb = [...COMPUTER_DEVICE_ACTIONS].filter((action) => !USB_MEDIA_DEVICE_ACTIONS.has(action));
+const fullComputer = profile("device", [...computerWithoutUsb, ...DEVICE_BLENDER_ACTIONS, ...APP_INTELLIGENCE_DEVICE_ACTIONS, ...REPOSITORY_CATALOG_DEVICE_ACTIONS]);
 const computerProfiles = Object.fromEntries(Object.entries(OWNER_DEVICE_COMPUTER_GRANT_PROFILES)
   .map(([key, capabilities]) => [key, profile("device", capabilities)]));
 

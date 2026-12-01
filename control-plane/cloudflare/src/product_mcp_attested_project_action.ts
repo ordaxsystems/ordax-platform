@@ -426,7 +426,12 @@ export function catalogAllowsAttestedProjectAction(
     if (id === trustedDeviceId.toLowerCase()) target = rawTarget;
   }
   if (!target || !Array.isArray(target.grant_groups)
-    || target.grant_groups.length < 1 || target.grant_groups.length > 128) return false;
+    || target.grant_groups.length > 128) return false;
+  // OAuth consent connects this MCP app once. The canonical enqueue RPC
+  // creates/reuses the project grant only after validating the active
+  // Owner-confirmed Device/Project binding and its capability ceiling.
+  if (target.client_connected === true) return profileForAction(action) !== null;
+  if (target.grant_groups.length < 1) return false;
 
   let allowed = false;
   for (const rawGroup of target.grant_groups) {

@@ -1,4 +1,4 @@
-import assert from "node:assert/strict";
+﻿import assert from "node:assert/strict";
 import test from "node:test";
 import { ownerMcpGrantProfile, productCapabilityAccessMode } from "../cloudflare/src/product_owner_grant_profiles.ts";
 
@@ -98,6 +98,6 @@ test("Blender on a device has independent typed read/write authority", () => {
     const deviceAction = item.capability.replace("blender.live_", "computer.blender_");
     assert.deepEqual(local?.capabilities.find(x => x.capability === deviceAction),
       { capability: deviceAction, accessMode: item.accessMode });
-    assert.equal(ownerMcpGrantProfile("full-computer-control")?.capabilities.some(x => x.capability === deviceAction), false);
+    assert.equal(ownerMcpGrantProfile("full-computer-control")?.capabilities.some(x => x.capability === deviceAction), true);
   }
 });

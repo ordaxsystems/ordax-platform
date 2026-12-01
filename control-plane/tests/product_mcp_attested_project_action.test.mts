@@ -49,6 +49,9 @@ function grantGroup(capability: string, access_mode: "read" | "write",
 function catalog(...groups: ReturnType<typeof grantGroup>[]) {
   return { ok: true, targets: [{ device_id: DEVICE, grant_groups: groups }] };
 }
+function connectedCatalog(...groups: ReturnType<typeof grantGroup>[]) {
+  return { ok: true, targets: [{ device_id: DEVICE, client_connected: true, grant_groups: groups }] };
+}
 
 test("terminal and supervisor schemas are explicit, strict and bounded", () => {
   assert.equal(validAttestedProjectActionArguments("terminal.exec", { argv: ["python", "--version"] }), true);
@@ -73,6 +76,31 @@ test("terminal and supervisor schemas are explicit, strict and bounded", () => {
   assert.equal(validAttestedProjectActionArguments("continuity.update", { summary: "not exposed" }), false);
 });
 
+test("connected OAuth app reuses project binding authorization without per-tool profiles", async () => {
+  assert.equal(catalogAllowsAttestedProjectAction(
+    connectedCatalog(), DEVICE, SCOPE, "browser.list"), true);
+  assert.equal(catalogAllowsAttestedProjectAction(
+    connectedCatalog(), DEVICE, SCOPE, "terminal.exec"), true);
+  assert.equal(catalogAllowsAttestedProjectAction(
+    connectedCatalog(), DEVICE, SCOPE, "unpublished.action"), false);
+
+  let received: any = null;
+  const handler = createAttestedProjectActionHandler(ENV, TRUSTED, {
+    authenticate: identity, resolveProject,
+    listTargets: async () => connectedCatalog(),
+    enqueue: async (_env, input) => {
+      received = input;
+      return { ok: true, replayed: false, request_id: REQUEST, effect_id: EFFECT, status: "queued" };
+    },
+    operationId: () => OPERATION,
+  });
+  const response = await handler(actionRequest("browser.list"));
+  assert.equal(response.status, 202);
+  assert.equal(received.capability, "browser.list");
+  assert.equal(received.spaceId, SPACE);
+  assert.equal(received.projectId, PROJECT);
+  assert.equal(received.payload._ordax_project_scope.repository_full_name, REPOSITORY);
+});
 test("browser tabs require exact project grant and validated tab selectors", async () => {
   const grant = grantGroup("browser.tab_open", "write", { profile: "project-browser-automation" });
   assert.equal(catalogAllowsAttestedProjectAction(catalog(grant), DEVICE, SCOPE, "browser.tab_open"), true);

@@ -69,7 +69,7 @@ test("a configured but disconnected Hyperdrive reports not ready, even with heal
   assert.deepEqual(body, {
     ok: false, service: "ordax-platform-mcp",
     oauth_discovery_ready: true, postgres_ready: false,
-    conversation_topology: "user_chatgpt_direct", model_relay: false,
+    conversation_topology: "direct_oauth_mcp_client", model_relay: false,
     supports_attested_remote_reads: false, supports_remote_actions: false,
     error: "product_postgres_unavailable", postgres_failure_stage: "connect",
   });

@@ -91,7 +91,7 @@ test("Native Aura consultation uses only an exact dedicated Owner grant and prom
     });
     const response=await denied(actionRequest(action,args));
     assert.equal(response.status,403,name);
-    assert.equal((await response.json()).required_profile,"ordax-intelligence-consult");
+    assert.deepEqual(await response.json(),{ok:false,error:"product_mcp_app_not_connected",owner_action:"reconnect_mcp_app"});
   }
 });
 
@@ -440,6 +440,18 @@ test("overlapping observe and interactive groups remain deterministic", () => {
   assert.equal(catalogAllowsAttestedDeviceAction(mixed, DEVICE, "computer.click"), true);
 });
 
+test("connected OAuth MCP app receives device access without per-profile grants",()=>{
+  const connected={ok:true,targets:[{
+    device_id:DEVICE,client_connected:true,grant_groups:[],
+  }]};
+  for(const action of ["computer.terminal_exec","computer.type","computer.screenshot",
+    "forge.app_read","ordax.surface.status","usb.list","workspace.repository_catalog"]){
+    assert.equal(catalogAllowsAttestedDeviceAction(connected,DEVICE,action),true,action);
+  }
+  assert.equal(catalogAllowsAttestedDeviceAction({
+    ok:true,targets:[{device_id:DEVICE,client_connected:false,grant_groups:[]}],
+  },DEVICE,"computer.terminal_exec"),false);
+});
 test("full-computer-control is an explicit alternative authority for published actions", () => {
   assert.equal(catalogAllowsAttestedDeviceAction(
     catalog(grantGroup("full-computer-control", "computer.hotkey", "write")),
@@ -499,7 +511,7 @@ test("ungranted target cannot borrow the conversation device grant", async () =>
   const other = "66666666-6666-4666-8666-666666666666";
   const response = await handler(actionRequest("computer.click", { x: 1, y: 2 }, other));
   assert.equal(response.status, 403);
-  assert.equal((await response.json()).error, "product_grant_not_resolved");
+  assert.equal((await response.json()).error, "product_mcp_app_not_connected");
   assert.equal(touched, true);
 });
 
@@ -521,12 +533,7 @@ test("missing grant returns the capability family's owner remediation without en
     });
     const response = await handler(actionRequest(action, args));
     assert.equal(response.status, 403);
-    assert.deepEqual(await response.json(), {
-      ok: false,
-      error: "product_grant_not_resolved",
-      required_profile: expectedProfile,
-      owner_action: "authorize_in_ordax_owner_permissions",
-    });
+    assert.deepEqual(await response.json(),{ok:false,error:"product_mcp_app_not_connected",owner_action:"reconnect_mcp_app"});
     assert.equal(enqueued, false);
   }
 });
@@ -676,7 +683,7 @@ test("cross-device without specific target grant never dispatches", async () => 
 
   const response = await handler(actionRequest("computer.terminal_exec", { argv: ["id"] }, other));
   assert.equal(response.status, 403);
-  assert.equal((await response.json()).error, "product_grant_not_resolved");
+  assert.equal((await response.json()).error, "product_mcp_app_not_connected");
   assert.equal(catalogQueries, 1);
   assert.equal(enqueues, 0);
 
@@ -884,9 +891,17 @@ test("local Blender uses a separate device grant, typed arguments and null proje
   assert.equal(validAttestedDeviceActionArguments(action, { ...args, project: "repo" }), false);
   assert.equal(validAttestedDeviceActionArguments("computer.blender_run_script", {}), false);
   const allowed = catalog(grantGroup("device-blender-control", action, "write"));
-  for (const profile of ["full-computer-control", "project-blender-control"]) {
-    assert.equal(catalogAllowsAttestedDeviceAction(catalog(grantGroup(profile, action, "write")), DEVICE, action), false);
-  }
+  // The broad profile inherits Blender only when the canonical target says DEV.
+  const broad = catalog(grantGroup("full-computer-control", action, "write"));
+  assert.equal(catalogAllowsAttestedDeviceAction(broad, DEVICE, action), false, "unknown channel fails closed");
+  assert.equal(catalogAllowsAttestedDeviceAction({
+    ...broad, targets: [{ ...broad.targets[0], channel: "production" }],
+  }, DEVICE, action), false, "production remains isolated");
+  assert.equal(catalogAllowsAttestedDeviceAction({
+    ...broad, targets: [{ ...broad.targets[0], channel: "development" }],
+  }, DEVICE, action), true, "DEV full-computer-control inherits Blender");
+  assert.equal(catalogAllowsAttestedDeviceAction(
+    catalog(grantGroup("project-blender-control", action, "write")), DEVICE, action), false);
   assert.equal(catalogAllowsAttestedDeviceAction(catalog(grantGroup("device-blender-control", action, "read")), DEVICE, action), false);
   let calls = 0;
   const handler = createAttestedDeviceActionHandler(ENV, TRUSTED, {

@@ -11,8 +11,8 @@ const ENV = Object.freeze({
   POSTGRES: { connectionString: "postgresql://localhost:6543/example" },
 });
 const MCP_URL = "https://canary.example/mcp";
-const request = (name: string, args: Record<string, unknown> = {}) => new Request(MCP_URL, {
-  method: "POST", headers: { "content-type": "application/json" },
+const request = (name: string, args: Record<string, unknown> = {}, authorized = false) => new Request(MCP_URL, {
+  method: "POST", headers: { "content-type": "application/json", ...(authorized ? { authorization: "Bearer test-product-mcp-token" } : {}) },
   body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
 });
 function fakeHandlers() {
@@ -25,53 +25,54 @@ function fakeHandlers() {
   return { handlers, calls };
 }
 
-test("direct MCP recovers a missing receipt through the bound device without dispatch", async () => {
+test("direct MCP recovers a missing receipt through explicit OAuth device selection without dispatch", async () => {
   const owner = "11111111-1111-4111-8111-111111111111";
   const client = "22222222-2222-4222-8222-222222222222";
   const device = "33333333-3333-4333-8333-333333333333";
+  const otherDevice = "55555555-5555-4555-8555-555555555555";
   const receipt = "44444444-4444-4444-8444-444444444444";
-  const { handlers } = fakeHandlers();
-  let reads = 0;
-  let bound = true;
-  const gateway = createCanonicalProductMcpGateway(ENV, {
+  const {handlers} = fakeHandlers();
+  let reads=0,targetReads=0,resolves=0;
+  const gateway=createCanonicalProductMcpGateway(ENV,{
     ...handlers,
-    getAction: async (_request, requestId) => {
-      assert.equal(requestId, receipt);
-      return Response.json({ ok: true, action: { request_id: receipt,
-        action: "computer.text_write", status: "failed", error_code: "execution_outcome_unconfirmed" } });
+    targets:async()=>{targetReads++;return Response.json({ok:true,targets:[{device_id:device}]});},
+    getAction:async(_request,requestId)=>{
+      assert.equal(requestId,receipt);
+      return Response.json({ok:true,action:{request_id:receipt,
+        action:"computer.text_write",status:"failed",error_code:"execution_outcome_unconfirmed"}});
     },
-  }, fetch, PRODUCT_MCP_DIRECT_TOOLS, {
-    resolve: async () => bound
-      ? { ok: true, ownerUserId: owner, clientId: client, deviceId: device, requestId: null, expiresAt: null }
-      : { ok: false, error: "central_session_unbound" },
-    open: async () => assert.fail("History must not open a new binding"),
-    listRecentActions: async (_env, input) => {
+  },fetch,PRODUCT_MCP_DIRECT_TOOLS,{
+    authenticate:async()=>({ok:true,ownerUserId:owner,clientId:client,
+      expiresAt:Math.floor(Date.now()/1000)+3600} as any),
+    resolve:async()=>{resolves++;return {ok:false,error:"central_session_marker_required"};},
+    open:async()=>assert.fail("Action history must not open a central conversation binding"),
+    listRecentActions:async(_env,input)=>{
       reads++;
-      assert.deepEqual(input, { ownerUserId: owner, clientId: client, deviceId: device,
-        pendingOnly: false, limit: 10 });
-      return { ok: true, actions: [{ request_id: receipt, device_id: device, project_id: null,
-        name: "computer.text_write", status: "failed", error_code: "execution_outcome_unconfirmed",
-        created_at: "2026-11-20T06:01:00Z", result: "private output", payload: "private input" }] };
+      assert.deepEqual(input,{ownerUserId:owner,clientId:client,deviceId:device,pendingOnly:false,limit:10});
+      return {ok:true,actions:[{request_id:receipt,device_id:device,project_id:null,
+        name:"computer.text_write",status:"failed",error_code:"execution_outcome_unconfirmed",
+        created_at:"2026-11-20T06:01:00Z",result:"private output",payload:"private input"}]};
     },
   });
-  const invoke = async (name: string, args?: Record<string, unknown>) =>
-    (await (await gateway(request(name, args))).json() as any).result.structuredContent;
-  assert.equal((await invoke("ordax_action_list", { device_id: owner })).error, "product_action_history_invalid");
-  assert.equal((await invoke("ordax_action_list", { limit: 21 })).error, "product_action_history_invalid");
-  assert.equal(reads, 0);
-  const history = await invoke("ordax_action_list");
-  assert.equal(history.ok, true, JSON.stringify(history));
-  assert.deepEqual(history.actions, [{ request_id: receipt, project_id: null,
-    name: "computer.text_write", status: "failed", error_code: "execution_outcome_unconfirmed",
-    created_at: "2026-11-20T06:01:00.000Z", execution_outcome: "unconfirmed", retry_safe: false }]);
-  const status = await invoke("ordax_action_status", { request_id: history.actions[0].request_id });
-  assert.equal(status.action.execution_outcome, "unconfirmed");
-  assert.equal(status.action.retry_safe, false);
-  bound = false;
-  assert.equal((await invoke("ordax_action_list")).error, "product_action_history_binding_required");
-  assert.equal(reads, 1);
+  const invoke=async(name:string,args?:Record<string,unknown>)=>
+    (await (await gateway(request(name,args,true))).json() as any).result.structuredContent;
+  assert.equal((await invoke("ordax_action_list",{device_id:"bad"})).error,"product_action_history_invalid");
+  assert.equal((await invoke("ordax_action_list",{device_id:owner})).error,"product_action_history_device_unavailable");
+  assert.equal((await invoke("ordax_action_list",{device_id:device,limit:21})).error,"product_action_history_invalid");
+  assert.equal(reads,0);
+  const history=await invoke("ordax_action_list",{device_id:device});
+  assert.equal(history.ok,true,JSON.stringify(history));
+  assert.deepEqual(history.actions,[{request_id:receipt,project_id:null,
+    name:"computer.text_write",status:"failed",error_code:"execution_outcome_unconfirmed",
+    created_at:"2026-11-20T06:01:00.000Z",execution_outcome:"unconfirmed",retry_safe:false}]);
+  const status=await invoke("ordax_action_status",{request_id:history.actions[0].request_id});
+  assert.equal(status.action.execution_outcome,"unconfirmed");
+  assert.equal(status.action.retry_safe,false);
+  assert.equal((await invoke("ordax_action_list",{device_id:otherDevice})).error,"product_action_history_device_unavailable");
+  assert.equal(reads,1);
+  assert.equal(resolves,0);
+  assert.ok(targetReads>=3);
 });
-
 test("published entry cannot accidentally import legacy D1 Worker or configure D1 binding", async () => {
   const source = await readFile(new URL("../cloudflare/src/product_mcp_entry.ts", import.meta.url), "utf8");
   const config = await readFile(new URL("../cloudflare/wrangler.product-mcp-canary.toml", import.meta.url), "utf8");
@@ -215,7 +216,7 @@ test("health reports canonical attested device control without model relay", asy
     postgres: status.postgres_configured,
   }, {
     mode: "attested-device-control",
-    topology: "user_chatgpt_direct",
+    topology: "direct_oauth_mcp_client",
     model_relay: false,
     supports_attested_remote_reads: true,
     supports_remote_actions: true,
@@ -520,7 +521,58 @@ test("explicit device Space is denied before Owner selection, without a job or c
 
 });
 
-test("attested device tools fail closed without a verified session binding", async () => {
+test("OAuth-connected MCP device tools do not require a ChatGPT central session marker",async()=>{
+  const owner="11111111-1111-4111-8111-111111111111";
+  const client="22222222-2222-4222-8222-222222222222";
+  let authenticates=0,resolves=0,opens=0;
+  const gateway=createCanonicalProductMcpGateway(ENV,fakeHandlers().handlers,fetch,
+    PRODUCT_MCP_DIRECT_TOOLS,{
+      authenticate:async()=>{
+        authenticates++;
+        return {ok:true,ownerUserId:owner,clientId:client,expiresAt:Math.floor(Date.now()/1000)+3600} as any;
+      },
+      resolve:async()=>{
+        resolves++;
+        return {ok:false,error:"central_session_marker_required"};
+      },
+      open:async()=>{opens++;throw new Error("device actions must not open a conversation binding");},
+    });
+  const req=new Request(MCP_URL,{
+    method:"POST",
+    headers:{"content-type":"application/json","authorization":"Bearer test-product-mcp-token"},
+    body:JSON.stringify({jsonrpc:"2.0",id:7,method:"tools/call",params:{
+      name:"computer_terminal_exec",arguments:{
+        device_id:"33333333-3333-4333-8333-333333333333",argv:["cmd.exe","/c","ver"],
+      },
+    }}),
+  });
+  const response=await gateway(req);
+  const payload=await response.json() as any;
+  const result=payload.result?.structuredContent ?? payload.error;
+  assert.equal(authenticates>0,true);
+  assert.equal(resolves,0);
+  assert.equal(opens,0);
+  assert.notEqual(result?.error,"central_session_marker_required");
+});
+test("repository catalog uses OAuth app identity and explicit device without central session",async()=>{
+  const owner="11111111-1111-4111-8111-111111111111";
+  const client="22222222-2222-4222-8222-222222222222";
+  const device="33333333-3333-4333-8333-333333333333";
+  let resolves=0,opens=0;
+  const gateway=createCanonicalProductMcpGateway(ENV,fakeHandlers().handlers,fetch,
+    PRODUCT_MCP_DIRECT_TOOLS,{
+      authenticate:async()=>({ok:true,ownerUserId:owner,clientId:client,
+        expiresAt:Math.floor(Date.now()/1000)+3600} as any),
+      resolve:async()=>{resolves++;return {ok:false,error:"central_session_marker_required"};},
+      open:async()=>{opens++;throw new Error("repository catalog must not open a conversation binding");},
+    });
+  const response=await gateway(request("repository_catalog",{device_id:device},true));
+  const payload=await response.json() as any;
+  assert.equal(resolves,0);
+  assert.equal(opens,0);
+  assert.notEqual(payload.result?.structuredContent?.error,"central_session_marker_required");
+});
+test("device tools fail closed without an authenticated OAuth client", async () => {
   const { handlers } = fakeHandlers();
   const run = createCanonicalProductMcpGateway(ENV, handlers);
   for (const [tool, args] of [
@@ -535,7 +587,7 @@ test("attested device tools fail closed without a verified session binding", asy
     assert.equal(response.status, 200);
     const json = await response.json();
     assert.equal(json.result.isError, true);
-    assert.equal(json.result.structuredContent.error, "central_session_marker_required");
+    assert.equal(json.result.structuredContent.error, "product_mcp_app_not_connected");
   }
 });
 
@@ -612,100 +664,20 @@ test("session reports the expanded canonical computer tool count", async () => {
   assert.ok(!names.includes("project_create"));
 });
 
-test("session projects only the canonical Device-attested conversation binding", async () => {
-  const { handlers } = fakeHandlers();
-  const owner = "11111111-1111-4111-8111-111111111111";
-  const client = "22222222-2222-4222-8222-222222222222";
-  const device = "33333333-3333-4333-8333-333333333333";
-  handlers.session = async () => Response.json({ ok: true, session: {
-    subject_id: owner, client_kind: "product-mcp", client_id: client,
-  } });
-  let opened = 0;
-  let resolved = 0;
-  const gateway = createCanonicalProductMcpGateway(
-    ENV, handlers, fetch, PRODUCT_MCP_DIRECT_TOOLS, {
-      open: async () => {
-        opened++;
-        return Response.json({ ok: true, status: "bound", device_id: device });
-      },
-      resolve: async () => {
-        resolved++;
-        return { ok: true as const, ownerUserId: owner, clientId: client,
-          deviceId: device, requestId: null, expiresAt: "infinity" };
-      },
-    },
-  );
-  const response = await gateway(request("ordax_session"));
-  const json = await response.json() as any;
-  assert.equal(json.result.structuredContent.authenticated, true);
-  assert.equal(json.result.structuredContent.client_id, client);
-  assert.deepEqual(json.result.structuredContent.device_binding, {
-    state: "bound", device_id: device, attested: true,
-    routing_authority: "central_conversation_binding",
-    dispatch_target_resolved: true,
-    capability_authorization: "checked_per_action",
+test("ordax_session returns OAuth identity without opening a conversation binding",async()=>{
+  const {handlers}=fakeHandlers();
+  let resolves=0,opens=0;
+  const gateway=createCanonicalProductMcpGateway(ENV,handlers,fetch,PRODUCT_MCP_DIRECT_TOOLS,{
+    resolve:async()=>{resolves++;return {ok:false,error:"central_session_marker_required"};},
+    open:async()=>{opens++;throw new Error("ordax_session must not open an Owner challenge");},
   });
-  assert.equal(opened, 0, "already-bound sessions never re-open a Device challenge");
-  assert.equal(resolved, 1, "one fresh SQL read revalidates OAuth and grants");
+  const response=await gateway(request("ordax_session"));
+  const payload=await response.json() as any;
+  assert.equal(payload.result?.structuredContent?.ok,true);
+  assert.doesNotMatch(JSON.stringify(payload),/challenge_id|owner_selection|device_binding|central_session_marker_required/);
+  assert.equal(resolves,0);
+  assert.equal(opens,0);
 });
-
-test("ordax_session exposes only pending Owner challenge correlation, never an auto-selected device", async () => {
-  const { handlers } = fakeHandlers();
-  const challengeId = "44444444-4444-4444-8444-444444444444";
-  const client = "22222222-2222-4222-8222-222222222222";
-  const expiry = new Date(Date.now() + 120_000).toISOString();
-  handlers.session = async () => Response.json({ ok: true, session: {
-    subject_id: "11111111-1111-4111-8111-111111111111",
-    client_kind: "product-mcp", client_id: client,
-  } });
-  let opens = 0;
-  const gateway = createCanonicalProductMcpGateway(
-    ENV, handlers, fetch, PRODUCT_MCP_DIRECT_TOOLS, {
-      open: async () => {
-        opens++;
-        return Response.json({
-          ok: true, status: "awaiting_owner",
-          challenge_id: challengeId, expires_at: expiry,
-          device_id: "33333333-3333-4333-8333-333333333333",
-          owner_user_id: "do-not-project",
-        }, { status: 202 });
-      },
-      resolve: async () => ({ ok: false as const, error: "central_session_unbound" }),
-    },
-  );
-  const response = await gateway(request("ordax_session"));
-  const projected = (await response.json() as any).result.structuredContent;
-  assert.equal(projected.authenticated, true);
-  assert.equal(projected.client_id, client);
-  assert.deepEqual(projected.owner_selection, {
-    state: "awaiting_owner", challenge_id: challengeId, expires_at: expiry,
-    selection_location: "ordax_owner",
-    owner_confirmation_required: true, action_dispatched: false,
-  });
-  assert.equal("device_binding" in projected, false);
-  assert.equal("device_id" in projected.owner_selection, false);
-  assert.ok(!JSON.stringify(projected).includes("do-not-project"));
-  assert.equal(opens, 1);
-
-  // An expired or invalid response is not made into a selectable challenge.
-  for (const [badId, badExpiry] of [
-    ["not-a-uuid", expiry],
-    [challengeId, "2000-01-01T00:00:00.000Z"],
-  ]) {
-    const badGateway = createCanonicalProductMcpGateway(
-      ENV, handlers, fetch, PRODUCT_MCP_DIRECT_TOOLS, {
-        open: async () => Response.json({ ok: true, status: "awaiting_owner",
-          challenge_id: badId, expires_at: badExpiry }, { status: 202 }),
-        resolve: async () => ({ ok: false as const, error: "central_session_unbound" }),
-      },
-    );
-    const bad = (await (await badGateway(request("ordax_session"))).json() as any)
-      .result.structuredContent;
-    assert.equal("owner_selection" in bad, false);
-    assert.equal("device_binding" in bad, false);
-  }
-});
-
 test("session never invents Device authority when canonical binding is unresolved", async () => {
   const { handlers } = fakeHandlers();
   const gateway = createCanonicalProductMcpGateway(
@@ -856,30 +828,6 @@ test("session recovery conserves SQL reads across a full 32-second pending windo
   assert.equal(checks, 11, "10 recovery SQL reads instead of 16, plus initial read");
 });
 
-test("session introspection requires SQL confirmation even when an open reports bound", async () => {
-  const { handlers } = fakeHandlers();
-  let checks = 0, opens = 0;
-  const gateway = createCanonicalProductMcpGateway(
-    ENV, handlers, fetch, PRODUCT_MCP_DIRECT_TOOLS, {
-      resolve: async () => {
-        checks++;
-        return { ok: false as const, error: "central_session_unbound" };
-      },
-      open: async () => {
-        opens++;
-        return Response.json({ ok: true, status: "bound",
-          device_id: "33333333-3333-4333-8333-333333333333" });
-      },
-    },
-  );
-  const response = await gateway(request("ordax_session"));
-  const status = (await response.json() as any).result.structuredContent;
-  assert.equal(status.authenticated, true);
-  assert.equal("device_binding" in status, false, "opening hint grants nothing");
-  assert.equal(checks, 2, "same SQL authority rechecks post-open race");
-  assert.equal(opens, 1);
-});
-
 test("attested recovery never retries revoked, missing-marker or rejected challenges", async () => {
   for (const error of ["central_session_marker_required", "central_session_revoked", "central_session_invalid"]) {
     let opens = 0;
@@ -901,235 +849,6 @@ test("attested recovery never retries revoked, missing-marker or rejected challe
   assert.equal(denied.ok, false);
   assert.equal(denied.error, "central_device_target_missing");
   assert.equal(retries, 1);
-});
-
-test("ambiguous Central device selection yields a safe remediation instead of opaque trusted-operation error", async () => {
-  const { handlers } = fakeHandlers();
-  let opens = 0;
-  const gateway = createCanonicalProductMcpGateway(ENV, handlers, fetch,
-    new Set(["computer_access_status"]), {
-      resolve: async () => ({ ok: false, error: "central_session_unbound" }),
-      open: async () => {
-        opens++;
-        return Response.json({ ok: false, error: "central_device_target_ambiguous" }, { status: 409 });
-      },
-      wait: async () => { throw new Error("must_not_wait"); },
-    });
-  const response = await gateway(request("computer_access_status",
-    { device_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd" }));
-  const body = await response.json() as any;
-  assert.equal(body.result.isError, true);
-  assert.equal(body.result.structuredContent.error, "central_device_target_ambiguous");
-  assert.equal(opens, 1);
-});
-
-test("Owner selection tells chat which endpoints exist but never binds or dispatches on a reply", async () => {
-  const challenge = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-  const desktop = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
-  const installed = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
-  let queried = 0, opened = 0, actions = 0, waits = 0;
-  const options = [
-    {device_id:desktop,display_name:"Windows principal",reported_online:true,
-      device_kind:"desktop",target_type:"ordax_runtime_endpoint"},
-    {device_id:installed,display_name:"OrdaX Desktop",reported_online:false,
-      device_kind:"desktop",target_type:"ordax_runtime_endpoint"},
-  ];
-  const handlers = {
-    session: async () => Response.json({ok:true,session:{subject_id:"owner"}}),
-    targets: async () => { queried++; return Response.json({
-      ok:true,targets:[],client_device_routing:{
-        state:"multiple_action_grant_candidates",options,
-      },
-    }); },
-    getAction: async () => { actions++; return Response.json({ok:false}, {status:404}); },
-    recordUsage: async () => { assert.fail("pending Owner confirmation is not a successful billable tool"); },
-  };
-  const gateway = createCanonicalProductMcpGateway(ENV, handlers, fetch,
-    new Set(["computer_access_status","ordax_targets"]), {
-      resolve: async () => ({ok:false,error:"central_session_unbound"}),
-      open: async () => { opened++; return Response.json({
-        ok:true,status:"awaiting_owner",challenge_id:challenge,
-      }); },
-      wait: async () => { waits++; },
-    });
-  const body = await (await gateway(request("computer_access_status",
-    {device_id:desktop}))).json() as any;
-  assert.equal(body.result.isError,false,
-    "expected Owner confirmation must be a structured result, not a client tool error");
-  assert.deepEqual(body.result.structuredContent,{
-    ok:false,error:"central_session_owner_selection_required",
-    challenge_id:challenge,
-    required_action:"ask_user_to_choose_then_confirm_in_authenticated_ordax_owner",
-    question:"Qual dispositivo ou instalacao OrdaX deseja acessar nesta conversa?",
-    device_options:options,
-    owner_confirmation_required:true,selection_location:"ordax_owner",
-    selection_scope:"this_conversation_only",choices_are_authority:false,
-    action_dispatched:false,attested:false,
-  });
-  assert.equal(opened,1);
-  assert.equal(queried,1);
-  assert.equal(waits,0);
-  assert.equal(actions,0);
-});
-
-test("device choice hints do not leak through restricted or malformed target catalog", async () => {
-  const cases = [
-    {targetAllowed:false,valid:true},
-    {targetAllowed:true,valid:false},
-  ];
-  for (const item of cases) {
-    let queried=0;
-    const handlers={
-      session:async()=>Response.json({ok:true}),
-      targets:async()=>{queried++;return Response.json({
-        ok:true,
-        client_device_routing:{state:"multiple_action_grant_candidates",options:[
-          {device_id:"not-a-uuid",display_name:"forged secret",reported_online:true,
-            target_type:"ordax_runtime_endpoint"},
-          {device_id:"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",display_name:"valid",
-            reported_online:false,target_type:"ordax_runtime_endpoint"},
-        ]},
-      });},
-      getAction:async()=>{assert.fail("no dispatch");return Response.json({});},
-    };
-    const gateway=createCanonicalProductMcpGateway(ENV, handlers, fetch,
-      new Set(item.targetAllowed?["computer_access_status","ordax_targets"]:["computer_access_status"]),{
-        resolve:async()=>({ok:false,error:"central_session_unbound"}),
-        open:async()=>Response.json({ok:true,status:"awaiting_owner",
-          challenge_id:"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}),
-        wait:async()=>{assert.fail("Owner decision cannot be polled");},
-      });
-    const payload=await(await gateway(request("computer_access_status",
-      {device_id:"dddddddd-dddd-4ddd-8ddd-dddddddddddd"}))).json() as any;
-    assert.equal(payload.result.isError,false);
-    assert.equal(payload.result.structuredContent.ok,false);
-    assert.equal(payload.result.structuredContent.action_dispatched,false);
-    assert.equal(payload.result.structuredContent.owner_confirmation_required,true);
-    assert.equal("device_options" in payload.result.structuredContent,false);
-    assert.equal(queried,item.targetAllowed?1:0);
-    assert.equal(JSON.stringify(payload).includes("forged secret"),false);
-  }
-});
-
-test("offline authorized device returns reconnect guidance without waiting or observing actions", async () => {
-  const { handlers, calls } = fakeHandlers();
-  const gateway = createCanonicalProductMcpGateway(ENV, handlers, fetch,
-    new Set(["computer_terminal_exec"]), {
-      resolve: async () => ({ ok: false, error: "central_session_unbound" }),
-      open: async () => Response.json({ ok: false, error: "central_device_offline" }, { status: 409 }),
-      wait: async () => { assert.fail("offline device must not enter the confirmation wait loop"); },
-    });
-  const response = await gateway(request("computer_terminal_exec", {
-    device_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", argv: ["uname", "-s"],
-  }));
-  const body = await response.json() as any;
-  assert.equal(body.result.isError, true);
-  assert.deepEqual(body.result.structuredContent, {
-    ok: false, error: "central_device_offline", retryable: true, action_dispatched: false,
-    required_action: "reconnect_authorized_device_runtime",
-  });
-  assert.equal(calls.targets, 0);
-  assert.equal(calls.getAction, 0);
-});
-
-test("discovery-only online device gives immediate Runtime remediation without dispatching", async () => {
-  const { handlers, calls } = fakeHandlers();
-  let openings = 0;
-  const gateway = createCanonicalProductMcpGateway(ENV, handlers, fetch,
-    new Set(["computer_access_status"]), {
-      resolve: async () => ({ ok: false, error: "central_session_unbound" }),
-      open: async () => {
-        openings++;
-        return Response.json({ ok: false, error: "central_device_runtime_not_ready" }, { status: 409 });
-      },
-      wait: async () => { assert.fail("do not wait for a Runtime that has not heartbeated"); },
-    });
-  const response = await gateway(request("computer_access_status", {
-    device_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
-  }));
-  const body = await response.json() as any;
-  assert.equal(body.result.isError, true);
-  assert.deepEqual(body.result.structuredContent, {
-    ok: false, error: "central_device_runtime_not_ready",
-    retryable: true, action_dispatched: false,
-    required_action: "start_or_restore_authorized_product_action_runtime",
-  });
-  assert.equal(openings, 1);
-  assert.equal(calls.targets, 0);
-  assert.equal(calls.getAction, 0);
-});
-
-test("unclassified Central session failure remains fail-closed and generic", async () => {
-  const { handlers } = fakeHandlers();
-  const gateway = createCanonicalProductMcpGateway(ENV, handlers, fetch,
-    new Set(["computer_access_status"]), {
-      resolve: async () => ({ ok: false, error: "central_session_unbound" }),
-      open: async () => Response.json({ ok: false, error: "central_session_internal_error" }, { status: 503 }),
-      wait: async () => { throw new Error("must_not_wait"); },
-    });
-  const response = await gateway(request("computer_access_status",
-    { device_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd" }));
-  const body = await response.json() as any;
-  assert.equal(body.result.isError, true);
-  assert.equal(body.result.structuredContent.error, "trusted_operation_required");
-});
-
-test("PostgreSQL session outage is explicit, retry-delayed and never dispatches", async () => {
-  const modes = ["resolve_unavailable", "open_unavailable", "resolve_throws"] as const;
-  for (const mode of modes) {
-    const { handlers, calls } = fakeHandlers();
-    let opened = 0, waited = 0;
-    const gateway = createCanonicalProductMcpGateway(ENV, handlers, fetch,
-      new Set(["computer_access_status"]), {
-        resolve: async () => {
-          if (mode === "resolve_throws") throw new Error("private database connection details");
-          return mode === "resolve_unavailable"
-            ? { ok: false as const, error: "central_session_unavailable" }
-            : { ok: false as const, error: "central_session_unbound" };
-        },
-        open: async () => {
-          opened++;
-          return Response.json({ ok: false, error: "central_session_unavailable" }, { status: 503 });
-        },
-        wait: async () => { waited++; },
-      });
-    const response = await gateway(request("computer_access_status",
-      { device_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd" }));
-    const body = await response.json() as any;
-    assert.equal(body.result.isError, true, mode);
-    assert.deepEqual(body.result.structuredContent, {
-      ok: false, error: "central_session_unavailable", retryable: true,
-      retry_after_seconds: 300, action_dispatched: false,
-      required_action: "restore_platform_postgres_connection",
-    }, mode);
-    assert.equal(opened, mode === "open_unavailable" ? 1 : 0, mode);
-    assert.equal(waited, 0, mode);
-    assert.equal(calls.targets, 0, mode);
-    assert.equal(calls.getAction, 0, mode);
-    assert.equal(JSON.stringify(body).includes("private database connection"), false);
-  }
-});
-
-test("pending device challenge does not enqueue any action or expand grants", async () => {
-  const { handlers, calls } = fakeHandlers();
-  let checks = 0, opens = 0, waits = 0;
-  const gateway = createCanonicalProductMcpGateway(ENV, handlers, fetch,
-    new Set(["computer_access_status"]), {
-      resolve: async () => { checks++; return { ok: false, error: "central_session_unbound" }; },
-      open: async () => { opens++; return Response.json({ ok: true, status: "pending" }, { status: 202 }); },
-      wait: async () => { waits++; },
-    });
-  const response = await gateway(request("computer_access_status",
-    { device_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd" }));
-  assert.equal(response.status, 200);
-  const body = await response.json() as any;
-  assert.equal(body.result.isError, true);
-  assert.equal(body.result.structuredContent.error, "central_session_pending");
-  assert.equal(opens, 1);
-  assert.equal(checks, 11, "one initial and ten bounded recovery reads");
-  assert.equal(waits, 10);
-  assert.equal(calls.targets, 0);
-  assert.equal(calls.getAction, 0);
 });
 
 test("first device operation accepts native five-second cadence without the legacy long wait", async () => {
