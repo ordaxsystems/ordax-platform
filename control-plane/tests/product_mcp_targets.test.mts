@@ -105,7 +105,7 @@ test("client-scoped target routing reports only non-discovery device grants, nev
   assert.equal(result.client_device_routing.attested,false);
   assert.equal(result.client_device_routing.dispatch_authorized,false);
   assert.equal(result.client_device_routing.authoritative_for_current_session,false);
-  assert.equal(result.client_device_routing.current_session_authority,"authenticated_owner_client_and_exact_device_grant");
+  assert.equal(result.client_device_routing.current_session_authority,"authenticated_account_client_and_exact_device_connection");
   assert.deepEqual(result.targets[0].connection_diagnostic, {
     state: "device_action_grant_required", attested: false, dispatch_proven: false,
     owner_action: "authorize_in_ordax_owner_permissions",
@@ -132,7 +132,7 @@ test("routing never promotes discovery, expired, project or incomplete grants",a
   assert.deepEqual(onlyDiscovery.client_device_routing,{
     state:"no_device_action_grant",owner_action:"authorize_in_ordax_owner_permissions",
     basis:"current_oauth_client_target_catalog",authoritative_for_current_session:false,
-    current_session_authority:"authenticated_owner_client_and_exact_device_grant",attested:false,dispatch_authorized:false
+    current_session_authority:"authenticated_account_client_and_exact_device_connection",attested:false,dispatch_authorized:false
   });
   assert.equal(onlyDiscovery.targets[0].connection_diagnostic.state,"device_action_grant_required");
   const partial=(await listTargets([{device_id:desktop,grant_groups:Array(128).fill(discovery)}]))
@@ -182,6 +182,61 @@ test("an online aligned grant remains unverified, not presumed ready", async () 
     state: "online_grant_unverified", attested: false, dispatch_proven: false,
   });
   assert.equal("profile_alignment" in target.grant_groups[0], false);
+});
+
+test("connected online OAuth device is the computer authority even when its old profile snapshot is partial", async () => {
+  const desktop = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const canonical = OWNER_MCP_GRANT_PROFILES["full-computer-control"];
+  const oldCapabilities = canonical.capabilities
+    .filter(item => !item.capability.startsWith("computer.transfer_"))
+    .map(item => ({ capability: item.capability, access_mode: item.accessMode }));
+  const { body } = await listTargets([{
+    device_id: desktop,
+    online: true,
+    client_connected: true,
+    grant_groups: [{
+      profile_key: "full-computer-control", space_id: null, project_id: null,
+      valid_until: null, capabilities: oldCapabilities,
+    }],
+  }]);
+  const target = body.result.structuredContent.targets[0];
+  assert.equal(target.client_connected, true);
+  assert.equal(target.online, true);
+  // The old grant remains a snapshot; the connected OAuth client is the
+  // authority for currently supported device actions and SQL issues receipts.
+  assert.equal("profile_alignment" in target.grant_groups[0], false);
+  assert.deepEqual(target.connection_diagnostic, {
+    state: "online_connected_client", attested: false, dispatch_proven: false,
+  });
+  assert.equal(body.result.structuredContent.client_device_routing.state, "single_action_grant_candidate");
+  assert.equal(body.result.structuredContent.client_device_routing.candidate_device_id, desktop);
+  assert.equal(body.result.structuredContent.client_device_routing.dispatch_authorized, false);
+  assert.equal(body.result.structuredContent.client_device_routing.authoritative_for_current_session, false);
+});
+
+test("client connection without online presence does not become a dispatch candidate", async () => {
+  const desktop = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const discovery = {
+    profile_key: "mcp-discovery", space_id: null, project_id: null,
+    valid_until: null,
+    capabilities: [{ capability: "product.target.read", access_mode: "read" }],
+  };
+  const { body } = await listTargets([{
+    device_id: desktop, online: false, client_connected: true,
+    grant_groups: [discovery],
+  }]);
+  const target = body.result.structuredContent.targets[0];
+  assert.equal(target.client_connected, true);
+  assert.equal(target.connection_diagnostic.state, "reported_offline");
+  assert.deepEqual(body.result.structuredContent.client_device_routing, {
+    state: "no_device_action_grant",
+    owner_action: "authorize_in_ordax_owner_permissions",
+    basis: "current_oauth_client_target_catalog",
+    authoritative_for_current_session: false,
+    current_session_authority: "authenticated_account_client_and_exact_device_connection",
+    attested: false,
+    dispatch_authorized: false,
+  });
 });
 
 test("existing full-control Owner grant exposes newly missing transfer rights without automatic expansion", async () => {
@@ -257,7 +312,7 @@ test("multiple action targets remain ambiguous, never automatically selected",as
     "authorize_missing_target_grants_only");
   assert.equal(result.client_device_routing.owner_action_scope,"ungranted_action_only");
   assert.equal(result.client_device_routing.authoritative_for_current_session,false);
-  assert.equal(result.client_device_routing.current_session_authority,"authenticated_owner_client_and_exact_device_grant");
+  assert.equal(result.client_device_routing.current_session_authority,"authenticated_account_client_and_exact_device_connection");
   assert.equal("candidate_device_id" in result.client_device_routing,false);
   assert.deepEqual(result.client_device_routing.options, targets.map(t=>({
     device_id:t.device_id,display_name:"ORDAX device",reported_online:true,
