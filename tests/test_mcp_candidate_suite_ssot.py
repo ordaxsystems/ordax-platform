@@ -87,8 +87,8 @@ class CanonicalMcpCandidateSuiteTests(unittest.TestCase):
 
     def test_production_deploy_does_not_publish_for_test_only_changes(self):
         source = WORKFLOWS[0].read_text("utf-8")
-        push = source.split("\\n  push:\\n", 1)[1]
-        push = push.split("\\n\\npermissions:\\n", 1)[0]
+        push = source.split("\n  push:\n", 1)[1]
+        push = push.split("\n\npermissions:\n", 1)[0]
         self.assertNotIn('"control-plane/tests/*.test.mts"', push)
         self.assertNotIn('"tests/test_mcp_candidate_suite_ssot.py"', push)
         self.assertNotIn('".github/workflows/ordax-mcp-validation-deploy.yml"', push)
