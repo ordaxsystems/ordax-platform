@@ -66,10 +66,13 @@ test("persistent mcp-connected-app grant authorizes only the exact repository re
 
 test("connected OAuth MCP app can read repository catalog without a separate profile",()=>{
   assert.equal(catalogAllowsRepositoryCatalog({
-    ok:true,targets:[{device_id:DEVICE,client_connected:true,grant_groups:[]}],
+    ok:true,targets:[{device_id:DEVICE,online:true,client_connected:true,grant_groups:[]}],
   },DEVICE),true);
   assert.equal(catalogAllowsRepositoryCatalog({
     ok:true,targets:[{device_id:DEVICE,client_connected:false,grant_groups:[]}],
+  },DEVICE),false);
+  assert.equal(catalogAllowsRepositoryCatalog({
+    ok:true,targets:[{device_id:DEVICE,online:false,client_connected:true,grant_groups:[]}],
   },DEVICE),false);
 });
 test("repository catalog enqueues read-only action for attested device", async () => {
