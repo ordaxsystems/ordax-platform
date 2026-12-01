@@ -17,8 +17,7 @@ FORBIDDEN = (
 REQUIRED = (
     "trusted_operation_required",
     "attested-device-control",
-    "computer-observe",
-    "interactive-computer-control",
+    "full-computer-control",
     "ordax_action_status",
     "computer.click",
     "computer.type",
