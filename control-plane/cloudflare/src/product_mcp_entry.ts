@@ -80,7 +80,7 @@ import {
   handleProductGithubWebhook,
   PRODUCT_GITHUB_WEBHOOK_PATH,
 } from "./product_github_webhook.ts";
-import {createForgeMcpGateway,FORGE_MCP_HOSTNAME} from "./forge_mcp_gateway.ts";
+import {createForgeMcpGateway,ORDAX_MCP_HOSTNAME,FORGE_INSTANCE_REGISTER_PATH,FORGE_INSTANCE_PRESENCE_PATH,FORGE_INSTANCE_CLAIM_PATH,FORGE_INSTANCE_START_PATH,FORGE_INSTANCE_RENEW_PATH,FORGE_INSTANCE_REPORT_PATH} from "./forge_mcp_gateway.ts";
 
 type Env = ProductAuthEnv & ProductPostgresEnv & {
   FORGE_NATIVE_DELEGATION_ENABLED?: string;
@@ -390,7 +390,7 @@ export function createCanonicalProductMcpGateway(
   const forgeGateway = createForgeMcpGateway(env);
   const forgeGatewayRequest = (source: Request, message: JsonObject): Request => {
     const target = new URL(source.url);
-    target.hostname = FORGE_MCP_HOSTNAME;
+    target.hostname = ORDAX_MCP_HOSTNAME;
     target.pathname = "/mcp";
     target.search = "";
     target.hash = "";
@@ -431,20 +431,21 @@ export function createCanonicalProductMcpGateway(
     context?: { waitUntil(promise: Promise<unknown>): void },
   ): Promise<Response> => {
     const url = new URL(request.url);
-    if (url.hostname === FORGE_MCP_HOSTNAME) {
-      // Retire only the second public MCP resource. The installed Forge App
-      // still needs this same Worker hostname for its authenticated native
-      // instance/claim/receipt transport; those non-MCP routes stay internal.
-      if (url.pathname === "/mcp"
-        || url.pathname === "/.well-known/oauth-protected-resource"
-        || url.pathname === "/.well-known/oauth-protected-resource/mcp") {
-        return respond({
-          ok: false,
-          error: "forge_mcp_endpoint_retired",
-          canonical_endpoint: "https://mcp.ordax.com.br/mcp",
-          migration: "Use OrdaX MCP; Forge App tools are available inside its tools/list.",
-        }, 410);
-      }
+    if (url.hostname === "forge-mcp.ordax.com.br") {
+      // The former Forge-only hostname is fully retired. Native executor
+      // traffic now uses the canonical OrdaX host on its typed internal paths.
+      return respond({
+        ok: false,
+        error: "forge_mcp_host_retired",
+        canonical_endpoint: "https://mcp.ordax.com.br/mcp",
+        migration: "Use OrdaX MCP; native Forge executor routes use the same canonical host.",
+      }, 410);
+    }
+    const forgeNativePaths = new Set([
+      FORGE_INSTANCE_REGISTER_PATH, FORGE_INSTANCE_PRESENCE_PATH, FORGE_INSTANCE_CLAIM_PATH,
+      FORGE_INSTANCE_START_PATH, FORGE_INSTANCE_RENEW_PATH, FORGE_INSTANCE_REPORT_PATH,
+    ]);
+    if (url.hostname === ORDAX_MCP_HOSTNAME && forgeNativePaths.has(url.pathname)) {
       return forgeGateway(request);
     }
     if (url.hostname === PRODUCT_TRUSTED_CLIENT_HOSTNAME && !isProductTrustedClientPath(url.pathname)) {
