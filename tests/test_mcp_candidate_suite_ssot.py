@@ -16,6 +16,7 @@ WORKFLOWS = (
     ROOT / ".github/workflows/ordax-mcp-canonical.yml",
     ROOT / ".github/workflows/product-mcp-canary.yml",
 )
+CANDIDATE_WORKFLOWS = WORKFLOWS[1:]
 REQUIRED_SOURCE = (
     "product_mcp_attested_device_action.ts",
     "product_mcp_attested_project_action.ts",
@@ -53,7 +54,7 @@ class CanonicalMcpCandidateSuiteTests(unittest.TestCase):
 
     def test_all_release_events_run_same_suite_and_watch_security_critical_sources(self):
         command = "run: bash scripts/cloudflare/run_mcp_candidate_tests.sh"
-        for path in WORKFLOWS:
+        for path in CANDIDATE_WORKFLOWS:
             with self.subTest(workflow=path.name):
                 source = path.read_text("utf-8")
                 self.assertEqual(source.count(command), 1)
@@ -83,6 +84,14 @@ class CanonicalMcpCandidateSuiteTests(unittest.TestCase):
                             )
                     self.assertIn('"scripts/cloudflare/run_mcp_candidate_tests.sh"', section)
                     self.assertIn('"tests/test_mcp_candidate_suite_ssot.py"', section)
+
+    def test_production_deploy_does_not_publish_for_test_only_changes(self):
+        source = WORKFLOWS[0].read_text("utf-8")
+        push = source.split("\\n  push:\\n", 1)[1]
+        push = push.split("\\n\\npermissions:\\n", 1)[0]
+        self.assertNotIn('"control-plane/tests/*.test.mts"', push)
+        self.assertNotIn('"tests/test_mcp_candidate_suite_ssot.py"', push)
+        self.assertNotIn('".github/workflows/ordax-mcp-validation-deploy.yml"', push)
 
     def test_every_canonical_worker_build_uses_one_bundle_guard_and_never_builds_retired_worker(self):
         checker = ROOT / "scripts/cloudflare/assert_canonical_mcp_bundle.py"
