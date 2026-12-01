@@ -13,7 +13,7 @@
  */
 export { ProductDeviceWake } from "./product_device_wake.ts";
 import { waitProductActionCompletion } from "./product_device_wake.ts";
-import { handleOrdaxMcp, MAX_MCP_REQUEST_BYTES, validMcpToolCallEnvelope, type OrdaxMcpHandlers } from "./mcp_http.ts";
+import { handleOrdaxMcp, MAX_MCP_REQUEST_BYTES, validMcpToolCallEnvelope, type OrdaxMcpHandlers, type JsonObject } from "./mcp_http.ts";
 import { readBoundedJsonObject } from "./request_json.ts";
 import { isCanonicalUuid } from "./product_remote_grant_contract.ts";
 import { handleProductDevicePresence, PRODUCT_DEVICE_PRESENCE_PATH } from "./product_device_presence.ts";
@@ -383,13 +383,61 @@ export function createCanonicalProductMcpGateway(
   recoveryDependencies: SessionRecoveryDependencies = {},
   postgresReadiness: typeof checkCanonicalProductPostgresReadiness = checkCanonicalProductPostgresReadiness,
 ) {
+  // Forge's App-owned tools remain dynamically described and executed by the
+  // existing App, but they are projected through this one public OrdaX MCP.
+  // PostgreSQL receipts, OAuth checks, App binding and native Runtime transport
+  // remain canonical; only the external MCP endpoint is consolidated.
+  const forgeGateway = createForgeMcpGateway(env);
+  const forgeGatewayRequest = (source: Request, message: JsonObject): Request => {
+    const target = new URL(source.url);
+    target.hostname = FORGE_MCP_HOSTNAME;
+    target.pathname = "/mcp";
+    target.search = "";
+    target.hash = "";
+    const headers = new Headers(source.headers);
+    headers.delete("content-length");
+    headers.delete("content-encoding");
+    headers.set("content-type", "application/json");
+    return new Request(target.toString(), { method: "POST", headers, body: JSON.stringify(message) });
+  };
+  const listForgeTools = async (source: Request): Promise<JsonObject[]> => {
+    const response = await forgeGateway(forgeGatewayRequest(source, {
+      jsonrpc: "2.0", id: "ordax-forge-tools-list", method: "tools/list", params: {},
+    }));
+    const payload: unknown = await response.json().catch(() => null);
+    if (!response.ok || !payload || typeof payload !== "object" || Array.isArray(payload)) return [];
+    const result = (payload as JsonObject).result;
+    if (!result || typeof result !== "object" || Array.isArray(result)) return [];
+    const tools = (result as JsonObject).tools;
+    return Array.isArray(tools)
+      ? tools.filter((tool): tool is JsonObject => !!tool && typeof tool === "object" && !Array.isArray(tool))
+      : [];
+  };
+  const callForgeTool = async (source: Request, message: JsonObject): Promise<JsonObject> => {
+    const response = await forgeGateway(forgeGatewayRequest(source, message));
+    const payload: unknown = await response.json().catch(() => null);
+    if (response.ok && payload && typeof payload === "object" && !Array.isArray(payload)) {
+      const result = (payload as JsonObject).result;
+      if (result && typeof result === "object" && !Array.isArray(result)) return result as JsonObject;
+    }
+    return {
+      isError: true,
+      content: [{ type: "text", text: JSON.stringify({ ok: false, error: "forge_gateway_unavailable" }) }],
+      structuredContent: { ok: false, error: "forge_gateway_unavailable" },
+    };
+  };
   return async (
     request: Request,
     context?: { waitUntil(promise: Promise<unknown>): void },
   ): Promise<Response> => {
     const url = new URL(request.url);
     if (url.hostname === FORGE_MCP_HOSTNAME) {
-      return createForgeMcpGateway(env)(request);
+      return respond({
+        ok: false,
+        error: "forge_mcp_endpoint_retired",
+        canonical_endpoint: "https://mcp.ordax.com.br/mcp",
+        migration: "Use OrdaX MCP; Forge App tools are available inside its tools/list.",
+      }, 410);
     }
     if (url.hostname === PRODUCT_TRUSTED_CLIENT_HOSTNAME && !isProductTrustedClientPath(url.pathname)) {
       return respond({ ok: false, error: "not_found" }, 404);
@@ -656,6 +704,8 @@ export function createCanonicalProductMcpGateway(
         ...handlers,
         verifiedActionDeviceId,
         verifiedNativeRetryClientId,
+        listDynamicTools: listForgeTools,
+        callDynamicTool: callForgeTool,
         waitForCompletion: (deviceId, requestId, remainingMs) =>
           waitProductActionCompletion(env, deviceId, requestId, remainingMs),
       }, allowedTools, context);
