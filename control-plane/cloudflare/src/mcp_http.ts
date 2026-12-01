@@ -295,6 +295,7 @@ const READ_ONLY_TOOLS = new Set([
   "computer_screen_info",
   "computer_clipboard_read",
   "computer_access_status",
+  "computer_activity_status",
   "usb_list",
   "usb_inspect",
   "computer_transfer_status",
