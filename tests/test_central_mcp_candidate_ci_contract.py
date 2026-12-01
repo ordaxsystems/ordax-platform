@@ -83,7 +83,7 @@ class ProductionMcpHealthSmokeTests(unittest.TestCase):
         self.assertIn("deadline=time.monotonic()+30", workflow)
         self.assertIn("time.sleep(min(2,remaining))", workflow)
         self.assertIn("ready=get('/ready',timeout=15)", workflow)
-        push = workflow.split("\\n  push:\\n", 1)[1].split("\\n\\npermissions:\\n", 1)[0]
+        push = workflow.split("\n  push:\n", 1)[1].split("\n\npermissions:\n", 1)[0]
         self.assertNotIn('".github/workflows/ordax-mcp-validation-deploy.yml"', push)
 
 
