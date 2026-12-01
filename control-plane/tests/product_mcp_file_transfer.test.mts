@@ -39,8 +39,9 @@ test("transfer tool contracts and strict fail-closed limits", () => {
     assert.equal(productCapabilityAccessMode(action), mode, action);
     const full = OWNER_MCP_GRANT_PROFILES["full-computer-control"].capabilities;
     assert.equal(full.some(x => x.capability === action && x.accessMode === mode), true);
-    const least = OWNER_MCP_GRANT_PROFILES["computer-text-edit"].capabilities;
-    assert.equal(least.some(x => x.capability === action && x.accessMode === mode), true);
+    assert.equal(OWNER_MCP_GRANT_PROFILES["full-computer-control"].capabilities
+      .some(x => x.capability === action && x.accessMode === mode), true);
+    assert.equal(OWNER_MCP_GRANT_PROFILES["computer-text-edit"], undefined);
     assert.equal(validAttestedDeviceActionArguments(action, { ...args, extra: 1 }), false);
   }
   assert.equal(validAttestedDeviceActionArguments("computer.transfer_chunk", {
