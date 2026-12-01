@@ -67,7 +67,7 @@ Chamadas de escrita continuam exigindo a correlação autenticada do GPT, e o ex
 
 ### Retirada da conexão externa antiga
 
-Após a integração desta mudança, somente o recurso MCP público `https://forge-mcp.ordax.com.br/mcp` deixa de ser suportado e responde `410`; as ferramentas devem ser descobertas pelo OrdaX MCP. O hostname continua atendendo, enquanto necessário, as rotas autenticadas do executor nativo (`/v1/forge/instance/*`, `/health`, `/ready`); sua retirada total depende de migração própria do owner Runtime. As linhas de binding e receipts dos clientes antigos permanecem preservadas como histórico; não reescrever ou apagar dados, instâncias, Tasks ou o Store do Forge durante o corte. O produto Forge e seu executor nativo não são removidos.
+Após a integração desta mudança, o hostname público histórico `forge-mcp.ordax.com.br` fica totalmente aposentado: todas as rotas respondem `410`. A conexão ChatGPT e o transporte nativo autenticado do executor (`/v1/forge/instance/*`) usam exclusivamente o Worker canônico `https://mcp.ordax.com.br`. As linhas de binding e receipts dos clientes antigos permanecem preservadas como histórico; não reescrever ou apagar dados, instâncias, Tasks ou o Store do Forge durante o corte. O produto Forge e seu executor nativo não são removidos.
 
 Esta consolidação não ativa despacho genérico de qualquer app. Somente o catálogo específico do Forge é projetado por esse caminho; as fronteiras de identidade de pacote, capability, Space, autorização local e grants remotos continuam separadas e fail-closed.
 
