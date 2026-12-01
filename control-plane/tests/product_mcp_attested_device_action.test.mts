@@ -521,7 +521,7 @@ test("missing grant returns the capability family's owner remediation without en
       ok: false,
       error: "product_grant_not_resolved",
       required_profile: "full-computer-control",
-      owner_action: "authorize_in_ordax_owner_permissions",
+      owner_action: "activate_computer_in_ordax_account",
     });
     assert.equal(enqueued, false);
   }
