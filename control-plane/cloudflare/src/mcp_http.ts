@@ -639,7 +639,6 @@ export function sanitizeTargets(payload: JsonObject): JsonObject {
   if (!complete || targets.length !== rawTargets.length) {
     return { ok: true, targets };
   }
-  const now = Date.now();
   const candidates = targets.filter(target =>
     typeof target.device_id === "string"
     && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(target.device_id)
