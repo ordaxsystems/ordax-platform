@@ -323,7 +323,7 @@ test("full computer activation includes typed text create and patch", async () =
     let observed: any = null;
     const handler = createAttestedDeviceActionHandler(ENV, TRUSTED, {
       authenticate: identity,
-      listTargets: async () => catalog(grantGroup("computer-text-edit", action, "write")),
+      listTargets: async () => catalog(grantGroup("full-computer-control", action, "write")),
       enqueue: async (_env, input) => {
         observed = input;
         return { ok: true, replayed: false, request_id: REQUEST, effect_id: EFFECT, status: "queued" };
@@ -341,21 +341,17 @@ test("full computer activation includes typed text create and patch", async () =
   }
 });
 
-test("computer-text-edit cannot borrow observation, interactive or wrong access mode", () => {
+test("text create and patch require only the full computer activation", () => {
   for (const action of ["computer.text_write", "computer.text_patch"]) {
-    for (const group of [
-      grantGroup("computer-observe", action, "write"),
-      grantGroup("interactive-computer-control", action, "write"),
-      grantGroup("computer-text-edit", action, "read"),
+    for (const profile of [
+      "computer-observe", "interactive-computer-control", "computer-text-edit",
+      "computer-filesystem", "computer-full-control",
     ]) {
-      assert.equal(catalogAllowsAttestedDeviceAction(catalog(group), DEVICE, action), false, group.profile_key);
+      assert.equal(catalogAllowsAttestedDeviceAction(
+        catalog(grantGroup(profile, action, "write")), DEVICE, action), false, profile);
     }
     assert.equal(catalogAllowsAttestedDeviceAction(
-      catalog(grantGroup("computer-text-edit", action, "write")), DEVICE, action,
-    ), true);
-    assert.equal(catalogAllowsAttestedDeviceAction(
-      catalog(grantGroup("computer-filesystem", action, "write")), DEVICE, action,
-    ), true); // explicitly granted legacy superset, not an automatic grant
+      catalog(grantGroup("full-computer-control", action, "write")), DEVICE, action), true);
   }
 });
 
@@ -415,7 +411,7 @@ test("filesystem and clipboard reads are covered by the full computer activation
     "computer.text_read",
   ), false);
   assert.equal(catalogAllowsAttestedDeviceAction(
-    catalog(grantGroup("interactive-computer-control", "computer.clipboard_read", "read")),
+    catalog(grantGroup("computer-clipboard", "computer.clipboard_read", "read")),
     DEVICE,
     "computer.clipboard_read",
   ), false);
@@ -434,7 +430,7 @@ test("filesystem and clipboard reads are covered by the full computer activation
 test("one full computer grant supports read and write actions", () => {
   const mixed = catalog(
     grantGroup("full-computer-control", "computer.windows", "read"),
-    grantGroup("interactive-computer-control", "computer.click", "write"),
+    grantGroup("full-computer-control", "computer.click", "write"),
   );
   assert.equal(catalogAllowsAttestedDeviceAction(mixed, DEVICE, "computer.windows"), true);
   assert.equal(catalogAllowsAttestedDeviceAction(mixed, DEVICE, "computer.click"), true);
@@ -461,7 +457,7 @@ test("explicit Space never borrows a global device grant (#118)", async () => {
     authenticate: identity,
     listTargets: async () => {
       catalogReads++;
-      return catalog(grantGroup("computer-observe", "computer.screen_info", "read"));
+      return catalog(grantGroup("full-computer-control", "computer.screen_info", "read"));
     },
     enqueue: async () => {
       enqueues++;
@@ -600,8 +596,8 @@ test("filesystem mutation rejects read grants, observation grants and unsigned d
 
 test("full computer activation includes clipboard and guarded process control", async () => {
   for (const [action, args, profile] of [
-    ["computer.clipboard_write", { text: "hello from owner" }, "computer-clipboard"],
-    ["computer.terminate_process", { pid: 4321, expected_name: "notepad.exe", force: false, tree: false }, "computer-process-control"],
+    ["computer.clipboard_write", { text: "hello from owner" }, "full-computer-control"],
+    ["computer.terminate_process", { pid: 4321, expected_name: "notepad.exe", force: false, tree: false }, "full-computer-control"],
   ] as const) {
     let observed: any = null;
     const handler = createAttestedDeviceActionHandler(ENV, TRUSTED, {
@@ -887,7 +883,7 @@ test("local Blender uses the full computer activation, typed arguments and null 
   for (const profile of ["project-blender-control"]) {
     assert.equal(catalogAllowsAttestedDeviceAction(catalog(grantGroup(profile, action, "write")), DEVICE, action), false);
   }
-  assert.equal(catalogAllowsAttestedDeviceAction(catalog(grantGroup("device-blender-control", action, "read")), DEVICE, action), false);
+  assert.equal(catalogAllowsAttestedDeviceAction(catalog(grantGroup("full-computer-control", action, "read")), DEVICE, action), false);
   let calls = 0;
   const handler = createAttestedDeviceActionHandler(ENV, TRUSTED, {
     authenticate: identity,
