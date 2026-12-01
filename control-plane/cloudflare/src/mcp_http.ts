@@ -33,6 +33,10 @@ export interface OrdaxMcpHandlers {
   /** Advisory wait after canonical authorization; never returns a receipt. */
   waitForCompletion?: (deviceId: string, requestId: string, remainingMs: number) => Promise<"signalled" | "timeout" | "unavailable">;
   listRecentActions?: (input: { deviceId: string; pendingOnly: boolean; limit: number }) => Promise<Response>;
+  /** Optional App-owned MCP projection served through the same canonical OrdaX MCP endpoint. */
+  listDynamicTools?: (request: Request) => Promise<JsonObject[]>;
+  /** Dispatch one App-owned MCP method without opening a second public MCP endpoint. */
+  callDynamicTool?: (request: Request, message: JsonObject) => Promise<JsonObject>;
   /** Deployment-only HMAC secret. Never returned from a tool or logged. */
   usageFingerprintKey?: string;
   /** Optional shadow-only accounting hook. It receives verified session
@@ -1270,7 +1274,19 @@ async function callTool(source: Request, name: string, args: JsonObject, handler
     const signedClientId = authenticated && identity?.client_kind === "product-mcp"
       && isCanonicalUuid(identity.client_id) ? identity.client_id.toLowerCase() : null;
     // Derived from the same filtered catalog as tools/list, never a second inventory.
-    const toolNames = toolDefinitions(allowedTools).map((tool) => String(tool.name));
+    const staticDefinitions = toolDefinitions(allowedTools);
+    let dynamicDefinitions: JsonObject[] = [];
+    if (handlers.listDynamicTools) {
+      try { dynamicDefinitions = await handlers.listDynamicTools(source.clone()); } catch {
+        // The optional App projection may be offline; core OrdaX tools remain available.
+      }
+    }
+    const staticNames = new Set(staticDefinitions.map(tool => String(tool.name)));
+    const safeDynamicDefinitions = dynamicDefinitions.filter(tool =>
+      typeof tool.name === "string" && tool.name.startsWith("forge_")
+        && !staticNames.has(tool.name));
+    const toolNames = [...staticDefinitions, ...safeDynamicDefinitions]
+      .map((tool) => String(tool.name));
     return textToolResult(
       authenticated
         ? {
@@ -1278,7 +1294,7 @@ async function callTool(source: Request, name: string, args: JsonObject, handler
             authenticated: true,
             ...(signedClientId ? { client_id: signedClientId, client_kind: "product-mcp" } : {}),
 
-            mcp_tool_surface_revision: await currentMcpToolSurfaceRevision(),
+            mcp_tool_surface_revision: await mcpCatalogRevision([...staticDefinitions, ...safeDynamicDefinitions]),
             mcp_tool_count: toolNames.length,
             mcp_tool_names: toolNames,
             operational_protocol: ORDAX_MCP_OPERATIONAL_PROTOCOL,
@@ -1691,18 +1707,40 @@ export async function handleOrdaxMcp(
     serverInfo: { name: "OrdaX Platform", version: "0.5.0" },
     instructions: ORDAX_MCP_INSTRUCTIONS,
   });
-  if (method === "tools/list") return rpcResult(id, { tools: toolDefinitions(allowedTools) });
+  if (method === "tools/list") {
+    const staticDefinitions = toolDefinitions(allowedTools);
+    let dynamicDefinitions: JsonObject[] = [];
+    if (handlers.listDynamicTools) {
+      try { dynamicDefinitions = await handlers.listDynamicTools(request.clone()); } catch {
+        // Keep core OrdaX discovery available while the optional App is offline.
+      }
+    }
+    const staticNames = new Set(staticDefinitions.map(tool => String(tool.name)));
+    const safeDynamicDefinitions = dynamicDefinitions.filter(tool =>
+      typeof tool.name === "string" && tool.name.startsWith("forge_")
+        && !staticNames.has(tool.name));
+    return rpcResult(id, { tools: [...staticDefinitions, ...safeDynamicDefinitions] });
+  }
   if (method === "tools/call") {
     if (!validMcpToolCallEnvelope(message)) return rpcError(id, -32602, "Invalid params");
     const params = message.params;
     const name = typeof params.name === "string" ? String(params.name) : "";
     const args = (params.arguments ?? {}) as JsonObject;
-    if (!specFor(name) || (allowedTools && !allowedTools.has(name))) return rpcError(id, -32601, "Tool not found", { tool: name });
+    const staticSpec = specFor(name);
+    const dynamicForgeTool = !staticSpec && name.startsWith("forge_");
+    if ((!staticSpec && !dynamicForgeTool) || (staticSpec && allowedTools && !allowedTools.has(name))) {
+      return rpcError(id, -32601, "Tool not found", { tool: name });
+    }
+    if (dynamicForgeTool && !handlers.callDynamicTool) {
+      return rpcResult(id, textToolResult({ ok: false, error: "forge_app_projection_unavailable" }, true));
+    }
     try {
       const retryDigest = await verifiedMcpRetryDigest(
         sessionPayload, id, params, handlers.verifiedNativeRetryClientId,
       );
-      const result = await callTool(request, name, args, handlers, allowedTools, retryDigest);
+      const result = dynamicForgeTool
+        ? await handlers.callDynamicTool!(request, message)
+        : await callTool(request, name, args, handlers, allowedTools, retryDigest);
       if (result.isError !== true && result.structuredContent?.ok !== false && handlers.recordUsage) {
         // Shadow-only accounting records actual successful tools, never an
         // Owner-selection prompt (ok:false with isError:false). A slow write
