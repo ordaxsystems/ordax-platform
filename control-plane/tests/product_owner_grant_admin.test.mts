@@ -275,7 +275,7 @@ test("Owner grant request never turns missing or blank scope/expiry into global 
     const device = "11111111-1111-4111-8111-111111111111";
     const space = "22222222-2222-4222-8222-222222222222";
     const project = "33333333-3333-4333-8333-333333333333";
-    const validExpiry = "2026-12-01T12:00:00.000Z";
+    const validExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     const canonicalDeviceGrant = {
       client_id: client, device_id: device, profile_key: OBSERVE_COMPUTER_CONTROL_MODE,
       space_id: null, project_id: null, valid_until: null,
