@@ -250,7 +250,7 @@ test("Owner grant request never turns missing or blank scope/expiry into global 
     const project = "33333333-3333-4333-8333-333333333333";
     const validExpiry = "2026-12-01T12:00:00.000Z";
     const canonicalDeviceGrant = {
-      client_id: client, device_id: device, profile_key: OBSERVE_COMPUTER_CONTROL_MODE,
+      client_id: client, device_id: device, profile_key: "full-computer-control",
       space_id: null, project_id: null, valid_until: null,
     };
     const calls: Array<Record<string, unknown>> = [];
