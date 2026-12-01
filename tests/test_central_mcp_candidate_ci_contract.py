@@ -85,6 +85,10 @@ class ProductionMcpHealthSmokeTests(unittest.TestCase):
         self.assertIn("ready=get('/ready',timeout=15)", workflow)
         push = workflow.split("\n  push:\n", 1)[1].split("\n\npermissions:\n", 1)[0]
         self.assertNotIn('".github/workflows/ordax-mcp-validation-deploy.yml"', push)
+        self.assertNotIn('"control-plane/tests/*.test.mts"', push)
+        grant_test = (ROOT / "control-plane/tests/product_owner_grant_admin.test.mts").read_text("utf-8")
+        self.assertIn("new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()", grant_test)
+        self.assertNotIn('"2026-12-01T12:00:00.000Z"', grant_test)
 
 
 if __name__ == "__main__":
