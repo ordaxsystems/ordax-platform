@@ -211,7 +211,7 @@ test("connected online OAuth device is the computer authority even when its old 
   assert.deepEqual(target.connection_diagnostic, {
     state: "online_connected_client", attested: false, dispatch_proven: false,
   });
-  assert.equal(body.result.structuredContent.client_device_routing.state, "single_action_grant_candidate");
+  assert.equal(body.result.structuredContent.client_device_routing.state, "single_connected_online_device");
   assert.equal(body.result.structuredContent.client_device_routing.candidate_device_id, desktop);
   assert.equal(body.result.structuredContent.client_device_routing.dispatch_authorized, false);
   assert.equal(body.result.structuredContent.client_device_routing.authoritative_for_current_session, false);
@@ -232,8 +232,8 @@ test("client connection without online presence does not become a dispatch candi
   assert.equal(target.client_connected, true);
   assert.equal(target.connection_diagnostic.state, "reported_offline");
   assert.deepEqual(body.result.structuredContent.client_device_routing, {
-    state: "no_device_action_grant",
-    owner_action: "authorize_in_ordax_owner_permissions",
+    state: "no_connected_online_device",
+    next_step: "connect_mcp_app_to_account_and_online_device",
     basis: "current_oauth_client_target_catalog",
     authoritative_for_current_session: false,
     current_session_authority: "authenticated_account_client_and_exact_device_connection",
@@ -313,6 +313,7 @@ test("device-reported Runtime manifest distinguishes grants from executable acti
   const result = (await listTargets([{
     device_id: id,
     online: true,
+    client_connected: true,
     device_name: "OrdaX Desktop",
     runtime_capabilities: [
       "agent.status", "computer.access_status",
@@ -330,7 +331,7 @@ test("device-reported Runtime manifest distinguishes grants from executable acti
   const target = result.targets[0];
   assert.equal(target.runtime_capability_diagnostic.state, "device_reported");
   assert.deepEqual(target.runtime_capability_diagnostic.unsupported_granted_actions, ["computer.processes"]);
-  assert.equal(target.connection_diagnostic.state, "online_connected_client");
+  assert.equal(target.connection_diagnostic.state, "online_runtime_capability_mismatch");
   assert.equal(target.runtime_capability_diagnostic.availability_is_not_authorization, true);
   assert.equal(result.client_device_routing.dispatch_authorized, false);
 });
