@@ -464,31 +464,34 @@ class McpReleaseContract(unittest.TestCase):
         )
         # The OAuth issuer may be healthy while Hyperdrive is disconnected.
         # A public smoke that only checks OAuth could approve that outage.
-        self.assertIn("ready=get('/ready')", source)
+        self.assertIn("deadline=time.monotonic()+30", source)
+        self.assertIn("health=get('/health')", source)
+        self.assertIn("direct_oauth_mcp_client", source)
+        self.assertNotIn("user_chatgpt_direct", source)
+        self.assertIn("ready=get('/ready',timeout=15)", source)
         self.assertIn("assert ready.get('oauth_discovery_ready') is True, ready", source)
         self.assertIn("assert ready.get('postgres_ready') is True, ready", source)
         self.assertIn("assert ready.get('supports_remote_actions') is True, ready", source)
 
     def test_target_discovery_postgres_changes_trigger_every_mcp_release_gate(self):
-        # The target-discovery grant RPC is part of the canonical MCP read
-        # authority. An edit to this store must never evade canary, bundle,
-        # or the explicitly gated interactive validation deployment.
+        # Worker source changes must reach production validation. New test
+        # files are covered by the two non-deploy candidate gates instead.
         workflows = (
-            (".github/workflows/product-mcp-canary.yml", 2),
-            (".github/workflows/ordax-mcp-canonical.yml", 2),
-            (".github/workflows/ordax-mcp-validation-deploy.yml", 1),
+            (".github/workflows/product-mcp-canary.yml", 2, 2),
+            (".github/workflows/ordax-mcp-canonical.yml", 2, 2),
+            (".github/workflows/ordax-mcp-validation-deploy.yml", 1, 0),
         )
-        for name, expected_path_counts in workflows:
+        for name, expected_source_count, expected_test_count in workflows:
             with self.subTest(workflow=name):
                 source = (ROOT / name).read_text(encoding="utf-8")
                 self.assertEqual(
                     source.count('- "control-plane/cloudflare/src/product_mcp_discovery_store.ts"'),
-                    expected_path_counts,
+                    expected_source_count,
                 )
                 self.assertEqual(
                     source.count('- "control-plane/tests/*.test.mts"'),
-                    expected_path_counts,
-                    "new discovery/status/grant test files must trigger every MCP gate",
+                    expected_test_count,
+                    "new regression tests trigger candidate CI, never a test-only production deploy",
                 )
                 self.assertNotIn(
                     '- "control-plane/tests/product_mcp_discovery_store.test.mts"',
