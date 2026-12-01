@@ -32,7 +32,6 @@ on:
       - "control-plane/cloudflare/src/mcp_http.ts"
       - "scripts/cloudflare/check_mcp_release.py"
       - "tests/test_canonical_mcp_release.py"
-      - "tests/test_mcp_candidate_suite_ssot.py"
       - "scripts/cloudflare/assert_canonical_mcp_bundle.py"
       - "scripts/cloudflare/run_mcp_candidate_tests.sh"
 
