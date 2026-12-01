@@ -591,7 +591,10 @@ export function sanitizeTargets(payload: JsonObject): JsonObject {
       validReported && Array.isArray(reported) ? [...reported] as string[] : null;
     const runtimeCapabilityState = reported === undefined || reported === null
       ? "unverified" : validReported ? "device_reported" : "invalid";
-    const unsupportedGrantedActions = runtimeCapabilities === null ? []
+    // Grant groups are historical snapshots. Once the exact OAuth client
+    // is connected, their older capability list must not be reported as a
+    // runtime mismatch for the active device-wide connection.
+    const unsupportedGrantedActions = runtimeCapabilities === null || clientConnected ? []
       : [...new Set(grantGroups.flatMap(group => group.capabilities
           .map(item => item.capability)))].filter(name =>
             name !== "product.target.read" && !runtimeCapabilities.includes(name)).sort();
