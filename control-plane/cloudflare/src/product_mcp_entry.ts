@@ -1,7 +1,7 @@
 /**
  * Product MCP over the canonical PostgreSQL authority.
  *
- * This is the direct-user ChatGPT MCP path. It may coordinate OAuth, device
+ * This is the direct-user OrdaX Product MCP path for OAuth-connected clients. It may coordinate OAuth, device
  * identity, grants and short-lived session attestation, but it MUST NOT relay
  * the user's prompt to a model provider. Historical `product_central_*` names
  * in this entrypoint refer to session/attestation machinery, not to the OrdaX
@@ -286,6 +286,7 @@ type OwnerWaitingResolution = Readonly<{
 
 type SessionRecoveryDependencies = Readonly<{
   resolve?: typeof resolveCentralSessionFromMcp;
+  authenticate?: ReturnType<typeof requestScopedProductMcpAuthenticator>;
   listRecentActions?: typeof listRecentProductMcpActions;
   open?: typeof openCentralSessionFromMcp;
   wait?: (milliseconds: number) => Promise<void>;
@@ -403,7 +404,7 @@ export function createCanonicalProductMcpGateway(
       return respond({
         ok: true, service: "ordax-platform-mcp",
         mode: "attested-device-control",
-        conversation_topology: "user_chatgpt_direct",
+        conversation_topology: "direct_oauth_mcp_client",
         model_relay: false,
         auth_configured: productAuthConfigured(env),
         postgres_configured: productPostgresConfigured(env),
@@ -416,7 +417,7 @@ export function createCanonicalProductMcpGateway(
         return respond({
           ok: false, service: "ordax-platform-mcp", oauth_discovery_ready: false,
           postgres_ready: null,
-          conversation_topology: "user_chatgpt_direct", model_relay: false,
+          conversation_topology: "direct_oauth_mcp_client", model_relay: false,
           supports_attested_remote_reads: false,
           supports_remote_actions: false, error: "platform_mcp_unconfigured",
         }, 503);
@@ -431,7 +432,7 @@ export function createCanonicalProductMcpGateway(
         ok: ready, service: "ordax-platform-mcp",
         oauth_discovery_ready: discovery.ok,
         postgres_ready: postgres?.ok ?? null,
-        conversation_topology: "user_chatgpt_direct",
+        conversation_topology: "direct_oauth_mcp_client",
         model_relay: false,
         supports_attested_remote_reads: ready,
         supports_remote_actions: ready,
@@ -495,7 +496,7 @@ export function createCanonicalProductMcpGateway(
     if (url.pathname === "/mcp") {
       // This closure belongs only to this HTTP request. Its clones share the
       // same verified bearer, never another chat's token or auth outcome.
-      const authenticate = requestScopedProductMcpAuthenticator(request, env);
+      const authenticate = recoveryDependencies.authenticate ?? requestScopedProductMcpAuthenticator(request, env);
       // The same request-scoped signed proof serves the MCP dispatcher and
       // Central session coordination. PostgreSQL resolution remains fresh on
       // every resolve/open and no OAuth decision crosses request boundaries.
@@ -518,103 +519,45 @@ export function createCanonicalProductMcpGateway(
       const wakeDependencies = context
         ? { scheduleWake: (wake: Promise<void>) => context.waitUntil(wake), authenticate }
         : { authenticate };
-      // ordax_session is already a safe authenticated read tool. Its only new
-      // side effect is opening/renewing a short-lived, server-selected device
-      // challenge from the hidden provider correlation marker. This is session
-      // coordination for the direct MCP path; it is not Central model relay.
-      let sessionDeviceBinding: OrdaxMcpHandlers["sessionDeviceBinding"];
-      let sessionOwnerSelection: OrdaxMcpHandlers["sessionOwnerSelection"];
-      if (toolName === "ordax_session") {
-        // An already-attested binding needs one fresh SQL read, not an extra
-        // challenge/open RPC. The resolver revalidates OAuth and grants.
-        const resolveBinding = async (): Promise<boolean> => {
-          try {
-            const resolved = await resolveSession(
-              request.clone(), env,
-            );
-            if (!resolved.ok) return false;
-            sessionDeviceBinding = Object.freeze({
-              state: "bound",
-              device_id: resolved.deviceId,
-              attested: true,
-              routing_authority: "central_conversation_binding",
-              dispatch_target_resolved: true,
-              capability_authorization: "checked_per_action",
-            });
-            return true;
-          } catch {
-            return false;
-          }
-        };
-        if (!(await resolveBinding())) {
-          let openedBound = false;
-          try {
-            const opened = await openSession(
-              request.clone(), env, wakeDependencies,
-            );
-            if (opened.ok) {
-              const raw = await opened.json() as Record<string, unknown>;
-              openedBound = raw?.ok === true && raw.status === "bound";
-              const challengeId = raw?.challenge_id;
-              const expiresAt = raw?.expires_at;
-              if (raw?.ok === true && raw.status === "awaiting_owner"
-                  && isCanonicalUuid(challengeId) && typeof expiresAt === "string"
-                  && Number.isFinite(Date.parse(expiresAt))
-                  && Date.parse(expiresAt) > Date.now()) {
-                // Owner choice is only a correlation, never authority.
-                sessionOwnerSelection = Object.freeze({
-                  state: "awaiting_owner", challenge_id: challengeId.toLowerCase(),
-                  expires_at: expiresAt, selection_location: "ordax_owner",
-                  owner_confirmation_required: true, action_dispatched: false,
-                });
-              }
-            }
-          } catch { /* missing/malformed opening result never becomes authority */ }
-          // A bound opening is only a hint; recheck the PostgreSQL authority.
-          if (openedBound) await resolveBinding();
-        }
-      }
-
+      // Device-scoped operations rely on the authenticated OAuth client and
+      // explicit device_id, never a conversation-specific session marker.
       let verifiedActionDeviceId: string | undefined;
       let verifiedNativeRetryClientId: string | undefined;
-      let handlers: OrdaxMcpHandlers = sessionDeviceBinding
-        ? { ...deniedHandlers, sessionDeviceBinding }
-        : sessionOwnerSelection
-          ? { ...deniedHandlers, sessionOwnerSelection }
-          : deniedHandlers;
+      let handlers: OrdaxMcpHandlers = deniedHandlers;
       if (toolName === "ordax_action_list" && allowedTools.has(toolName)) {
         const historyRequest = request.clone();
         handlers = {
           ...handlers,
           async listRecentActions(query) {
             try {
-              const binding = await resolveSession(
-                historyRequest, env,
-              );
-              if (!binding.ok) {
-                const unavailable = ["central_session_unavailable", "product_postgres_unconfigured"]
-                  .includes(binding.error);
-                return respond({ ok: false, error: unavailable
-                  ? "product_action_history_unavailable" : "product_action_history_binding_required" },
-                unavailable ? 503 : 403);
+              const identity = await authenticate(historyRequest.clone(), env);
+              if (!identity.ok) {
+                return respond({ok:false,error:"product_mcp_app_not_connected"},identity.status ?? 401);
+              }
+              const targetResponse = await reads.targets(historyRequest.clone());
+              const targetPayload = await targetResponse.json() as Record<string, unknown>;
+              const targets = Array.isArray(targetPayload.targets) ? targetPayload.targets : [];
+              if (!targetResponse.ok || !targets.some((target) =>
+                !!target && typeof target === "object"
+                  && (target as Record<string, unknown>).device_id === query.deviceId)) {
+                return respond({ok:false,error:"product_action_history_device_unavailable"},403);
               }
               const result = await (recoveryDependencies.listRecentActions ?? listRecentProductMcpActions)(
-                env, { ownerUserId: binding.ownerUserId, clientId: binding.clientId,
-                  deviceId: binding.deviceId, ...query },
+                env, {ownerUserId:identity.ownerUserId,clientId:identity.clientId,
+                  deviceId:query.deviceId,pendingOnly:query.pendingOnly,limit:query.limit},
               );
               if (result?.ok !== true) {
                 return result?.error === "product_owner_auth_ineligible"
-                  ? respond({ ok: false, error: "product_owner_auth_ineligible" }, 403)
-                  : respond({ ok: false, error: "product_action_history_invalid_response" }, 502);
+                  ? respond({ok:false,error:"product_owner_auth_ineligible"},403)
+                  : respond({ok:false,error:"product_action_history_invalid_response"},502);
               }
-              return respond({ ok: true, device_id: binding.deviceId, actions: result.actions });
+              return respond({ok:true,device_id:query.deviceId,actions:result.actions});
             } catch {
-              return respond({ ok: false, error: "product_action_history_unavailable" }, 503);
+              return respond({ok:false,error:"product_action_history_unavailable"},503);
             }
           },
         };
-      }
-      if (toolName && allowedTools.has(toolName)
+      }      if (toolName && allowedTools.has(toolName)
         && (ATTESTED_DEVICE_ACTION_TOOLS.has(toolName)
           || (ATTESTED_PROJECT_BLENDER_TOOLS.has(toolName) && !routingHint?.explicitProject))
         && routingHint?.explicitNonNullSpace) {
@@ -637,41 +580,57 @@ export function createCanonicalProductMcpGateway(
         let pending = false;
         let trustFailure: string | null = null;
         let ownerChallengeId: string | null = null;
-        try {
-          const resolved = await resolveOrBootstrapAttestedSession(
-            request.clone(), env, {
-              ...recoveryDependencies, ...wakeDependencies,
-              resolve: resolveSession, open: openSession,
-            },
-          );
-          if (resolved.ok) {
-            trusted = Object.freeze({
-              ownerUserId: resolved.ownerUserId,
-              clientId: resolved.clientId,
-              deviceId: resolved.deviceId,
-            });
-            verifiedActionDeviceId = trusted.deviceId;
-            // The SAME PostgreSQL Forge OAuth consent/instance authority
-            // and Runtime-attested device resolved this native correlation.
-            // The nonce alone never grants a retry or execution authority.
-            if (routingHint?.nativeSessionRequested
-              && env.FORGE_NATIVE_DELEGATION_ENABLED === "enabled")
-              verifiedNativeRetryClientId = trusted.clientId;
-          } else {
-            pending = resolved.error === "central_session_pending";
-            if (CENTRAL_SESSION_REMEDIATION_ERRORS.has(resolved.error)) {
-              trustFailure = resolved.error;
-              if (resolved.error === "central_session_owner_selection_required"
-                  && "challenge_id" in resolved && isCanonicalUuid(resolved.challenge_id)) {
-                ownerChallengeId = resolved.challenge_id;
+        const deviceScopedTool = ATTESTED_DEVICE_ACTION_TOOLS.has(toolName)
+          || ATTESTED_REPOSITORY_CATALOG_TOOLS.has(toolName);
+        if (deviceScopedTool) {
+          // OAuth connection is the app authorization boundary. The exact
+          // device_id is supplied by the MCP tool from ordax_targets and is
+          // revalidated against the Owner's connected devices + live consent.
+          // No ChatGPT conversation marker or per-device confirmation is needed.
+          try {
+            const identity = await authenticate(request.clone());
+            if (identity.ok) {
+              trusted = Object.freeze({
+                ownerUserId: identity.ownerUserId,
+                clientId: identity.clientId,
+                deviceId: null,
+              });
+            } else trustFailure = identity.error;
+          } catch {
+            trustFailure = "product_mcp_app_not_connected";
+          }
+        } else {
+          try {
+            const resolved = await resolveOrBootstrapAttestedSession(
+              request.clone(), env, {
+                ...recoveryDependencies, ...wakeDependencies,
+                resolve: resolveSession, open: openSession,
+              },
+            );
+            if (resolved.ok) {
+              trusted = Object.freeze({
+                ownerUserId: resolved.ownerUserId,
+                clientId: resolved.clientId,
+                deviceId: resolved.deviceId,
+              });
+              verifiedActionDeviceId = trusted.deviceId;
+              if (routingHint?.nativeSessionRequested
+                && env.FORGE_NATIVE_DELEGATION_ENABLED === "enabled")
+                verifiedNativeRetryClientId = trusted.clientId;
+            } else {
+              pending = resolved.error === "central_session_pending";
+              if (CENTRAL_SESSION_REMEDIATION_ERRORS.has(resolved.error)) {
+                trustFailure = resolved.error;
+                if (resolved.error === "central_session_owner_selection_required"
+                    && "challenge_id" in resolved && isCanonicalUuid(resolved.challenge_id)) {
+                  ownerChallengeId = resolved.challenge_id;
+                }
               }
             }
+          } catch {
+            trusted = null;
+            trustFailure = "central_session_unavailable";
           }
-        } catch {
-          // No attested PostgreSQL resolution is possible; never present a
-          // transient authority outage as a missing grant or trust bypass.
-          trusted = null;
-          trustFailure = "central_session_unavailable";
         }
         handlers = {
           ...reads,

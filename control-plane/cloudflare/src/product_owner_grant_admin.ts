@@ -3,7 +3,7 @@ import {
   approveProjectWorkspaceResource,
   listOwnerMcpRemoteAuthority,
   listOwnerMcpDevices,
-  retireOwnerProductDevice,
+  revokeOwnerProductDevice,
   replaceOwnerMcpGrantGroup,
   revokeOwnerMcpGrantGroup,
   revokeProjectWorkspaceResource,
@@ -27,7 +27,6 @@ import { canonicalOwnerWorkspaceApproval } from "./project_workspace_issue_contr
 type Env = ProductAuthEnv & ProductPostgresEnv & {
   CENTRAL_OWNER_TARGET_PREFLIGHT_ENABLED?: string;
   CENTRAL_OWNER_SELECTION_ENABLED?: string;
-  OWNER_DEVICE_RETIRE_ENABLED?: string;
 };
 type Json = Record<string, unknown>;
 const ROOT = "/v3/owner/remote-authority";
@@ -227,7 +226,7 @@ export async function handleProductOwnerGrantAdmin(
     scheduleWake?: (wake: Promise<void>) => void;
     replaceGrantGroup?: typeof replaceOwnerMcpGrantGroup;
     listDevices?: typeof listOwnerMcpDevices;
-    retireDevice?: typeof retireOwnerProductDevice;
+    revokeDevice?: typeof revokeOwnerProductDevice;
   } = {},
 ): Promise<Response> {
   const url = new URL(request.url);
@@ -416,27 +415,22 @@ export async function handleProductOwnerGrantAdmin(
     }
 
     if (url.pathname.startsWith(PRODUCT_OWNER_MCP_DEVICES_PATH + "/")) {
-      // Retirement is a separately approved DEV-only Owner action, never a
-      // side effect of inventory, discovery or ChatGPT device selection.
-      if (env.OWNER_DEVICE_RETIRE_ENABLED !== "enabled")
-        return json({ ok:false, error:"not_found" }, 404);
+      // A signed-in Owner can revoke this exact computer at any time.
+      // Platform atomically invalidates its credential and every app grant.
       if (request.method !== "DELETE")
-        return json({ ok:false, error:"method_not_allowed" }, 405);
+        return json({ok:false,error:"method_not_allowed"},405);
       const deviceId = url.pathname.slice((PRODUCT_OWNER_MCP_DEVICES_PATH + "/").length);
-      if (!isCanonicalUuid(deviceId) || !hasExactQueryParameters(url, ["confirm"])
-          || url.searchParams.get("confirm") !== deviceId || request.body !== null)
-        return json({ ok:false, error:"owner_device_retire_invalid" }, 400);
-      const result = await (deps.retireDevice ?? retireOwnerProductDevice)(env,ownerId,deviceId);
-      if (result.ok === true && result.retired === true && result.device_id === deviceId)
+      if (!isCanonicalUuid(deviceId) || url.search !== "" || request.body !== null)
+        return json({ok:false,error:"owner_device_revoke_invalid"},400);
+      const result = await (deps.revokeDevice ?? revokeOwnerProductDevice)(env,ownerId,deviceId);
+      if (result.ok === true && result.revoked === true && result.device_id === deviceId)
         return json(result);
       if (result.ok !== false || typeof result.error !== "string")
-        return json({ok:false,error:"owner_device_retire_response_invalid"},502);
+        return json({ok:false,error:"owner_device_revoke_response_invalid"},502);
       const status:Record<string,number> = {
         owner_device_not_found:404,
         owner_auth_ineligible:403,
-        owner_device_retire_forbidden:403,
-        owner_device_still_online:409,
-        owner_device_active_actions:409,
+        owner_device_not_active:409,
       };
       return json({ok:false,error:result.error},status[result.error] ?? 403);
     }

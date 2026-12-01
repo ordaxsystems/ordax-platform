@@ -37,7 +37,7 @@ type Dependencies = Readonly<{
 }>;
 
 const ACTION = "workspace.repository_catalog";
-const PROFILE = "repository-catalog-read";
+const PROFILE = "full-computer-control";
 const QUEUE_TTL_MS = 2 * 60 * 1000;
 const ACTIVE_STATUSES = new Set(["queued", "leased", "running", "succeeded", "failed", "cancelled", "expired"]);
 
@@ -55,7 +55,7 @@ function isRecord(value: unknown): value is Json {
 function validTrusted(value: AttestedMcpDevice | null): value is AttestedMcpDevice {
   return Boolean(value)
     && isCanonicalUuid(value!.ownerUserId)
-    && isCanonicalUuid(value!.deviceId)
+    && (value!.deviceId === null || isCanonicalUuid(value!.deviceId))
     && /^[A-Za-z0-9][A-Za-z0-9._:-]{7,159}$/.test(value!.clientId);
 }
 
@@ -72,9 +72,8 @@ function validCreateBody(body: Json): body is Json & { device_id: string } {
 function grantRequired(): Response {
   return json({
     ok: false,
-    error: "product_grant_not_resolved",
-    required_profile: PROFILE,
-    owner_action: "authorize_in_ordax_owner_permissions",
+    error: "product_mcp_app_not_connected",
+    owner_action: "reconnect_mcp_app",
   }, 403);
 }
 
@@ -92,12 +91,14 @@ export function catalogAllowsRepositoryCatalog(catalog: unknown, trustedDeviceId
     if (id === trustedDeviceId.toLowerCase()) target = rawTarget;
   }
   if (!target || !Array.isArray(target.grant_groups)
-    || target.grant_groups.length < 1 || target.grant_groups.length > 128) return false;
+    || target.grant_groups.length > 128) return false;
+  if (target.client_connected === true) return true;
+  if (target.grant_groups.length < 1) return false;
 
   for (const rawGroup of target.grant_groups) {
     if (!isRecord(rawGroup) || !Array.isArray(rawGroup.capabilities)
       || rawGroup.capabilities.length < 1 || rawGroup.capabilities.length > 128) return false;
-    if (rawGroup.profile_key !== PROFILE || rawGroup.space_id !== null || rawGroup.project_id !== null) continue;
+    if ((rawGroup.profile_key !== PROFILE && rawGroup.profile_key !== "repository-catalog-read") || rawGroup.space_id !== null || rawGroup.project_id !== null) continue;
     const expires = rawGroup.valid_until;
     if (expires !== undefined && expires !== null
       && (typeof expires !== "string" || !Number.isFinite(Date.parse(expires)))) return false;

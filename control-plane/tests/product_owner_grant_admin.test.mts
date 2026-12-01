@@ -14,6 +14,12 @@ import {
 import { env, token, withIssuer, client } from "./product_mcp_test_fixtures.mts";
 import {
   COMPUTER_DEVICE_ACTIONS,
+  DEVICE_BLENDER_ACTIONS,
+  APP_INTELLIGENCE_DEVICE_ACTIONS,
+  NATIVE_SURFACE_DEVICE_ACTIONS,
+  NATIVE_INTELLIGENCE_DEVICE_ACTIONS,
+  REPOSITORY_CATALOG_DEVICE_ACTIONS,
+  USB_MEDIA_DEVICE_ACTIONS,
   OBSERVE_COMPUTER_CONTROL_MODE,
   TEXT_EDIT_COMPUTER_CONTROL_MODE,
   PROJECT_BROWSER_ACTIONS,
@@ -24,7 +30,7 @@ const HERE=path.dirname(fileURLToPath(import.meta.url));
 test("owner grant profiles are explicit and observation remains least privilege", () => {
   const full=OWNER_MCP_GRANT_PROFILES["full-computer-control"];
   assert.equal(full.scope,"device");
-  assert.deepEqual(full.capabilities.map((item)=>item.capability), [...COMPUTER_DEVICE_ACTIONS].sort());
+  assert.deepEqual(full.capabilities.map((item)=>item.capability), [...COMPUTER_DEVICE_ACTIONS, ...DEVICE_BLENDER_ACTIONS, ...APP_INTELLIGENCE_DEVICE_ACTIONS, ...REPOSITORY_CATALOG_DEVICE_ACTIONS].sort());
   assert.equal(productCapabilityAccessMode("computer.screenshot"),"read");
   assert.equal(productCapabilityAccessMode("computer.click"),"write");
 

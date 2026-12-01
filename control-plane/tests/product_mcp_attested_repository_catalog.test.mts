@@ -58,6 +58,14 @@ test("repository catalog requires exact least-privilege device grant", () => {
   assert.equal(catalogAllowsRepositoryCatalog(catalog("repository-catalog-read", "write"), DEVICE), false);
 });
 
+test("connected OAuth MCP app can read repository catalog without a separate profile",()=>{
+  assert.equal(catalogAllowsRepositoryCatalog({
+    ok:true,targets:[{device_id:DEVICE,client_connected:true,grant_groups:[]}],
+  },DEVICE),true);
+  assert.equal(catalogAllowsRepositoryCatalog({
+    ok:true,targets:[{device_id:DEVICE,client_connected:false,grant_groups:[]}],
+  },DEVICE),false);
+});
 test("repository catalog enqueues read-only action for attested device", async () => {
   let observed: any = null;
   const handler = createAttestedRepositoryCatalogHandler(ENV, TRUSTED, {
@@ -92,7 +100,7 @@ test("repository catalog denies ungranted targets and untyped arguments", async 
 
   const wrongDevice = await handler(request("66666666-6666-4666-8666-666666666666"));
   assert.equal(wrongDevice.status, 403);
-  assert.equal((await wrongDevice.json()).error, "product_grant_not_resolved");
+  assert.equal((await wrongDevice.json()).error, "product_mcp_app_not_connected");
 
   const extra = await handler(request(DEVICE, { query: "no" }));
   assert.equal(extra.status, 400);

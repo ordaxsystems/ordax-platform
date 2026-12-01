@@ -45,7 +45,7 @@ type Json = Record<string, unknown>;
 export type AttestedMcpDevice = Readonly<{
   ownerUserId: string;
   clientId: string;
-  deviceId: string;
+  deviceId: string | null;
 }>;
 
 type Dependencies = Readonly<{
@@ -114,7 +114,7 @@ function isRecord(value: unknown): value is Json {
 function validAttestedDevice(value: AttestedMcpDevice | null): value is AttestedMcpDevice {
   return Boolean(value)
     && isCanonicalUuid(value!.ownerUserId)
-    && isCanonicalUuid(value!.deviceId)
+    && (value!.deviceId === null || isCanonicalUuid(value!.deviceId))
     && /^[A-Za-z0-9][A-Za-z0-9._:-]{7,159}$/.test(value!.clientId);
 }
 
@@ -125,14 +125,10 @@ function requiredProfile(action: string): string | null {
   if (action === "ordax.surface.status") return "ordax-surface-read";
   if (action === "ordax.surface.open") return "ordax-surface-control";
   if (NATIVE_INTELLIGENCE_DEVICE_ACTIONS.has(action)) return "ordax-intelligence-consult";
-  // Observation remains the least-privilege answer for the five capabilities
-  // shared with the broader interactive profile.
   if (action === "computer.terminal_exec") return "device-native-terminal";
   if (ATTESTED_DEVICE_PROCESS_ACTIONS.has(action)) return "device-native-process";
   if (OBSERVE_ACTIONS.has(action)) return OBSERVE_COMPUTER_CONTROL_MODE;
   if (INTERACTIVE_ACTIONS.has(action)) return INTERACTIVE_COMPUTER_CONTROL_MODE;
-  // Full filesystem mutations use the existing owner filesystem grant;
-  // text create/patch also support the independent text-edit grant.
   if (action === "computer.directory_create" || action === "computer.path_move"
     || action === "computer.path_remove") return FILESYSTEM_COMPUTER_CONTROL_MODE;
   if (TEXT_EDIT_ACTIONS.has(action)) return TEXT_EDIT_COMPUTER_CONTROL_MODE;
@@ -147,14 +143,11 @@ function requiredProfile(action: string): string | null {
   }
   return null;
 }
-
-function grantRequired(action: string): Response {
+function grantRequired(): Response {
   return json({
     ok: false,
-    error: "product_grant_not_resolved",
-    required_profile: requiredProfile(action),
-    // Native OS uses the system Owner permissions UI; Windows uses Studio.
-    owner_action: "authorize_in_ordax_owner_permissions",
+    error: "product_mcp_app_not_connected",
+    owner_action: "reconnect_mcp_app",
   }, 403);
 }
 
@@ -471,7 +464,9 @@ export function catalogAllowsAttestedDeviceAction(
     if (id === trustedDeviceId.toLowerCase()) target = rawTarget;
   }
   if (!target || !Array.isArray(target.grant_groups)
-    || target.grant_groups.length < 1 || target.grant_groups.length > 128) return false;
+    || target.grant_groups.length > 128) return false;
+  if (target.client_connected === true) return productCapabilityAccessMode(action) !== null;
+  if (target.grant_groups.length < 1) return false;
 
   const profile = requiredProfile(action);
   if (!profile) return false;
@@ -486,19 +481,22 @@ export function catalogAllowsAttestedDeviceAction(
     if (expires !== undefined && expires !== null
       && (typeof expires !== "string" || !Number.isFinite(Date.parse(expires)))) return false;
     if (typeof expires === "string" && Date.parse(expires) <= Date.now()) continue;
-    if ((action === "forge.app_read" || DEVICE_BLENDER_ACTIONS.has(action)
-      || USB_MEDIA_DEVICE_ACTIONS.has(action))
-      && rawGroup.profile_key !== profile) continue;
-    // OrdaX Native authority cannot be inherited from Windows full-computer-control.
-    if ((NATIVE_SURFACE_DEVICE_ACTIONS.has(action) || NATIVE_INTELLIGENCE_DEVICE_ACTIONS.has(action))
-      && !(rawGroup.profile_key === profile
-        || (action === "ordax.surface.status" && rawGroup.profile_key === "ordax-surface-control"))) continue;
-    if (!NATIVE_SURFACE_DEVICE_ACTIONS.has(action)
-      && !NATIVE_INTELLIGENCE_DEVICE_ACTIONS.has(action)
-      && rawGroup.profile_key !== profile && rawGroup.profile_key !== FULL_COMPUTER_CONTROL_MODE
+    if (NATIVE_SURFACE_DEVICE_ACTIONS.has(action)) {
+      const allowedNativeProfiles = accessMode === "read"
+        ? new Set(["ordax-surface-read", "ordax-surface-control"])
+        : new Set(["ordax-surface-control"]);
+      if (!allowedNativeProfiles.has(rawGroup.profile_key)) continue;
+    } else if (NATIVE_INTELLIGENCE_DEVICE_ACTIONS.has(action)
+      || USB_MEDIA_DEVICE_ACTIONS.has(action) || action === "forge.app_read") {
+      if (rawGroup.profile_key !== profile) continue;
+    } else if (rawGroup.profile_key !== profile
+      && rawGroup.profile_key !== FULL_COMPUTER_CONTROL_MODE
       && !(profile === TEXT_EDIT_COMPUTER_CONTROL_MODE
         && rawGroup.profile_key === FILESYSTEM_COMPUTER_CONTROL_MODE)) continue;
-
+    if (DEVICE_BLENDER_ACTIONS.has(action)
+      && rawGroup.profile_key !== profile
+      && !(target.channel === "development"
+        && rawGroup.profile_key === FULL_COMPUTER_CONTROL_MODE)) continue;
     const seen = new Set<string>();
     for (const rawCapability of rawGroup.capabilities) {
       if (!isRecord(rawCapability) || typeof rawCapability.capability !== "string"
@@ -553,7 +551,7 @@ export function createAttestedDeviceActionHandler(
         clientId: identity.clientId,
       });
       if (!catalogAllowsAttestedDeviceAction(catalog, targetDeviceId, body.action)) {
-        return grantRequired(body.action);
+        return grantRequired();
       }
       if (runtimeCapabilityAvailability(catalog, targetDeviceId, body.action) === "unavailable") {
         return json({ ok: false, error: "product_runtime_capability_unavailable",
@@ -588,7 +586,7 @@ export function createAttestedDeviceActionHandler(
 
       if (result.ok === false) {
         if (result.error === "product_grant_not_resolved" || result.error === "product_owner_auth_ineligible") {
-          return grantRequired(body.action);
+          return grantRequired();
         }
         // PostgreSQL rejects new work with no live executor; never advertise
         // a queued request that cannot currently be claimed. Replay receipts
@@ -620,7 +618,7 @@ export function createAttestedDeviceActionHandler(
     } catch (error) {
       if (error instanceof ProductPostgresError
         && (error.code === "product_grant_not_resolved" || error.code === "product_owner_auth_ineligible")) {
-        return grantRequired(body.action);
+        return grantRequired();
       }
       return json({ ok: false, error: "product_action_unavailable" }, 503);
     }
