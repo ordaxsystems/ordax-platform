@@ -18,19 +18,31 @@ test("the former Forge MCP path is retired with the canonical OrdaX endpoint", a
   }));
   assert.equal(response.status, 410);
   const body = await response.json() as any;
-  assert.equal(body.error, "forge_mcp_endpoint_retired");
+  assert.equal(body.error, "forge_mcp_host_retired");
   assert.equal(body.canonical_endpoint, "https://mcp.ordax.com.br/mcp");
 });
 
-test("the old Forge hostname still routes native executor paths, not an MCP registration", async () => {
+test("the former Forge hostname is fully retired, including native executor paths", async () => {
   const gateway = createCanonicalProductMcpGateway(ENV);
   const response = await gateway(new Request("https://forge-mcp.ordax.com.br/v1/forge/instance/presence", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({}),
   }));
-  // No valid OAuth identity is supplied: the native gateway must deny the
-  // operation itself rather than treating the hostname as a retired MCP path.
-  assert.notEqual(response.status, 410);
+  assert.equal(response.status, 410);
+  const body = await response.json() as any;
+  assert.equal(body.error, "forge_mcp_host_retired");
+  assert.equal(body.canonical_endpoint, "https://mcp.ordax.com.br/mcp");
+});
+
+test("native Forge executor routes use the canonical OrdaX hostname and still require OAuth", async () => {
+  const gateway = createCanonicalProductMcpGateway(ENV);
+  const response = await gateway(new Request("https://mcp.ordax.com.br/v1/forge/instance/presence", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({}),
+  }));
   assert.ok(response.status === 401 || response.status === 403);
+  const body = await response.json() as any;
+  assert.notEqual(body.error, "forge_mcp_host_retired");
 });
