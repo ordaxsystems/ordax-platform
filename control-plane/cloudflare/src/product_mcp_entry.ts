@@ -432,12 +432,20 @@ export function createCanonicalProductMcpGateway(
   ): Promise<Response> => {
     const url = new URL(request.url);
     if (url.hostname === FORGE_MCP_HOSTNAME) {
-      return respond({
-        ok: false,
-        error: "forge_mcp_endpoint_retired",
-        canonical_endpoint: "https://mcp.ordax.com.br/mcp",
-        migration: "Use OrdaX MCP; Forge App tools are available inside its tools/list.",
-      }, 410);
+      // Retire only the second public MCP resource. The installed Forge App
+      // still needs this same Worker hostname for its authenticated native
+      // instance/claim/receipt transport; those non-MCP routes stay internal.
+      if (url.pathname === "/mcp"
+        || url.pathname === "/.well-known/oauth-protected-resource"
+        || url.pathname === "/.well-known/oauth-protected-resource/mcp") {
+        return respond({
+          ok: false,
+          error: "forge_mcp_endpoint_retired",
+          canonical_endpoint: "https://mcp.ordax.com.br/mcp",
+          migration: "Use OrdaX MCP; Forge App tools are available inside its tools/list.",
+        }, 410);
+      }
+      return forgeGateway(request);
     }
     if (url.hostname === PRODUCT_TRUSTED_CLIENT_HOSTNAME && !isProductTrustedClientPath(url.pathname)) {
       return respond({ ok: false, error: "not_found" }, 404);
