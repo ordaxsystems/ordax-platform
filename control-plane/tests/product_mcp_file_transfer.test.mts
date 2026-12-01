@@ -69,7 +69,7 @@ test("transfer tool contracts and strict fail-closed limits", () => {
 test("bounded chunk passes attested enqueue only with explicit live grant", async () => {
   let queued = 0;
   const validGroup = {
-    profile_key: "computer-text-edit", space_id: null, project_id: null,
+    profile_key: "full-computer-control", space_id: null, project_id: null,
     valid_until: null, capabilities: [{ capability: "computer.transfer_chunk", access_mode: "write" }],
   };
   let allowed = true;
