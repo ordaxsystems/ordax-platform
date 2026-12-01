@@ -983,7 +983,7 @@ const PROJECT_GRANT_SURFACE = "OrdaX Owner: /v3/owner/remote-grant-groups (proje
 const OWNER_GRANT_HINT_BY_ACTION = new Map<string, OwnerGrantHint>([
   // All local computer operations, including repository discovery and typed
   // Blender actions, share the one device-wide Account activation.
-  ...[...COMPUTER_DEVICE_ACTIONS, ...DEVICE_BLENDER_ACTIONS].map((action) =>
+  ...[...COMPUTER_DEVICE_ACTIONS, ...DEVICE_BLENDER_ACTIONS, ...REPOSITORY_CATALOG_DEVICE_ACTIONS].map((action) =>
     [action, { profile: "full-computer-control", surface: COMPUTER_GRANT_SURFACE }] as const),
   ...[...PROJECT_CONTINUITY_ACTIONS].map((action) =>
     [action, { profile: "project-continuity", surface: PROJECT_GRANT_SURFACE }] as const),
