@@ -61,7 +61,7 @@ Não configurar um segundo servidor `Forge MCP`, não criar outro endpoint públ
 
 ### Seleção, autorização e compatibilidade
 
-O catálogo é validado pelo digest publicado pelo Forge. Cada cliente OAuth OrdaX mantém seu próprio binding owner-scoped; a seleção usa o fluxo existente de listagem e compare-and-swap. A conexão OrdaX não herda silenciosamente o binding de um cliente OAuth antigo, e o compartilhamento da conta não substitui consentimento nem grants.
+O catálogo é validado pelo digest publicado pelo Forge. Cada cliente OAuth OrdaX mantém seu próprio binding owner-scoped; a seleção usa o fluxo existente de listagem e compare-and-swap. A conexão OrdaX não herda silenciosamente o binding de um cliente OAuth antigo, e o compartilhamento da conta não substitui consentimento nem grants. Antes da primeira leitura nativa do Forge, o Owner precisa autorizar o perfil de menor privilégio `forge-app-read` para o cliente OAuth exato do OrdaX Product MCP e o dispositivo selecionado. Esse grant é separado de `full-computer-control` e dos grants de escrita/processo por repositório; nunca copiar o grant do antigo cliente Forge MCP.
 
 Chamadas de escrita continuam exigindo a correlação autenticada do GPT, e o executor continua exigindo claims/leases, fences, reconciliação e receipts nativos. Listar uma tool, selecionar uma instância ou receber um recibo queued não comprova execução.
 
