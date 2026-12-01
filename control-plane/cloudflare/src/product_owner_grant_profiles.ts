@@ -1,7 +1,6 @@
 import {
   APP_INTELLIGENCE_DEVICE_ACTIONS,
   COMPUTER_DEVICE_ACTIONS,
-  OWNER_DEVICE_COMPUTER_GRANT_PROFILES,
   NATIVE_SURFACE_DEVICE_ACTIONS,
   NATIVE_INTELLIGENCE_DEVICE_ACTIONS,
   PROJECT_BROWSER_ACTIONS,
@@ -49,19 +48,19 @@ function profile(scope: "device" | "project", capabilities: Iterable<string>): O
   });
 }
 
-const fullComputer = profile("device", COMPUTER_DEVICE_ACTIONS);
-const computerProfiles = Object.fromEntries(Object.entries(OWNER_DEVICE_COMPUTER_GRANT_PROFILES)
-  .map(([key, capabilities]) => [key, profile("device", capabilities)]));
+const fullComputer = profile("device", [
+  ...COMPUTER_DEVICE_ACTIONS,
+  ...DEVICE_BLENDER_ACTIONS,
+  ...REPOSITORY_CATALOG_DEVICE_ACTIONS,
+]);
 
 export const OWNER_MCP_GRANT_PROFILES: Readonly<Record<string, OwnerGrantProfile>> = Object.freeze({
   "full-computer-control": fullComputer,
-  ...computerProfiles,
   "app-intelligence-read": profile("device", APP_INTELLIGENCE_DEVICE_ACTIONS),
   "ordax-surface-read": profile("device", ["ordax.surface.status"]),
   "ordax-surface-control": profile("device", NATIVE_SURFACE_DEVICE_ACTIONS),
   "ordax-intelligence-consult": profile("device", NATIVE_INTELLIGENCE_DEVICE_ACTIONS),
   "usb-media-read": profile("device", USB_MEDIA_DEVICE_ACTIONS),
-  "repository-catalog-read": profile("device", REPOSITORY_CATALOG_DEVICE_ACTIONS),
   "project-continuity": profile("project", PROJECT_CONTINUITY_ACTIONS),
   "forge-app-read": profile("device", ["forge.app_read"]),
   // Project snapshots are a separate least-privilege Product grant. Runtime
@@ -71,16 +70,6 @@ export const OWNER_MCP_GRANT_PROFILES: Readonly<Record<string, OwnerGrantProfile
   "project-artifact-read": profile("project", PROJECT_ARTIFACT_ACTIONS),
   "project-local-service-read": profile("project", PROJECT_LOCAL_SERVICE_ACTIONS),
   "project-browser-automation": profile("project", PROJECT_BROWSER_ACTIONS),
-  "device-native-terminal": profile("device", ["computer.terminal_exec"]),
-  "device-native-process": profile("device", [
-    "computer.process_start",
-    "computer.process_status",
-    "computer.process_list",
-    "computer.process_logs",
-    "computer.process_write_stdin",
-    "computer.process_stop",
-  ]),
-  "device-blender-control": profile("device", DEVICE_BLENDER_ACTIONS),
   "project-blender-control": profile("project", PROJECT_BLENDER_ACTIONS),
   "project-native-terminal": profile("project", ["terminal.exec"]),
   "project-native-process": profile("project", [

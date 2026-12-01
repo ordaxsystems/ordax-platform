@@ -502,7 +502,7 @@ test("grant denial still points to owner authorization without exporting arbitra
 
 test("missing repository and continuity grants identify the exact Owner profile without bypass", async () => {
   const cases: readonly [string, Record<string, unknown>, string, string][] = [
-    ["repository_catalog", {}, "repository-catalog-read", "dispositivo"],
+    ["repository_catalog", {}, "full-computer-control", "dispositivo"],
     ["continuity_state", { repository_full_name: "ordaxsystems/ordax-runtime" },
       "project-continuity", "projeto vinculado"],
     ["continuity_update", {

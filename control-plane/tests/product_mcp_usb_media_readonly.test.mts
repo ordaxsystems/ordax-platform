@@ -45,7 +45,7 @@ test("USB media observations have a dedicated least-privilege grant, never inher
     }
     assert.equal(catalogAllowsAttestedDeviceAction(catalog("usb-media-read", action, "write"), DEVICE, action), false);
     for (const wrong of ["full-computer-control", "computer-observe", "device-native-terminal"]) {
-      assert.equal(ownerMcpGrantProfile(wrong)?.capabilities.some(item => item.capability === action), false);
+      assert.equal(ownerMcpGrantProfile(wrong)?.capabilities.some(item => item.capability === action) ?? false, false);
     }
   }
   assert.equal(PRODUCT_MCP_DIRECT_TOOLS.has("usb_list"), true);

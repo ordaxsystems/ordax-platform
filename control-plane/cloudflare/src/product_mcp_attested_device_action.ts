@@ -21,17 +21,11 @@ import {
   type ProductPostgresEnv,
 } from "./product_postgres_store.ts";
 import {
-  CLIPBOARD_COMPUTER_CONTROL_MODE,
-  FILESYSTEM_COMPUTER_CONTROL_MODE,
-  TEXT_EDIT_COMPUTER_CONTROL_MODE,
-  INTERACTIVE_COMPUTER_CONTROL_MODE,
-  OBSERVE_COMPUTER_CONTROL_MODE,
-  PROCESS_COMPUTER_CONTROL_MODE,
-  OWNER_DEVICE_COMPUTER_GRANT_PROFILES,
   NATIVE_SURFACE_DEVICE_ACTIONS,
   NATIVE_INTELLIGENCE_DEVICE_ACTIONS,
   DEVICE_BLENDER_ACTIONS,
   USB_MEDIA_DEVICE_ACTIONS,
+  COMPUTER_DEVICE_ACTIONS,
 } from "./product_action_scope.ts";
 import { validAttestedBlenderActionArguments } from "./product_mcp_attested_project_action.ts";
 import { productCapabilityAccessMode } from "./product_owner_grant_profiles.ts";
@@ -61,43 +55,14 @@ type Dependencies = Readonly<{
 const QUEUE_TTL_MS = 2 * 60 * 1000;
 const ACTIVE_STATUSES = new Set(["queued", "leased", "running", "succeeded", "failed", "cancelled", "expired"]);
 const FULL_COMPUTER_CONTROL_MODE = "full-computer-control";
-const OBSERVE_ACTIONS = new Set<string>(OWNER_DEVICE_COMPUTER_GRANT_PROFILES[OBSERVE_COMPUTER_CONTROL_MODE]);
-const INTERACTIVE_ACTIONS = new Set<string>(OWNER_DEVICE_COMPUTER_GRANT_PROFILES[INTERACTIVE_COMPUTER_CONTROL_MODE]);
-const FILESYSTEM_ACTIONS = new Set<string>(OWNER_DEVICE_COMPUTER_GRANT_PROFILES[FILESYSTEM_COMPUTER_CONTROL_MODE]);
-const TEXT_EDIT_ACTIONS = new Set<string>(OWNER_DEVICE_COMPUTER_GRANT_PROFILES[TEXT_EDIT_COMPUTER_CONTROL_MODE]);
-const CLIPBOARD_ACTIONS = new Set<string>(OWNER_DEVICE_COMPUTER_GRANT_PROFILES[CLIPBOARD_COMPUTER_CONTROL_MODE]);
-const PROCESS_ACTIONS = new Set<string>(OWNER_DEVICE_COMPUTER_GRANT_PROFILES[PROCESS_COMPUTER_CONTROL_MODE]);
-const ATTESTED_FILESYSTEM_READ_ACTIONS = new Set([
-  "computer.file_stat",
-  "computer.directory_list",
-  "computer.text_read",
-  "computer.transfer_status",
-  "computer.search",
-]);
-const ATTESTED_FILESYSTEM_WRITE_ACTIONS = new Set([
-  "computer.text_write", "computer.text_patch",
-  "computer.transfer_begin", "computer.transfer_chunk",
-  "computer.transfer_commit", "computer.transfer_abort",
-  "computer.directory_create", "computer.path_move", "computer.path_remove",
-]);
-const ATTESTED_CLIPBOARD_ACTIONS = new Set(["computer.clipboard_read", "computer.clipboard_write"]);
-const ATTESTED_PROCESS_MUTATION_ACTIONS = new Set(["computer.terminate_process"]);
-const ATTESTED_TERMINAL_ACTIONS = new Set(["computer.terminal_exec"]);
 const ATTESTED_DEVICE_PROCESS_ACTIONS = new Set(["computer.process_start", "computer.process_status", "computer.process_list", "computer.process_logs", "computer.process_write_stdin", "computer.process_stop"]);
 export const ATTESTED_MCP_DEVICE_ACTIONS: ReadonlySet<string> = new Set([
   ...USB_MEDIA_DEVICE_ACTIONS,
   "forge.app_read",
   ...NATIVE_SURFACE_DEVICE_ACTIONS,
   ...NATIVE_INTELLIGENCE_DEVICE_ACTIONS,
+  ...COMPUTER_DEVICE_ACTIONS,
   ...DEVICE_BLENDER_ACTIONS,
-  ...OBSERVE_ACTIONS,
-  ...INTERACTIVE_ACTIONS,
-  ...ATTESTED_FILESYSTEM_READ_ACTIONS,
-  ...ATTESTED_FILESYSTEM_WRITE_ACTIONS,
-  ...ATTESTED_CLIPBOARD_ACTIONS,
-  ...ATTESTED_PROCESS_MUTATION_ACTIONS,
-  ...ATTESTED_TERMINAL_ACTIONS,
-  ...ATTESTED_DEVICE_PROCESS_ACTIONS,
 ]);
 
 function json(value: unknown, status = 200): Response {
@@ -119,32 +84,14 @@ function validAttestedDevice(value: AttestedMcpDevice | null): value is Attested
 }
 
 function requiredProfile(action: string): string | null {
-  if (DEVICE_BLENDER_ACTIONS.has(action)) return "device-blender-control";
+  if (COMPUTER_DEVICE_ACTIONS.has(action) || DEVICE_BLENDER_ACTIONS.has(action)) {
+    return FULL_COMPUTER_CONTROL_MODE;
+  }
   if (USB_MEDIA_DEVICE_ACTIONS.has(action)) return "usb-media-read";
   if (action === "forge.app_read") return "forge-app-read";
   if (action === "ordax.surface.status") return "ordax-surface-read";
   if (action === "ordax.surface.open") return "ordax-surface-control";
   if (NATIVE_INTELLIGENCE_DEVICE_ACTIONS.has(action)) return "ordax-intelligence-consult";
-  // Observation remains the least-privilege answer for the five capabilities
-  // shared with the broader interactive profile.
-  if (action === "computer.terminal_exec") return "device-native-terminal";
-  if (ATTESTED_DEVICE_PROCESS_ACTIONS.has(action)) return "device-native-process";
-  if (OBSERVE_ACTIONS.has(action)) return OBSERVE_COMPUTER_CONTROL_MODE;
-  if (INTERACTIVE_ACTIONS.has(action)) return INTERACTIVE_COMPUTER_CONTROL_MODE;
-  // Full filesystem mutations use the existing owner filesystem grant;
-  // text create/patch also support the independent text-edit grant.
-  if (action === "computer.directory_create" || action === "computer.path_move"
-    || action === "computer.path_remove") return FILESYSTEM_COMPUTER_CONTROL_MODE;
-  if (TEXT_EDIT_ACTIONS.has(action)) return TEXT_EDIT_COMPUTER_CONTROL_MODE;
-  if (ATTESTED_FILESYSTEM_READ_ACTIONS.has(action) && FILESYSTEM_ACTIONS.has(action)) {
-    return FILESYSTEM_COMPUTER_CONTROL_MODE;
-  }
-  if (ATTESTED_CLIPBOARD_ACTIONS.has(action) && CLIPBOARD_ACTIONS.has(action)) {
-    return CLIPBOARD_COMPUTER_CONTROL_MODE;
-  }
-  if (ATTESTED_PROCESS_MUTATION_ACTIONS.has(action) && PROCESS_ACTIONS.has(action)) {
-    return PROCESS_COMPUTER_CONTROL_MODE;
-  }
   return null;
 }
 
@@ -154,7 +101,9 @@ function grantRequired(action: string): Response {
     error: "product_grant_not_resolved",
     required_profile: requiredProfile(action),
     // Native OS uses the system Owner permissions UI; Windows uses Studio.
-    owner_action: "authorize_in_ordax_owner_permissions",
+    owner_action: (COMPUTER_DEVICE_ACTIONS.has(action) || DEVICE_BLENDER_ACTIONS.has(action))
+      ? "activate_computer_in_ordax_account"
+      : "authorize_in_ordax_owner_permissions",
   }, 403);
 }
 
@@ -486,8 +435,7 @@ export function catalogAllowsAttestedDeviceAction(
     if (expires !== undefined && expires !== null
       && (typeof expires !== "string" || !Number.isFinite(Date.parse(expires)))) return false;
     if (typeof expires === "string" && Date.parse(expires) <= Date.now()) continue;
-    if ((action === "forge.app_read" || DEVICE_BLENDER_ACTIONS.has(action)
-      || USB_MEDIA_DEVICE_ACTIONS.has(action))
+    if ((action === "forge.app_read" || USB_MEDIA_DEVICE_ACTIONS.has(action))
       && rawGroup.profile_key !== profile) continue;
     // OrdaX Native authority cannot be inherited from Windows full-computer-control.
     if ((NATIVE_SURFACE_DEVICE_ACTIONS.has(action) || NATIVE_INTELLIGENCE_DEVICE_ACTIONS.has(action))
@@ -495,9 +443,7 @@ export function catalogAllowsAttestedDeviceAction(
         || (action === "ordax.surface.status" && rawGroup.profile_key === "ordax-surface-control"))) continue;
     if (!NATIVE_SURFACE_DEVICE_ACTIONS.has(action)
       && !NATIVE_INTELLIGENCE_DEVICE_ACTIONS.has(action)
-      && rawGroup.profile_key !== profile && rawGroup.profile_key !== FULL_COMPUTER_CONTROL_MODE
-      && !(profile === TEXT_EDIT_COMPUTER_CONTROL_MODE
-        && rawGroup.profile_key === FILESYSTEM_COMPUTER_CONTROL_MODE)) continue;
+      && rawGroup.profile_key !== profile) continue;
 
     const seen = new Set<string>();
     for (const rawCapability of rawGroup.capabilities) {

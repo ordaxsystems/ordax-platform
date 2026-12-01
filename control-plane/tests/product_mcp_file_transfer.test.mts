@@ -39,8 +39,9 @@ test("transfer tool contracts and strict fail-closed limits", () => {
     assert.equal(productCapabilityAccessMode(action), mode, action);
     const full = OWNER_MCP_GRANT_PROFILES["full-computer-control"].capabilities;
     assert.equal(full.some(x => x.capability === action && x.accessMode === mode), true);
-    const least = OWNER_MCP_GRANT_PROFILES["computer-text-edit"].capabilities;
-    assert.equal(least.some(x => x.capability === action && x.accessMode === mode), true);
+    assert.equal(OWNER_MCP_GRANT_PROFILES["full-computer-control"].capabilities
+      .some(x => x.capability === action && x.accessMode === mode), true);
+    assert.equal(OWNER_MCP_GRANT_PROFILES["computer-text-edit"], undefined);
     assert.equal(validAttestedDeviceActionArguments(action, { ...args, extra: 1 }), false);
   }
   assert.equal(validAttestedDeviceActionArguments("computer.transfer_chunk", {
@@ -69,7 +70,7 @@ test("transfer tool contracts and strict fail-closed limits", () => {
 test("bounded chunk passes attested enqueue only with explicit live grant", async () => {
   let queued = 0;
   const validGroup = {
-    profile_key: "computer-text-edit", space_id: null, project_id: null,
+    profile_key: "full-computer-control", space_id: null, project_id: null,
     valid_until: null, capabilities: [{ capability: "computer.transfer_chunk", access_mode: "write" }],
   };
   let allowed = true;

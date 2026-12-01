@@ -14,57 +14,37 @@ import {
 import { env, token, withIssuer, client } from "./product_mcp_test_fixtures.mts";
 import {
   COMPUTER_DEVICE_ACTIONS,
-  OBSERVE_COMPUTER_CONTROL_MODE,
-  TEXT_EDIT_COMPUTER_CONTROL_MODE,
+  DEVICE_BLENDER_ACTIONS,
+  REPOSITORY_CATALOG_DEVICE_ACTIONS,
   PROJECT_BROWSER_ACTIONS,
 } from "../cloudflare/src/product_action_scope.ts";
 
 const HERE=path.dirname(fileURLToPath(import.meta.url));
 
-test("owner grant profiles are explicit and observation remains least privilege", () => {
+test("one computer activation is the only device-wide computer profile", () => {
   const full=OWNER_MCP_GRANT_PROFILES["full-computer-control"];
   assert.equal(full.scope,"device");
-  assert.deepEqual(full.capabilities.map((item)=>item.capability), [...COMPUTER_DEVICE_ACTIONS].sort());
+  const expected=[...COMPUTER_DEVICE_ACTIONS,...DEVICE_BLENDER_ACTIONS,...REPOSITORY_CATALOG_DEVICE_ACTIONS].sort();
+  assert.deepEqual(full.capabilities.map(item=>item.capability),expected);
+  assert.equal(full.capabilities.length,50);
   assert.equal(productCapabilityAccessMode("computer.screenshot"),"read");
   assert.equal(productCapabilityAccessMode("computer.click"),"write");
+  assert.equal(productCapabilityAccessMode("computer.terminal_exec"),"write");
+  assert.equal(productCapabilityAccessMode("computer.process_start"),"write");
+  assert.equal(productCapabilityAccessMode("computer.text_write"),"write");
+  assert.equal(productCapabilityAccessMode("computer.blender_save"),"write");
+  assert.equal(productCapabilityAccessMode("workspace.repository_catalog"),"read");
 
-  const observe=OWNER_MCP_GRANT_PROFILES[OBSERVE_COMPUTER_CONTROL_MODE];
-  assert.equal(observe.scope,"device");
-  assert.deepEqual(observe.capabilities, [
-    {capability:"computer.access_status",accessMode:"read"},
-    {capability:"computer.active_window",accessMode:"read"},
-    {capability:"computer.processes",accessMode:"read"},
-    {capability:"computer.screen_info",accessMode:"read"},
-    {capability:"computer.windows",accessMode:"read"},
-  ]);
-  assert.equal(observe.capabilities.some((item)=>[
-    "computer.click","computer.screenshot","computer.terminate_process","computer.type",
-  ].includes(item.capability)),false);
-
-  const textEdit=OWNER_MCP_GRANT_PROFILES[TEXT_EDIT_COMPUTER_CONTROL_MODE];
-  assert.equal(textEdit.scope,"device");
-  assert.deepEqual(textEdit.capabilities, [
-    {capability:"computer.directory_list",accessMode:"read"},
-    {capability:"computer.file_stat",accessMode:"read"},
-    {capability:"computer.text_patch",accessMode:"write"},
-    {capability:"computer.text_read",accessMode:"read"},
-    {capability:"computer.text_write",accessMode:"write"},
-    {capability:"computer.transfer_abort",accessMode:"write"},
-    {capability:"computer.transfer_begin",accessMode:"write"},
-    {capability:"computer.transfer_chunk",accessMode:"write"},
-    {capability:"computer.transfer_commit",accessMode:"write"},
-    {capability:"computer.transfer_status",accessMode:"read"},
-  ]);
-  for (const excluded of [
-    "computer.path_remove", "computer.path_move", "computer.terminate_process",
-    "computer.clipboard_read", "computer.click", "computer.screenshot",
-  ]) {
-    assert.equal(textEdit.capabilities.some(item => item.capability===excluded), false);
-  }
+  for(const retired of [
+    "computer-observe","interactive-computer-control","computer-filesystem",
+    "computer-text-edit","computer-clipboard","computer-process-control",
+    "device-native-terminal","device-native-process","device-blender-control",
+    "repository-catalog-read",
+  ]) assert.equal(ownerMcpGrantProfile(retired),null,retired);
 
   const browser=OWNER_MCP_GRANT_PROFILES["project-browser-automation"];
   assert.equal(browser.scope,"project");
-  assert.deepEqual(browser.capabilities.map((item)=>item.capability), [...PROJECT_BROWSER_ACTIONS].sort());
+  assert.deepEqual(browser.capabilities.map(item=>item.capability),[...PROJECT_BROWSER_ACTIONS].sort());
   assert.equal(productCapabilityAccessMode("browser.snapshot"),"read");
   assert.equal(productCapabilityAccessMode("browser.navigate"),"write");
   const workspace=OWNER_MCP_GRANT_PROFILES["project-workspace-read"];
@@ -76,7 +56,6 @@ test("owner grant profiles are explicit and observation remains least privilege"
   assert.equal(workspace.capabilities.some(item=>item.accessMode==="write"),false);
   assert.equal(workspace.capabilities.some(item=>item.capability.startsWith("computer.")),false);
 });
-
 test("Owner grant profile keys must be registered own keys, never prototype members", async () => {
   for (const inherited of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
     assert.equal(ownerMcpGrantProfile(inherited), null, inherited);
@@ -271,7 +250,7 @@ test("Owner grant request never turns missing or blank scope/expiry into global 
     const project = "33333333-3333-4333-8333-333333333333";
     const validExpiry = "2026-12-01T12:00:00.000Z";
     const canonicalDeviceGrant = {
-      client_id: client, device_id: device, profile_key: OBSERVE_COMPUTER_CONTROL_MODE,
+      client_id: client, device_id: device, profile_key: "full-computer-control",
       space_id: null, project_id: null, valid_until: null,
     };
     const calls: Array<Record<string, unknown>> = [];

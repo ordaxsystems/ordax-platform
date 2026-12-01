@@ -102,7 +102,7 @@ jobs:
           source=scripts[0].read_text(encoding='utf-8')
           for forbidden in ['D1Database','env.DB.prepare','operatorAuthorized(','ordax-control-plane-v3']:
               assert forbidden not in source, forbidden
-          for required in ['trusted_operation_required','attested-device-control','computer-observe','interactive-computer-control','computer.click','computer.type']:
+          for required in ['trusted_operation_required','attested-device-control','full-computer-control','computer.click','computer.type']:
               assert required in source, required
           print('ORDAX_MCP_CANARY_ATTESTED_INTERACTIVE=PASS')
           PY
