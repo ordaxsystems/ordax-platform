@@ -32,6 +32,7 @@ import {
   NATIVE_INTELLIGENCE_DEVICE_ACTIONS,
   DEVICE_BLENDER_ACTIONS,
   USB_MEDIA_DEVICE_ACTIONS,
+  COMPUTER_DEVICE_ACTIONS,
 } from "./product_action_scope.ts";
 import { validAttestedBlenderActionArguments } from "./product_mcp_attested_project_action.ts";
 import { productCapabilityAccessMode } from "./product_owner_grant_profiles.ts";
@@ -119,6 +120,7 @@ function validAttestedDevice(value: AttestedMcpDevice | null): value is Attested
 }
 
 function requiredProfile(action: string): string | null {
+  if (COMPUTER_DEVICE_ACTIONS.has(action)) return FULL_COMPUTER_CONTROL_MODE;
   if (DEVICE_BLENDER_ACTIONS.has(action)) return "device-blender-control";
   if (USB_MEDIA_DEVICE_ACTIONS.has(action)) return "usb-media-read";
   if (action === "forge.app_read") return "forge-app-read";
@@ -486,9 +488,10 @@ export function catalogAllowsAttestedDeviceAction(
     if (expires !== undefined && expires !== null
       && (typeof expires !== "string" || !Number.isFinite(Date.parse(expires)))) return false;
     if (typeof expires === "string" && Date.parse(expires) <= Date.now()) continue;
-    if ((action === "forge.app_read" || DEVICE_BLENDER_ACTIONS.has(action)
-      || USB_MEDIA_DEVICE_ACTIONS.has(action))
+    if ((action === "forge.app_read" || USB_MEDIA_DEVICE_ACTIONS.has(action))
       && rawGroup.profile_key !== profile) continue;
+    if (DEVICE_BLENDER_ACTIONS.has(action)
+      && rawGroup.profile_key !== profile && rawGroup.profile_key !== FULL_COMPUTER_CONTROL_MODE) continue;
     // OrdaX Native authority cannot be inherited from Windows full-computer-control.
     if ((NATIVE_SURFACE_DEVICE_ACTIONS.has(action) || NATIVE_INTELLIGENCE_DEVICE_ACTIONS.has(action))
       && !(rawGroup.profile_key === profile
