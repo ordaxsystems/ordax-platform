@@ -101,7 +101,9 @@ function grantRequired(action: string): Response {
     error: "product_grant_not_resolved",
     required_profile: requiredProfile(action),
     // Native OS uses the system Owner permissions UI; Windows uses Studio.
-    owner_action: "authorize_in_ordax_owner_permissions",
+    owner_action: (COMPUTER_DEVICE_ACTIONS.has(action) || DEVICE_BLENDER_ACTIONS.has(action))
+      ? "activate_computer_in_ordax_account"
+      : "authorize_in_ordax_owner_permissions",
   }, 403);
 }
 
