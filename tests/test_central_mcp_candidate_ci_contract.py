@@ -73,5 +73,19 @@ class CentralMcpCandidateGateTests(unittest.TestCase):
                 self.assertIn("persist-credentials: false", jobs)
 
 
+class ProductionMcpHealthSmokeTests(unittest.TestCase):
+    def test_production_smoke_tracks_current_worker_topology_without_workflow_only_deploy(self):
+        entry = (ROOT / "control-plane/cloudflare/src/product_mcp_entry.ts").read_text("utf-8")
+        workflow = (ROOT / ".github/workflows/ordax-mcp-validation-deploy.yml").read_text("utf-8")
+        self.assertIn('conversation_topology: "direct_oauth_mcp_client"', entry)
+        self.assertIn("health.get('conversation_topology')=='direct_oauth_mcp_client'", workflow)
+        self.assertNotIn("user_chatgpt_direct", workflow)
+        self.assertIn("deadline=time.monotonic()+30", workflow)
+        self.assertIn("time.sleep(min(2,remaining))", workflow)
+        self.assertIn("ready=get('/ready',timeout=15)", workflow)
+        push = workflow.split("\\n  push:\\n", 1)[1].split("\\n\\npermissions:\\n", 1)[0]
+        self.assertNotIn('".github/workflows/ordax-mcp-validation-deploy.yml"', push)
+
+
 if __name__ == "__main__":
     unittest.main()
