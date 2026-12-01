@@ -594,7 +594,7 @@ test("device tools fail closed without an authenticated OAuth client", async () 
     assert.equal(response.status, 200);
     const json = await response.json();
     assert.equal(json.result.isError, true);
-    assert.equal(json.result.structuredContent.error, "product_mcp_app_not_connected");
+    assert.equal(json.result.structuredContent.error, "product_auth_required");
   }
 });
 
