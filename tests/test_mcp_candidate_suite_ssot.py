@@ -92,6 +92,13 @@ class CanonicalMcpCandidateSuiteTests(unittest.TestCase):
         self.assertNotIn('"control-plane/tests/*.test.mts"', push)
         self.assertNotIn('"tests/test_mcp_candidate_suite_ssot.py"', push)
         self.assertNotIn('".github/workflows/ordax-mcp-validation-deploy.yml"', push)
+        for validation_only in (
+            '"tests/test_canonical_mcp_release.py"',
+            '"scripts/cloudflare/check_mcp_release.py"',
+            '"scripts/cloudflare/assert_canonical_mcp_bundle.py"',
+            '"scripts/cloudflare/run_mcp_candidate_tests.sh"',
+        ):
+            self.assertNotIn(validation_only, push)
 
     def test_every_canonical_worker_build_uses_one_bundle_guard_and_never_builds_retired_worker(self):
         checker = ROOT / "scripts/cloudflare/assert_canonical_mcp_bundle.py"
