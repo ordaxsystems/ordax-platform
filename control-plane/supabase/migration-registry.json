@@ -1593,6 +1593,39 @@
         "observed_at": "2026-10-30",
         "statement_md5": "51e69e7b21374468aece28cae91f87ff"
       }
+    },
+    {
+      "name": "20261130190000_owner_dev_full_computer_blender_v1",
+      "applied_version": "20261201062826",
+      "state": "applied",
+      "ledger_source_relation": "exact",
+      "source": {
+        "repository": "ordaxsystems/ordax-platform",
+        "path": "control-plane/supabase/migrations/20261130190000_owner_dev_full_computer_blender_v1.sql",
+        "blob_sha": "3c53641a607be09e890c1159aaf3235cc79785e0"
+      }
+    },
+    {
+      "name": "20261130195000_owner_mcp_device_revoke_v2",
+      "applied_version": "20261201062834",
+      "state": "applied",
+      "ledger_source_relation": "exact",
+      "source": {
+        "repository": "ordaxsystems/ordax-platform",
+        "path": "control-plane/supabase/migrations/20261130195000_owner_mcp_device_revoke_v2.sql",
+        "blob_sha": "a67331aa435c4a000c91bd4faac8c2848ada3f50"
+      }
+    },
+    {
+      "name": "20261130201500_product_mcp_connection_auto_access_v1",
+      "applied_version": "20261201062842",
+      "state": "applied",
+      "ledger_source_relation": "exact",
+      "source": {
+        "repository": "ordaxsystems/ordax-platform",
+        "path": "control-plane/supabase/migrations/20261130201500_product_mcp_connection_auto_access_v1.sql",
+        "blob_sha": "ca84e78640f05943f104c3117b429c46296edbe9"
+      }
     }
   ]
 }
