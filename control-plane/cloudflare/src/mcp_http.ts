@@ -1277,7 +1277,7 @@ async function callTool(source: Request, name: string, args: JsonObject, handler
     const staticDefinitions = toolDefinitions(allowedTools);
     let dynamicDefinitions: JsonObject[] = [];
     if (handlers.listDynamicTools) {
-      try { dynamicDefinitions = await handlers.listDynamicTools(source.clone()); } catch {
+      try { dynamicDefinitions = await handlers.listDynamicTools(cloneWithAuth(source, source.url, "GET")); } catch {
         // The optional App projection may be offline; core OrdaX tools remain available.
       }
     }
@@ -1711,7 +1711,7 @@ export async function handleOrdaxMcp(
     const staticDefinitions = toolDefinitions(allowedTools);
     let dynamicDefinitions: JsonObject[] = [];
     if (handlers.listDynamicTools) {
-      try { dynamicDefinitions = await handlers.listDynamicTools(request.clone()); } catch {
+      try { dynamicDefinitions = await handlers.listDynamicTools(cloneWithAuth(request, request.url, "GET")); } catch {
         // Keep core OrdaX discovery available while the optional App is offline.
       }
     }
