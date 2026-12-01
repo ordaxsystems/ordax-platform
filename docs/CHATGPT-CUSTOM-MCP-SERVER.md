@@ -44,48 +44,32 @@ ChatGPT do usuário
 
 O ChatGPT não acessa `localhost` diretamente e não recebe uma credencial mestra do dispositivo. Descoberta do target, autorização de capability e permissão local são etapas distintas.
 
-## Forge MCP
+## Forge integrado ao OrdaX MCP
 
-O **Forge MCP** é um segundo servidor MCP personalizado para o mesmo usuário OrdaX, mas não é um segundo backend de identidade nem um túnel para uma máquina específica.
+**Decisão transversal:** ADR-033 em `ordaxsystems/ordax-os/docs/DECISIONS.md` define o OrdaX MCP como a única conexão MCP externa suportada para ChatGPT. O Forge permanece um aplicativo proprietário de `ordaxsystems/ordax-apps`; suas ferramentas App-owned aparecem dinamicamente no `tools/list` da sessão OrdaX MCP e suas chamadas são roteadas internamente pelo gateway existente da Platform.
 
-Configuração canônica:
+Não configurar um segundo servidor `Forge MCP`, não criar outro endpoint público nem outro cliente OAuth para essa jornada. O endpoint externo suportado continua sendo:
 
-| Campo | Valor |
-| --- | --- |
-| Nome | Forge MCP |
-| Tipo | Servidor MCP personalizado |
-| URL do servidor | `https://forge-mcp.ordax.com.br/mcp` |
-| Transporte | Streamable HTTP |
-| Autenticação | OAuth |
-| Authorization Server | `https://jhfphsjptrpmtnzkpwud.supabase.co/auth/v1` |
-| OAuth | descoberta automática / DCR; não preencher Client ID ou Client Secret manualmente |
-| Worker | `ordax-mcp` |
-| Autoridade persistente | PostgreSQL |
+`https://mcp.ordax.com.br/mcp`
 
-Fluxo conceitual:
+### O que permanece no Forge e nos owners atuais
 
-```text
-ChatGPT do usuário
-  -> mesmo OAuth OrdaX/Supabase
-  -> https://forge-mcp.ordax.com.br/mcp
-  -> gateway Forge no mesmo Worker ordax-mcp
-  -> binding persistente user + OAuth client -> Forge instance
-  -> fila/lease/receipt PostgreSQL
-  -> conexão outbound do Forge instalado
-  -> projetos / Tasks / Runs / memória / continuidade
-```
+- `ordax-apps/forge` continua owner do produto, UI, catálogo de ferramentas, Tasks, dependências, conversas, memória de projeto e semântica de coordenação.
+- `ordax-platform` continua owner de OAuth, grants, binding por cliente, seleção de instância, fila de ações remotas, idempotência, receipts e auditoria PostgreSQL.
+- `ordax-runtime` continua owner do executor local e do transporte nativo do Forge no computador autorizado.
+- O gateway Forge continua interno e reutiliza o mesmo PostgreSQL e os registros existentes. Não há migração de Tasks para o SQLite do Runtime, novo banco, fila, scheduler ou coordenador duplicado.
 
-Regras de produto:
+### Seleção, autorização e compatibilidade
 
-- o usuário **não** instala `cloudflared`, não autoriza zona Cloudflare e não recebe token de Tunnel;
-- `forge-mcp.ordax.com.br` é um custom domain do mesmo Worker `ordax-mcp`; Cloudflare é infraestrutura de edge, não login do usuário;
-- OAuth é o mesmo Supabase do OrdaX MCP, portanto a conta é a mesma; o consentimento do Forge continua separado porque é outro cliente/superfície MCP;
-- o Forge instalado se conecta **outbound** à Platform; nenhuma porta pública, certificado Cloudflare ou CNAME por máquina faz parte do produto;
-- a Platform conserva somente ferramentas de gerenciamento de instâncias e recibos; cada Forge publica seu próprio catálogo MCP e SHA-256. Na versão com seleção explícita, o gateway acrescenta forge_connection_status, forge_action_status, forge_instances_list e forge_instance_select; o catálogo de tarefas continua pertencendo ao Forge.
-- sem uma instância Forge online, o servidor continua instalável e mostra apenas as quatro operações próprias da Platform. Listagem e seleção não executam tarefas nem transferem permissões.
-- OrdaX MCP continua responsável por computador/Runtime; Forge MCP continua responsável por projetos, Tasks, Runs, memória e continuidade do Forge. Não fundir as autoridades.
+O catálogo é validado pelo digest publicado pelo Forge. Cada cliente OAuth OrdaX mantém seu próprio binding owner-scoped; a seleção usa o fluxo existente de listagem e compare-and-swap. A conexão OrdaX não herda silenciosamente o binding de um cliente OAuth antigo, e o compartilhamento da conta não substitui consentimento nem grants.
 
-O antigo Cloudflare Access app, o CNAME `cfargotunnel.com` e o Tunnel por máquina foram retirados em 14/11/2026. Não recriá-los como fallback.
+Chamadas de escrita continuam exigindo a correlação autenticada do GPT, e o executor continua exigindo claims/leases, fences, reconciliação e receipts nativos. Listar uma tool, selecionar uma instância ou receber um recibo queued não comprova execução.
+
+### Retirada da conexão externa antiga
+
+Após a integração desta mudança, `https://forge-mcp.ordax.com.br/mcp` deixa de ser uma conexão de usuário suportada e responde `410`; as ferramentas devem ser descobertas pelo OrdaX MCP. As linhas de binding e receipts dos clientes antigos permanecem preservadas como histórico; não reescrever ou apagar dados, instâncias, Tasks ou o Store do Forge durante o corte. O produto Forge e seu executor nativo não são removidos.
+
+Esta consolidação não ativa despacho genérico de qualquer app. Somente o catálogo específico do Forge é projetado por esse caminho; as fronteiras de identidade de pacote, capability, Space, autorização local e grants remotos continuam separadas e fail-closed.
 
 ## Atualização
 
