@@ -42,6 +42,7 @@ test("signed provider revocation cascades through connection, binding, grants, i
   const installation="123456789", repository="987654321", githubUser="555";
   try{
     await db.exec(`
+      set timezone = 'UTC';
       create schema private;
       create schema auth;
       create schema extensions;
