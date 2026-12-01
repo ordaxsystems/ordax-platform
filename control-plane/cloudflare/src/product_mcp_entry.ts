@@ -585,10 +585,10 @@ export function createCanonicalProductMcpGateway(
         if (deviceScopedTool) {
           // OAuth connection is the app authorization boundary. The exact
           // device_id is supplied by the MCP tool from ordax_targets and is
-          // revalidated against the Owner's connected devices + live consent.
+          // revalidated against the account's active devices + live OAuth consent.
           // No ChatGPT conversation marker or per-device confirmation is needed.
           try {
-            const identity = await authenticate(request.clone());
+            const identity = await authenticate(request.clone(), env);
             if (identity.ok) {
               trusted = Object.freeze({
                 ownerUserId: identity.ownerUserId,
