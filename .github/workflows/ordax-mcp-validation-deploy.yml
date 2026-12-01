@@ -30,7 +30,6 @@ on:
       - "control-plane/cloudflare/src/product_postgres_store.ts"
       - "control-plane/cloudflare/src/data_postgres_driver.ts"
       - "control-plane/cloudflare/src/mcp_http.ts"
-      - "control-plane/tests/*.test.mts"
       - "scripts/cloudflare/check_mcp_release.py"
       - "tests/test_canonical_mcp_release.py"
       - "tests/test_mcp_candidate_suite_ssot.py"
