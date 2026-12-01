@@ -38,6 +38,7 @@ type Dependencies = Readonly<{
 
 const ACTION = "workspace.repository_catalog";
 const PROFILE = "repository-catalog-read";
+const FULL_COMPUTER_PROFILE = "full-computer-control";
 const QUEUE_TTL_MS = 2 * 60 * 1000;
 const ACTIVE_STATUSES = new Set(["queued", "leased", "running", "succeeded", "failed", "cancelled", "expired"]);
 
@@ -97,7 +98,8 @@ export function catalogAllowsRepositoryCatalog(catalog: unknown, trustedDeviceId
   for (const rawGroup of target.grant_groups) {
     if (!isRecord(rawGroup) || !Array.isArray(rawGroup.capabilities)
       || rawGroup.capabilities.length < 1 || rawGroup.capabilities.length > 128) return false;
-    if (rawGroup.profile_key !== PROFILE || rawGroup.space_id !== null || rawGroup.project_id !== null) continue;
+    if ((rawGroup.profile_key !== PROFILE && rawGroup.profile_key !== FULL_COMPUTER_PROFILE)
+      || rawGroup.space_id !== null || rawGroup.project_id !== null) continue;
     const expires = rawGroup.valid_until;
     if (expires !== undefined && expires !== null
       && (typeof expires !== "string" || !Number.isFinite(Date.parse(expires)))) return false;
