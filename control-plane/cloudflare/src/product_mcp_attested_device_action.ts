@@ -55,22 +55,6 @@ type Dependencies = Readonly<{
 const QUEUE_TTL_MS = 2 * 60 * 1000;
 const ACTIVE_STATUSES = new Set(["queued", "leased", "running", "succeeded", "failed", "cancelled", "expired"]);
 const FULL_COMPUTER_CONTROL_MODE = "full-computer-control";
-const ATTESTED_FILESYSTEM_READ_ACTIONS = new Set([
-  "computer.file_stat",
-  "computer.directory_list",
-  "computer.text_read",
-  "computer.transfer_status",
-  "computer.search",
-]);
-const ATTESTED_FILESYSTEM_WRITE_ACTIONS = new Set([
-  "computer.text_write", "computer.text_patch",
-  "computer.transfer_begin", "computer.transfer_chunk",
-  "computer.transfer_commit", "computer.transfer_abort",
-  "computer.directory_create", "computer.path_move", "computer.path_remove",
-]);
-const ATTESTED_CLIPBOARD_ACTIONS = new Set(["computer.clipboard_read", "computer.clipboard_write"]);
-const ATTESTED_PROCESS_MUTATION_ACTIONS = new Set(["computer.terminate_process"]);
-const ATTESTED_TERMINAL_ACTIONS = new Set(["computer.terminal_exec"]);
 const ATTESTED_DEVICE_PROCESS_ACTIONS = new Set(["computer.process_start", "computer.process_status", "computer.process_list", "computer.process_logs", "computer.process_write_stdin", "computer.process_stop"]);
 export const ATTESTED_MCP_DEVICE_ACTIONS: ReadonlySet<string> = new Set([
   ...USB_MEDIA_DEVICE_ACTIONS,
