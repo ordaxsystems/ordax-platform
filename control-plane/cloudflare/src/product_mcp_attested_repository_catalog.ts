@@ -70,11 +70,9 @@ function validCreateBody(body: Json): body is Json & { device_id: string } {
 }
 
 function grantRequired(): Response {
-  return json({
-    ok: false,
-    error: "product_mcp_app_not_connected",
-    owner_action: "reconnect_mcp_app",
-  }, 403);
+  // The caller has authenticated; this denial is about the exact read grant.
+  return json({ ok: false, error: "product_grant_not_resolved",
+    action_dispatched: false }, 403);
 }
 
 export function catalogAllowsRepositoryCatalog(catalog: unknown, trustedDeviceId: string): boolean {

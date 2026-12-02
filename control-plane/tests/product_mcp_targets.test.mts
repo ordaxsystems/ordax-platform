@@ -87,7 +87,7 @@ test("unauthenticated discovery remains unavailable", async () => {
   assert.equal(result.status, 401); assert.ok(!JSON.stringify(result.body).includes("private-device"));
 });
 
-test("client-scoped target routing reports only non-discovery device grants, never dispatches",async()=>{
+test("client-scoped target routing excludes offline grants from online candidates and never dispatches",async()=>{
   const desktop="dddddddd-dddd-4ddd-8ddd-dddddddddddd";
   const notebook="eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
   const discover={profile_key:"mcp-discovery",space_id:null,project_id:null,
@@ -99,9 +99,10 @@ test("client-scoped target routing reports only non-discovery device grants, nev
     {device_id:notebook,online:false,grant_groups:[discover,action]}
   ]);
   const result=body.result.structuredContent;
-  assert.equal(result.client_device_routing.state,"single_action_grant_candidate");
-  assert.equal(result.client_device_routing.candidate_device_id,notebook);
-  assert.equal(result.client_device_routing.reported_online,false);
+  assert.equal(result.client_device_routing.state,"no_online_action_grant_candidate");
+  assert.equal("candidate_device_id" in result.client_device_routing,false);
+  assert.equal("reported_online" in result.client_device_routing,false);
+  assert.equal("owner_action" in result.client_device_routing,false);
   assert.equal(result.client_device_routing.attested,false);
   assert.equal(result.client_device_routing.dispatch_authorized,false);
   assert.equal(result.client_device_routing.authoritative_for_current_session,false);
@@ -184,7 +185,7 @@ test("an online aligned grant remains unverified, not presumed ready", async () 
   assert.equal("profile_alignment" in target.grant_groups[0], false);
 });
 
-test("existing full-control Owner grant exposes newly missing transfer rights without automatic expansion", async () => {
+test("existing full-control Owner grant reports snapshot-only extensions without blanket reauthorization", async () => {
   const desktop = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
   const canonical = OWNER_MCP_GRANT_PROFILES["full-computer-control"];
   assert.ok(canonical);
@@ -199,15 +200,14 @@ test("existing full-control Owner grant exposes newly missing transfer rights wi
   }]);
   const group = body.result.structuredContent.targets[0].grant_groups[0];
   assert.equal(group.capabilities.length, oldCapabilities.length);
-  assert.equal(group.profile_alignment.state, "owner_reauthorization_required");
-  assert.equal(group.profile_alignment.owner_action, "reauthorize_existing_profile_in_ordax_owner");
-  assert.equal(group.profile_alignment.authorization_required, true);
+  assert.equal(group.profile_alignment.state, "grant_snapshot_subset");
+  assert.equal(group.profile_alignment.profile_reauthorization_required, false);
+  assert.equal(group.profile_alignment.capability_authorization, "per_action");
   assert.equal(group.profile_alignment.attested, false);
   assert.deepEqual(body.result.structuredContent.targets[0].connection_diagnostic, {
-    state: "online_partial_grant_unverified", attested: false, dispatch_proven: false,
-    owner_action: "reauthorize_existing_profile_in_ordax_owner",
+    state: "online_grant_unverified", attested: false, dispatch_proven: false,
   });
-  assert.deepEqual(group.profile_alignment.missing_capabilities, [
+  assert.deepEqual(group.profile_alignment.ungranted_profile_capabilities, [
     { capability: "computer.transfer_abort", access_mode: "write" },
     { capability: "computer.transfer_begin", access_mode: "write" },
     { capability: "computer.transfer_chunk", access_mode: "write" },
@@ -218,6 +218,33 @@ test("existing full-control Owner grant exposes newly missing transfer rights wi
     item.capability.startsWith("computer.transfer_")), false);
   assert.equal(body.result.structuredContent.client_device_routing.attested, false);
   assert.equal(body.result.structuredContent.client_device_routing.dispatch_authorized, false);
+});
+
+test("DEV full computer grant stays usable when its optional Blender extension is absent", async () => {
+  const canonical = OWNER_MCP_GRANT_PROFILES["full-computer-control"];
+  const baseComputer = canonical.capabilities
+    .filter(item => !item.capability.startsWith("computer.blender_"))
+    .map(item => ({ capability: item.capability, access_mode: item.accessMode }));
+  const device = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const { body } = await listTargets([{
+    device_id: device, online: true, channel: "development", grant_groups: [{
+      profile_key: "full-computer-control", space_id: null, project_id: null,
+      valid_until: null, capabilities: baseComputer,
+    }],
+  }]);
+  const target = body.result.structuredContent.targets[0];
+  const group = target.grant_groups[0];
+  assert.equal(group.profile_alignment.state, "grant_snapshot_subset");
+  assert.equal(group.profile_alignment.profile_reauthorization_required, false);
+  assert.equal(group.profile_alignment.capability_authorization, "per_action");
+  assert.deepEqual(group.profile_alignment.ungranted_profile_capabilities.map(
+    (item: { capability: string }) => item.capability,
+  ), canonical.capabilities.filter(item => item.capability.startsWith("computer.blender_")).map(item => item.capability));
+  assert.deepEqual(target.connection_diagnostic, {
+    state: "online_grant_unverified", attested: false, dispatch_proven: false,
+  });
+  assert.equal(target.grant_groups[0].capabilities.some((item: { capability: string }) =>
+    item.capability === "computer.terminal_exec"), true);
 });
 
 test("aligned grants are quiet and expired or non-device grants never claim current profile drift", async () => {
@@ -253,9 +280,8 @@ test("multiple action targets remain ambiguous, never automatically selected",as
   }));
   const result=(await listTargets(targets)).body.result.structuredContent;
   assert.equal(result.client_device_routing.state,"multiple_action_grant_candidates");
-  assert.equal(result.client_device_routing.owner_action,
-    "authorize_missing_target_grants_only");
-  assert.equal(result.client_device_routing.owner_action_scope,"ungranted_action_only");
+  assert.equal("owner_action" in result.client_device_routing, false);
+  assert.equal("owner_action_scope" in result.client_device_routing, false);
   assert.equal(result.client_device_routing.authoritative_for_current_session,false);
   assert.equal(result.client_device_routing.current_session_authority,"authenticated_owner_client_and_exact_device_grant");
   assert.equal("candidate_device_id" in result.client_device_routing,false);
@@ -264,6 +290,37 @@ test("multiple action targets remain ambiguous, never automatically selected",as
     device_kind:null,target_type:"ordax_runtime_endpoint",
   })));
   assert.equal(result.client_device_routing.dispatch_authorized,false);
+});
+
+test("offline granted devices are preserved but never counted as online routing candidates", async () => {
+  const action={profile_key:"computer-observe",space_id:null,project_id:null,
+    valid_until:null,capabilities:[{capability:"computer.windows",access_mode:"read"}]};
+  const onlineId="dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const offlineId="eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+  const result=(await listTargets([
+    {device_id:onlineId,device_name:"Current computer",online:true,grant_groups:[action]},
+    {device_id:offlineId,device_name:"Old computer",online:false,grant_groups:[action]},
+  ])).body.result.structuredContent;
+  assert.equal(result.client_device_routing.state,"single_action_grant_candidate");
+  assert.equal(result.client_device_routing.candidate_device_id,onlineId);
+  assert.equal(result.client_device_routing.reported_online,true);
+  assert.equal("options" in result.client_device_routing,false);
+  assert.equal(result.targets.length,2,"offline device remains visible in the inventory");
+  const offline=result.targets.find((target: {device_id:string})=>target.device_id===offlineId);
+  assert.equal(offline.connection_diagnostic.state,"reported_offline");
+  assert.equal(offline.grant_groups[0].capabilities[0].capability,"computer.windows");
+});
+
+test("offline grants do not trigger Owner reauthorization when no device is online", async()=>{
+  const action={profile_key:"computer-observe",space_id:null,project_id:null,
+    valid_until:null,capabilities:[{capability:"computer.windows",access_mode:"read"}]};
+  const offlineId="eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+  const result=(await listTargets([{
+    device_id:offlineId,online:false,grant_groups:[action],
+  }])).body.result.structuredContent;
+  assert.equal(result.client_device_routing.state,"no_online_action_grant_candidate");
+  assert.equal("owner_action" in result.client_device_routing,false);
+  assert.equal(result.targets[0].connection_diagnostic.state,"reported_offline");
 });
 
 test("device-reported Runtime manifest distinguishes grants from executable actions", async () => {

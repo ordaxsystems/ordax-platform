@@ -144,11 +144,10 @@ function requiredProfile(action: string): string | null {
   return null;
 }
 function grantRequired(): Response {
-  return json({
-    ok: false,
-    error: "product_mcp_app_not_connected",
-    owner_action: "reconnect_mcp_app",
-  }, 403);
+  // OAuth has already authenticated this client. A denial here is an exact
+  // missing capability grant, never evidence that the MCP app is disconnected.
+  return json({ ok: false, error: "product_grant_not_resolved",
+    action_dispatched: false }, 403);
 }
 
 function keysOnly(value: Json, allowed: readonly string[]): boolean {

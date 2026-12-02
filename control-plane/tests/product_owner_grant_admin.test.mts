@@ -30,7 +30,9 @@ const HERE=path.dirname(fileURLToPath(import.meta.url));
 test("owner grant profiles are explicit and observation remains least privilege", () => {
   const full=OWNER_MCP_GRANT_PROFILES["full-computer-control"];
   assert.equal(full.scope,"device");
-  assert.deepEqual(full.capabilities.map((item)=>item.capability), [...COMPUTER_DEVICE_ACTIONS, ...DEVICE_BLENDER_ACTIONS, ...APP_INTELLIGENCE_DEVICE_ACTIONS, ...REPOSITORY_CATALOG_DEVICE_ACTIONS].sort());
+  assert.deepEqual(full.capabilities.map((item)=>item.capability), [...COMPUTER_DEVICE_ACTIONS, ...DEVICE_BLENDER_ACTIONS].sort());
+  assert.equal(full.capabilities.some(item => APP_INTELLIGENCE_DEVICE_ACTIONS.has(item.capability)), false);
+  assert.equal(full.capabilities.some(item => REPOSITORY_CATALOG_DEVICE_ACTIONS.has(item.capability)), false);
   assert.equal(productCapabilityAccessMode("computer.screenshot"),"read");
   assert.equal(productCapabilityAccessMode("computer.click"),"write");
 

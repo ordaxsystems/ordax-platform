@@ -190,7 +190,7 @@ test("MCP request uses signed session for read-only discovery and never enqueues
   });
 });
 
-test("signed client-specific catalogs never borrow another OAuth client's device candidate",async()=>{
+test("signed client-specific catalogs never borrow another OAuth client's grant or route an offline device",async()=>{
   await withIssuer(async()=>{
     const desktop=device,notebook="eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
     const discovery={profile_key:"mcp-discovery",space_id:null,project_id:null,valid_until:null,
@@ -204,14 +204,24 @@ test("signed client-specific catalogs never borrow another OAuth client's device
         {device_id:notebook,online:false,grant_groups:[discovery,...(identity.clientId===otherClient?[action]:[])]},
       ]}),
     });
-    for(const [signedClient,expectedDevice] of [[client,desktop],[otherClient,notebook]]) {
+    for(const signedClient of [client,otherClient]) {
       const response=await handlers.targets(request(await token({client_id:signedClient}),
         "/v3/product/targets?client_id="+(signedClient===client?otherClient:client)));
       assert.equal(response.status,200);
-      const hint=(await response.json()).client_device_routing;
-      assert.equal(hint.state,"single_action_grant_candidate");
-      assert.equal(hint.candidate_device_id,expectedDevice);
+      const body=await response.json();
+      const hint=body.client_device_routing;
       assert.equal(hint.attested,false);
+      if(signedClient===client) {
+        assert.equal(hint.state,"single_action_grant_candidate");
+        assert.equal(hint.candidate_device_id,desktop);
+      } else {
+        assert.equal(hint.state,"no_online_action_grant_candidate");
+        assert.equal("candidate_device_id" in hint,false);
+        const offline=body.targets.find((target:any)=>target.device_id===notebook);
+        assert.equal(offline.online,false);
+        assert.equal(offline.grant_groups.some((group:any)=>group.capabilities.some(
+          (cap:any)=>cap.capability==="computer.windows")),true);
+      }
     }
   });
 });

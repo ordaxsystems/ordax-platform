@@ -91,7 +91,7 @@ test("Native Aura consultation uses only an exact dedicated Owner grant and prom
     });
     const response=await denied(actionRequest(action,args));
     assert.equal(response.status,403,name);
-    assert.deepEqual(await response.json(),{ok:false,error:"product_mcp_app_not_connected",owner_action:"reconnect_mcp_app"});
+    assert.deepEqual(await response.json(),{ok:false,error:"product_grant_not_resolved",action_dispatched:false});
   }
 });
 
@@ -511,7 +511,7 @@ test("ungranted target cannot borrow the conversation device grant", async () =>
   const other = "66666666-6666-4666-8666-666666666666";
   const response = await handler(actionRequest("computer.click", { x: 1, y: 2 }, other));
   assert.equal(response.status, 403);
-  assert.equal((await response.json()).error, "product_mcp_app_not_connected");
+  assert.equal((await response.json()).error, "product_grant_not_resolved");
   assert.equal(touched, true);
 });
 
@@ -533,7 +533,7 @@ test("missing grant returns the capability family's owner remediation without en
     });
     const response = await handler(actionRequest(action, args));
     assert.equal(response.status, 403);
-    assert.deepEqual(await response.json(),{ok:false,error:"product_mcp_app_not_connected",owner_action:"reconnect_mcp_app"});
+    assert.deepEqual(await response.json(),{ok:false,error:"product_grant_not_resolved",action_dispatched:false});
     assert.equal(enqueued, false);
   }
 });
@@ -683,7 +683,7 @@ test("cross-device without specific target grant never dispatches", async () => 
 
   const response = await handler(actionRequest("computer.terminal_exec", { argv: ["id"] }, other));
   assert.equal(response.status, 403);
-  assert.equal((await response.json()).error, "product_mcp_app_not_connected");
+  assert.equal((await response.json()).error, "product_grant_not_resolved");
   assert.equal(catalogQueries, 1);
   assert.equal(enqueues, 0);
 
