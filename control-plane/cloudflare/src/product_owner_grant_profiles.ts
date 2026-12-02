@@ -49,9 +49,11 @@ function profile(scope: "device" | "project", capabilities: Iterable<string>): O
   });
 }
 
-// DEV Blender is inherited by the broad profile only on development targets. Native OrdaX apps keep dedicated profiles.
+// The broad computer grant contains computer-control capabilities only.
+// DEV Blender remains the explicit, channel-limited extension; app intelligence
+// and repository discovery keep their own least-privilege profiles below.
 const computerWithoutUsb = [...COMPUTER_DEVICE_ACTIONS].filter((action) => !USB_MEDIA_DEVICE_ACTIONS.has(action));
-const fullComputer = profile("device", [...computerWithoutUsb, ...DEVICE_BLENDER_ACTIONS, ...APP_INTELLIGENCE_DEVICE_ACTIONS, ...REPOSITORY_CATALOG_DEVICE_ACTIONS]);
+const fullComputer = profile("device", [...computerWithoutUsb, ...DEVICE_BLENDER_ACTIONS]);
 const computerProfiles = Object.fromEntries(Object.entries(OWNER_DEVICE_COMPUTER_GRANT_PROFILES)
   .map(([key, capabilities]) => [key, profile("device", capabilities)]));
 

@@ -573,11 +573,12 @@ export function sanitizeTargets(payload: JsonObject): JsonObject {
       const profileKey = boundedText(group.profile_key);
       const validUntil = timestamp(group.valid_until);
       const canonicalProfile = profileKey ? OWNER_MCP_GRANT_PROFILES[profileKey] : null;
-      // A previously consented Owner grant is a snapshot: adding a new action
-      // to a profile never enlarges an existing grant. Compare with the ONE
-      // canonical Owner profile catalog and only diagnose, never reauthorize.
-      // Incomplete, expired and project-scoped grants cannot be diagnosed as
-      // current device-wide authority.
+      // A previously consented Owner grant is an explicit snapshot: profile
+      // additions never enlarge it. A subset is NOT a blanket reauthorization
+      // requirement; it only means those additional capabilities are not
+      // granted by this snapshot. Each action is still checked against its
+      // exact capability and access mode before dispatch. Incomplete, expired
+      // and project-scoped grants are not compared as device-wide snapshots.
       const comparable = canonicalProfile?.scope === "device"
         && group.space_id === null && group.project_id === null
         && Array.isArray(group.capabilities) && rawCapabilities.length <= 128
@@ -595,10 +596,10 @@ export function sanitizeTargets(payload: JsonObject): JsonObject {
         valid_until: validUntil,
         capabilities,
         ...(missing.length ? { profile_alignment: {
-          state: "owner_reauthorization_required",
-          missing_capabilities: missing,
-          authorization_required: true,
-          owner_action: "reauthorize_existing_profile_in_ordax_owner",
+          state: "grant_snapshot_subset",
+          ungranted_profile_capabilities: missing,
+          profile_reauthorization_required: false,
+          capability_authorization: "per_action",
           attested: false,
         } } : {}),
       }];
@@ -663,7 +664,8 @@ export function sanitizeTargets(payload: JsonObject): JsonObject {
     return { ok: true, targets };
   }
   const now = Date.now();
-  const candidates = targets.filter(target => {
+  // Only online devices can be routing candidates; offline grants remain visible.
+  const grantCandidates = targets.filter(target => {
     if (typeof target.device_id !== "string" ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(target.device_id))
       return false;
@@ -681,6 +683,7 @@ export function sanitizeTargets(payload: JsonObject): JsonObject {
             (cap as JsonObject).capability !== "product.target.read");
       });
   });
+  const candidates = grantCandidates.filter(target => target.online === true);
   const candidateIds = new Set(candidates.map(target => target.device_id));
   // Reuse the exact routing candidate computation, not another permissions
   // inventory. Presence + a grant snapshot is NOT attested readiness. A grant
@@ -688,8 +691,6 @@ export function sanitizeTargets(payload: JsonObject): JsonObject {
   // cannot be silently extended on behalf of the Owner.
   const targetsWithDiagnostics = targets.map(target => {
     const hasCandidate = candidateIds.has(target.device_id);
-    const profileOutdated = target.grant_groups.some(group =>
-      "profile_alignment" in group && group.profile_alignment?.state === "owner_reauthorization_required");
     const missingRuntime = target.runtime_capability_diagnostic?.state === "device_reported"
       && Array.isArray(target.runtime_capability_diagnostic.unsupported_granted_actions)
       && target.runtime_capability_diagnostic.unsupported_granted_actions.length > 0;
@@ -697,7 +698,6 @@ export function sanitizeTargets(payload: JsonObject): JsonObject {
       : target.online !== true ? "presence_unknown"
       : !hasCandidate ? "device_action_grant_required"
       : missingRuntime ? "online_grant_runtime_mismatch"
-      : profileOutdated ? "online_partial_grant_unverified"
       : "online_grant_unverified";
     return { ...target, connection_diagnostic: {
       state,
@@ -705,22 +705,21 @@ export function sanitizeTargets(payload: JsonObject): JsonObject {
       dispatch_proven: false,
       ...(state === "device_action_grant_required"
         ? { owner_action: "authorize_in_ordax_owner_permissions" }
-        : state === "online_partial_grant_unverified"
-          ? { owner_action: "reauthorize_existing_profile_in_ordax_owner" }
-          : {}),
+        : {}),
     } };
   });
   const routing = candidates.length === 1
     ? { state: "single_action_grant_candidate",
         candidate_device_id: candidates[0].device_id,
         reported_online: candidates[0].online }
-    : candidates.length === 0
-      ? { state: "no_device_action_grant",
-          owner_action: "authorize_in_ordax_owner_permissions" }
-      : { state: "multiple_action_grant_candidates",
+    : candidates.length === 0 && grantCandidates.length > 0
+      ? { state: "no_online_action_grant_candidate",
+          selection_mode: "explicit_device_id_per_action" }
+      : candidates.length === 0
+        ? { state: "no_device_action_grant",
+            owner_action: "authorize_in_ordax_owner_permissions" }
+        : { state: "multiple_action_grant_candidates",
           selection_mode: "explicit_device_id_per_action",
-          owner_action: "authorize_missing_target_grants_only",
-          owner_action_scope: "ungranted_action_only",
           // This is only a descriptive view of the EXISTING current OAuth
           // grant candidates, never execution authority. Never truncate choices.
           ...(candidates.length <= 20 ? { options: candidates.map(target => ({
