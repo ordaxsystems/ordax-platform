@@ -388,6 +388,15 @@ export function createCanonicalProductMcpGateway(
   // PostgreSQL receipts, OAuth checks, App binding and native Runtime transport
   // remain canonical; only the external MCP endpoint is consolidated.
   const forgeGateway = createForgeMcpGateway(env);
+  const forgeNativePaths = new Set([
+    FORGE_INSTANCE_REGISTER_PATH, FORGE_INSTANCE_PRESENCE_PATH, FORGE_INSTANCE_CLAIM_PATH,
+    FORGE_INSTANCE_START_PATH, FORGE_INSTANCE_RENEW_PATH, FORGE_INSTANCE_REPORT_PATH,
+  ]);
+  const canonicalForgeNativeRequest = (source: Request): Request => {
+    const target = new URL(source.url);
+    target.hostname = ORDAX_MCP_HOSTNAME;
+    return new Request(target.toString(), source.clone());
+  };
   const forgeGatewayRequest = (source: Request, message: JsonObject): Request => {
     const target = new URL(source.url);
     target.hostname = ORDAX_MCP_HOSTNAME;
@@ -432,19 +441,19 @@ export function createCanonicalProductMcpGateway(
   ): Promise<Response> => {
     const url = new URL(request.url);
     if (url.hostname === "forge-mcp.ordax.com.br") {
-      // The former Forge-only hostname is fully retired. Native executor
-      // traffic now uses the canonical OrdaX host on its typed internal paths.
+      // The public MCP resource on the legacy host is retired. Keep only the
+      // authenticated native executor paths during the physical App upgrade;
+      // the canonical OrdaX host accepts the same paths concurrently.
+      if (forgeNativePaths.has(url.pathname)) {
+        return forgeGateway(canonicalForgeNativeRequest(request));
+      }
       return respond({
         ok: false,
         error: "forge_mcp_host_retired",
         canonical_endpoint: "https://mcp.ordax.com.br/mcp",
-        migration: "Use OrdaX MCP; native Forge executor routes use the same canonical host.",
+        migration: "Use OrdaX MCP; only authenticated native executor compatibility paths remain temporarily.",
       }, 410);
     }
-    const forgeNativePaths = new Set([
-      FORGE_INSTANCE_REGISTER_PATH, FORGE_INSTANCE_PRESENCE_PATH, FORGE_INSTANCE_CLAIM_PATH,
-      FORGE_INSTANCE_START_PATH, FORGE_INSTANCE_RENEW_PATH, FORGE_INSTANCE_REPORT_PATH,
-    ]);
     if (url.hostname === ORDAX_MCP_HOSTNAME && forgeNativePaths.has(url.pathname)) {
       return forgeGateway(request);
     }
