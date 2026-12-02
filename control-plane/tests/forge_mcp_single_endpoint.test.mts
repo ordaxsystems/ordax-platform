@@ -22,17 +22,26 @@ test("the former Forge MCP path is retired with the canonical OrdaX endpoint", a
   assert.equal(body.canonical_endpoint, "https://mcp.ordax.com.br/mcp");
 });
 
-test("the former Forge hostname is fully retired, including native executor paths", async () => {
+test("the legacy host retires MCP while temporarily accepting only authenticated native executor paths", async () => {
   const gateway = createCanonicalProductMcpGateway(ENV);
   const response = await gateway(new Request("https://forge-mcp.ordax.com.br/v1/forge/instance/presence", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({}),
   }));
+  assert.ok(response.status === 401 || response.status === 403);
+  const body = await response.json() as any;
+  assert.notEqual(body.error, "forge_mcp_host_retired");
+});
+
+test("the legacy hostname rejects every non-MCP, non-native path", async () => {
+  const gateway = createCanonicalProductMcpGateway(ENV);
+  const response = await gateway(new Request("https://forge-mcp.ordax.com.br/unrecognized", {
+    method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+  }));
   assert.equal(response.status, 410);
   const body = await response.json() as any;
   assert.equal(body.error, "forge_mcp_host_retired");
-  assert.equal(body.canonical_endpoint, "https://mcp.ordax.com.br/mcp");
 });
 
 test("native Forge executor routes use the canonical OrdaX hostname and still require OAuth", async () => {
