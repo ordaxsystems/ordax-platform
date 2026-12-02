@@ -395,7 +395,16 @@ export function createCanonicalProductMcpGateway(
   const canonicalForgeNativeRequest = (source: Request): Request => {
     const target = new URL(source.url);
     target.hostname = ORDAX_MCP_HOSTNAME;
-    return new Request(target.toString(), source.clone());
+    const forwarded = source.clone();
+    const headers = new Headers(forwarded.headers);
+    headers.delete("content-length");
+    headers.delete("content-encoding");
+    return new Request(target.toString(), {
+      method: forwarded.method,
+      headers,
+      body: forwarded.body,
+      redirect: forwarded.redirect,
+    });
   };
   const forgeGatewayRequest = (source: Request, message: JsonObject): Request => {
     const target = new URL(source.url);
