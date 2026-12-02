@@ -46,6 +46,15 @@ test("operational guidance is one versioned projection, without dispatch", async
   assert.equal(init.instructions, ORDAX_MCP_INSTRUCTIONS);
   const session = await call("tools/call", { name: "ordax_session", arguments: {} });
   assert.deepEqual(session.structuredContent.operational_protocol, ORDAX_MCP_OPERATIONAL_PROTOCOL);
+  assert.equal(ORDAX_MCP_OPERATIONAL_PROTOCOL.revision, "ordax.mcp.operational-protocol/2");
   assert.equal(ORDAX_MCP_OPERATIONAL_PROTOCOL.guidance_only, true);
+  const ruleIds = new Set(ORDAX_MCP_OPERATIONAL_PROTOCOL.rules.map(rule => rule.id));
+  for (const id of ["long_tasks", "recovery", "receipts", "progress", "remote", "completion"]) {
+    assert.ok(ruleIds.has(id), `missing operational rule: ${id}`);
+  }
+  assert.match(ORDAX_MCP_INSTRUCTIONS, /ORDAX_MISSION_SPEC/);
+  assert.match(ORDAX_MCP_INSTRUCTIONS, /Remote Desktop Commander/);
+  assert.match(ORDAX_MCP_INSTRUCTIONS, /verification_required/);
+  assert.match(ORDAX_MCP_INSTRUCTIONS, /do not invoke Forge MCP/);
   assert.equal(dispatched, 0);
 });
