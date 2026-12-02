@@ -42,14 +42,20 @@ test("operational guidance is one versioned projection, without dispatch", async
     }), handlers);
     return (await response.json()).result;
   };
+  const catalog = await call("tools/list");
+  const actionList = catalog.tools.find((tool: { name: string }) => tool.name === "ordax_action_list");
+  assert.ok(actionList, "ordax_action_list must be advertised");
+  assert.deepEqual(actionList.inputSchema.required, ["device_id"]);
+  assert.ok(actionList.inputSchema.properties.device_id, "action history must require the explicit device");
+
   const init = await call("initialize", { protocolVersion: "2025-03-26" });
   assert.equal(init.instructions, ORDAX_MCP_INSTRUCTIONS);
   const session = await call("tools/call", { name: "ordax_session", arguments: {} });
   assert.deepEqual(session.structuredContent.operational_protocol, ORDAX_MCP_OPERATIONAL_PROTOCOL);
-  assert.equal(ORDAX_MCP_OPERATIONAL_PROTOCOL.revision, "ordax.mcp.operational-protocol/2");
+  assert.equal(ORDAX_MCP_OPERATIONAL_PROTOCOL.revision, "ordax.mcp.operational-protocol/3");
   assert.equal(ORDAX_MCP_OPERATIONAL_PROTOCOL.guidance_only, true);
   const ruleIds = new Set(ORDAX_MCP_OPERATIONAL_PROTOCOL.rules.map(rule => rule.id));
-  for (const id of ["long_tasks", "recovery", "receipts", "progress", "remote", "completion"]) {
+  for (const id of ["long_tasks", "recovery", "receipts", "progress", "remote", "completion", "schema_refresh"]) {
     assert.ok(ruleIds.has(id), `missing operational rule: ${id}`);
   }
   assert.match(ORDAX_MCP_INSTRUCTIONS, /ORDAX_MISSION_SPEC/);
@@ -60,5 +66,7 @@ test("operational guidance is one versioned projection, without dispatch", async
   assert.match(ORDAX_MCP_INSTRUCTIONS, /Remote Desktop Commander/);
   assert.match(ORDAX_MCP_INSTRUCTIONS, /verification_required/);
   assert.match(ORDAX_MCP_INSTRUCTIONS, /do not invoke Forge MCP/);
+  assert.match(ORDAX_MCP_INSTRUCTIONS, /connected MCP tool input schema/);
+  assert.match(ORDAX_MCP_INSTRUCTIONS, /refresh or reconnect the OrdaX MCP catalog/);
   assert.equal(dispatched, 0);
 });
