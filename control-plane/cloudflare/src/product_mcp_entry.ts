@@ -404,6 +404,7 @@ export function createCanonicalProductMcpGateway(
       headers,
       body: forwarded.body,
       redirect: forwarded.redirect,
+      duplex: "half",
     });
   };
   const forgeGatewayRequest = (source: Request, message: JsonObject): Request => {
