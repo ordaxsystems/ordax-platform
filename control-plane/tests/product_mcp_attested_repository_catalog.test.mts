@@ -150,9 +150,10 @@ test("repository discovery forwards waitUntil scheduler but never includes it in
   assert.equal((await noContext(request())).status, 202);
 });
 
-test("repository catalog retries reuse the signed MCP correlation instead of queuing twice", async () => {
+test("repeated repository catalog reads enqueue fresh Runtime observations", async () => {
   const digest = "b".repeat(64);
   const keys: string[] = [];
+  let operationCount = 0;
   const handler = createAttestedRepositoryCatalogHandler(ENV, TRUSTED, {
     authenticate: identity,
     listTargets: async () => catalog(),
@@ -160,18 +161,28 @@ test("repository catalog retries reuse the signed MCP correlation instead of que
       keys.push(input.idempotencyKey);
       assert.equal(input.capability, "workspace.repository_catalog");
       assert.deepEqual(input.payload, {});
-      return { ok: true, replayed: keys.length > 1,
-        request_id: REQUEST, effect_id: EFFECT, status: "queued" };
+      const requestId = keys.length === 1 ? REQUEST : "88888888-8888-4888-8888-888888888888";
+      return { ok: true, replayed: false,
+        request_id: requestId, effect_id: EFFECT, status: "queued" };
     },
-    operationId: () => { assert.fail("signed MCP retries must not generate another UUID"); },
+    operationId: () => {
+      const operation = [OPERATION, "77777777-7777-4777-8777-777777777777"][operationCount];
+      assert.ok(operation, "each repository read must allocate a fresh operation ID");
+      operationCount += 1;
+      return operation;
+    },
   });
   const first = await handler(request(), digest);
   const retry = await handler(request(), digest);
   assert.equal(first.status, 202);
-  assert.equal(retry.status, 200);
+  assert.equal(retry.status, 202);
   assert.equal((await first.json()).request_id, REQUEST);
-  assert.equal((await retry.json()).request_id, REQUEST);
-  assert.deepEqual(keys, [`mcp-read-${digest}`, `mcp-read-${digest}`]);
+  assert.equal((await retry.json()).request_id, "88888888-8888-4888-8888-888888888888");
+  assert.deepEqual(keys, [
+    `mcp-read-${OPERATION}`,
+    "mcp-read-77777777-7777-4777-8777-777777777777",
+  ]);
+  assert.equal(operationCount, 2);
 
   for (const invalid of [null, "", "x".repeat(64), "B".repeat(64)]) {
     const denied = await handler(request(), invalid);
@@ -179,6 +190,7 @@ test("repository catalog retries reuse the signed MCP correlation instead of que
     assert.equal((await denied.json()).error, "product_mcp_retry_correlation_invalid");
   }
   assert.equal(keys.length, 2);
+  assert.equal(operationCount, 2);
 });
 
 test("second Owner device repository catalog respects its own read grant", async () => {

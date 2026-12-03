@@ -159,10 +159,15 @@ export function createAttestedRepositoryCatalogHandler(
           action_dispatched: false, owner_action: "choose_device_with_runtime_capability_or_update_runtime" }, 409);
       }
 
-      const opId = retryDigest ?? operationId().toLowerCase();
-      if (retryDigest === undefined && !isCanonicalUuid(opId))
-        return json({ ok: false, error: "product_action_unavailable" }, 503);
       const accessMode = productCapabilityAccessMode(ACTION);
+      // Repository catalog is a read: every invocation must observe a fresh
+      // Runtime snapshot, even when the MCP client reuses a JSON-RPC request ID.
+      // Only write effects may reuse the signed retry digest for at-most-once
+      // delivery. Replaying a read receipt would hide new repository state.
+      const stableRetry = accessMode === "write" ? retryDigest : undefined;
+      const opId = stableRetry ?? operationId().toLowerCase();
+      if (stableRetry === undefined && !isCanonicalUuid(opId))
+        return json({ ok: false, error: "product_action_unavailable" }, 503);
       const result: ProductActionEnqueueResult = await enqueue(env, {
         ownerUserId: identity.ownerUserId,
         spaceId: null,
