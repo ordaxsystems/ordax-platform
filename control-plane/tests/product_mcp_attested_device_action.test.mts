@@ -727,6 +727,7 @@ test("attested device reads stay fresh even when the retry digest is reused", as
   const ids = [
     "66666666-6666-4666-8666-666666666661",
     "66666666-6666-4666-8666-666666666662",
+    "66666666-6666-4666-8666-666666666663",
   ];
   const keys: string[] = [];
   const handler = createAttestedDeviceActionHandler(ENV, TRUSTED, {
@@ -741,9 +742,12 @@ test("attested device reads stay fresh even when the retry digest is reused", as
   });
   assert.equal((await handler(actionRequest("computer.screen_info"), digest)).status, 202);
   assert.equal((await handler(actionRequest("computer.screen_info"), digest)).status, 202);
+  // A missing OpenAI-specific marker must not block a fresh read.
+  assert.equal((await handler(actionRequest("computer.screen_info"), null)).status, 202);
   assert.deepEqual(keys, [
     "mcp-read-66666666-6666-4666-8666-666666666661",
     "mcp-read-66666666-6666-4666-8666-666666666662",
+    "mcp-read-66666666-6666-4666-8666-666666666663",
   ]);
 });
 

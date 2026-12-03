@@ -292,6 +292,7 @@ test("project-scoped reads stay fresh when a retry digest is reused", async () =
   const ids = [
     "88888888-8888-4888-8888-888888888881",
     "88888888-8888-4888-8888-888888888882",
+    "88888888-8888-4888-8888-888888888883",
   ];
   const keys: string[] = [];
   const handler = createAttestedProjectActionHandler(ENV, TRUSTED, {
@@ -303,14 +304,16 @@ test("project-scoped reads stay fresh when a retry digest is reused", async () =
       return { ok: true, replayed: false,
         request_id: REQUEST, effect_id: EFFECT, status: "queued" };
     },
-    operationId: () => ids.shift() ?? assert.fail("unexpected third project read"),
+    operationId: () => ids.shift() ?? assert.fail("unexpected fourth project read"),
   });
   const args = { process_id: "99999999-9999-4999-8999-999999999999" };
   assert.equal((await handler(actionRequest("process.status", args), digest)).status, 202);
   assert.equal((await handler(actionRequest("process.status", args), digest)).status, 202);
+  assert.equal((await handler(actionRequest("process.status", args), null)).status, 202);
   assert.deepEqual(keys, [
     "mcp-project-read-88888888-8888-4888-8888-888888888881",
     "mcp-project-read-88888888-8888-4888-8888-888888888882",
+    "mcp-project-read-88888888-8888-4888-8888-888888888883",
   ]);
 });
 

@@ -350,7 +350,7 @@ test("continuity retries preserve one PostgreSQL key and replay one accepted rec
       return { ok: true, replayed: keys.length > 1,
         request_id: REQUEST, effect_id: EFFECT, status: "queued" };
     },
-    operationId: () => { assert.fail("verified retry must not generate another UUID"); },
+    operationId: () => "77777777-7777-4777-8777-777777777777",
   });
   const original = actionRequest("continuity.get", { repository_full_name: REPOSITORY });
   const retry = actionRequest("continuity.get", { repository_full_name: REPOSITORY });
@@ -362,16 +362,23 @@ test("continuity retries preserve one PostgreSQL key and replay one accepted rec
   assert.equal((await second.json()).request_id, REQUEST);
   assert.deepEqual(keys, [`mcp-read-${digest}`, `mcp-read-${digest}`]);
 
-  // A ChatGPT tool call without a valid verified session correlation must
-  // not enqueue an action that cannot safely recover after a lost response.
-  for (const invalid of [null, "", "x".repeat(64), "A".repeat(64)]) {
+  // Read-only continuity remains usable without OpenAI-specific metadata;
+  // it gets a fresh operation ID rather than replaying an unknown retry.
+  const noCorrelationRead = await handler(
+    actionRequest("continuity.get", { repository_full_name: REPOSITORY }), null,
+  );
+  assert.equal(noCorrelationRead.status, 200);
+  assert.equal(keys[2], "mcp-read-77777777-7777-4777-8777-777777777777");
+
+  // Malformed non-null digests are still rejected before enqueue.
+  for (const invalid of ["", "x".repeat(64), "A".repeat(64)]) {
     const denied = await handler(
       actionRequest("continuity.get", { repository_full_name: REPOSITORY }), invalid,
     );
     assert.equal(denied.status, 400);
     assert.equal((await denied.json()).error, "product_mcp_retry_correlation_invalid");
   }
-  assert.equal(keys.length, 2);
+  assert.equal(keys.length, 3);
 });
 
 test("second Owner device continuity uses only its own project grant", async () => {

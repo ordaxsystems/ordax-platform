@@ -253,12 +253,6 @@ export function createAttestedProjectContinuityHandler(
   return async function createAction(request: Request, retryDigest?: string | null): Promise<Response> {
     if (request.method !== "POST") return json({ ok: false, error: "method_not_allowed" }, 405);
     if (!validAttestedDevice(trusted)) return json({ ok: false, error: "trusted_operation_required" }, 403);
-    // The signed MCP gateway derives this identifier from the OAuth client,
-    // ChatGPT session and JSON-RPC call ID. Never use a model-selected key.
-    if (retryDigest === null || (retryDigest !== undefined && !/^[a-f0-9]{64}$/.test(retryDigest))) {
-      return json({ ok: false, error: "product_mcp_retry_correlation_invalid" }, 400);
-    }
-
     const identity = await authenticate(request, env);
     if (!identity.ok) return json({ ok: false, error: identity.error }, identity.status);
     if (identity.ownerUserId.toLowerCase() !== trusted.ownerUserId.toLowerCase()
@@ -271,6 +265,12 @@ export function createAttestedProjectContinuityHandler(
       return json({ ok: false, error: "product_project_continuity_action_invalid" }, 400);
     }
     const targetDeviceId = body.device_id.toLowerCase();
+    const accessMode = productCapabilityAccessMode(body.action);
+    if ((retryDigest !== undefined && retryDigest !== null
+        && !/^[a-f0-9]{64}$/.test(retryDigest))
+      || (accessMode === "write" && retryDigest === null)) {
+      return json({ ok: false, error: "product_mcp_retry_correlation_invalid" }, 400);
+    }
 
     const repositoryFullName = canonicalGithubRepositoryFullName(body.arguments.repository_full_name);
     if (repositoryFullName === null) {
@@ -315,8 +315,10 @@ export function createAttestedProjectContinuityHandler(
           action_dispatched: false, owner_action: "choose_device_with_runtime_capability_or_update_runtime" }, 409);
       }
 
+      // Continuity reads intentionally replay the same accepted receipt for
+      // an exact retry; absent correlation falls back to a fresh operation ID.
       const opId = retryDigest ?? operationId().toLowerCase();
-      if (retryDigest === undefined && !isCanonicalUuid(opId))
+      if (retryDigest == null && !isCanonicalUuid(opId))
         return json({ ok: false, error: "product_action_unavailable" }, 503);
       const actionArguments = { ...body.arguments };
       delete actionArguments.repository_full_name;
@@ -327,7 +329,6 @@ export function createAttestedProjectContinuityHandler(
           repository_full_name: resolved.repositoryFullName,
         },
       };
-      const accessMode = productCapabilityAccessMode(body.action);
       const result: ProductActionEnqueueResult = await enqueue(env, {
         ownerUserId: identity.ownerUserId,
         spaceId: resolved.spaceId,

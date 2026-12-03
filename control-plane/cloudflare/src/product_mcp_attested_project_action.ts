@@ -484,12 +484,6 @@ export function createAttestedProjectActionHandler(
   return async function createAction(request: Request, retryDigest?: string | null): Promise<Response> {
     if (request.method !== "POST") return json({ ok: false, error: "method_not_allowed" }, 405);
     if (!validAttestedDevice(trusted)) return json({ ok: false, error: "trusted_operation_required" }, 403);
-    // Gateway-derived digest is a protocol retry identifier, not a grant.
-    // Retain attestation fail-closed priority even if the marker is absent.
-    if (retryDigest === null || (retryDigest !== undefined && !/^[a-f0-9]{64}$/.test(retryDigest))) {
-      return json({ ok: false, error: "product_mcp_retry_correlation_invalid" }, 400);
-    }
-
     const identity = await authenticate(request, env);
     if (!identity.ok) return json({ ok: false, error: identity.error }, identity.status);
     if (identity.ownerUserId.toLowerCase() !== trusted.ownerUserId.toLowerCase()
@@ -529,6 +523,13 @@ export function createAttestedProjectActionHandler(
     }
 
     const accessMode = productCapabilityAccessMode(body.action);
+    // Project reads are fresh observations and do not need an idempotency
+    // key. Require verified correlation only for writes with replay effects.
+    if ((retryDigest !== undefined && retryDigest !== null
+        && !/^[a-f0-9]{64}$/.test(retryDigest))
+      || (accessMode === "write" && retryDigest === null)) {
+      return json({ ok: false, error: "product_mcp_retry_correlation_invalid" }, 400);
+    }
     try {
       const catalog = await listTargets(env, {
         ownerUserId: identity.ownerUserId,

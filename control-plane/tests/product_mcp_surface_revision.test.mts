@@ -52,10 +52,10 @@ test("operational guidance is one versioned projection, without dispatch", async
   assert.equal(init.instructions, ORDAX_MCP_INSTRUCTIONS);
   const session = await call("tools/call", { name: "ordax_session", arguments: {} });
   assert.deepEqual(session.structuredContent.operational_protocol, ORDAX_MCP_OPERATIONAL_PROTOCOL);
-  assert.equal(ORDAX_MCP_OPERATIONAL_PROTOCOL.revision, "ordax.mcp.operational-protocol/3");
+  assert.equal(ORDAX_MCP_OPERATIONAL_PROTOCOL.revision, "ordax.mcp.operational-protocol/4");
   assert.equal(ORDAX_MCP_OPERATIONAL_PROTOCOL.guidance_only, true);
   const ruleIds = new Set(ORDAX_MCP_OPERATIONAL_PROTOCOL.rules.map(rule => rule.id));
-  for (const id of ["long_tasks", "recovery", "receipts", "progress", "remote", "completion", "schema_refresh"]) {
+  for (const id of ["long_tasks", "recovery", "receipts", "progress", "remote", "completion", "schema_refresh", "grant_refresh"]) {
     assert.ok(ruleIds.has(id), `missing operational rule: ${id}`);
   }
   assert.match(ORDAX_MCP_INSTRUCTIONS, /ORDAX_MISSION_SPEC/);

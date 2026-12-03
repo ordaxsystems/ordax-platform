@@ -166,7 +166,8 @@ test("repeated repository catalog reads enqueue fresh Runtime observations", asy
         request_id: requestId, effect_id: EFFECT, status: "queued" };
     },
     operationId: () => {
-      const operation = [OPERATION, "77777777-7777-4777-8777-777777777777"][operationCount];
+      const operation = [OPERATION, "77777777-7777-4777-8777-777777777777",
+        "99999999-9999-4999-8999-999999999999"][operationCount];
       assert.ok(operation, "each repository read must allocate a fresh operation ID");
       operationCount += 1;
       return operation;
@@ -184,13 +185,13 @@ test("repeated repository catalog reads enqueue fresh Runtime observations", asy
   ]);
   assert.equal(operationCount, 2);
 
-  for (const invalid of [null, "", "x".repeat(64), "B".repeat(64)]) {
-    const denied = await handler(request(), invalid);
-    assert.equal(denied.status, 400);
-    assert.equal((await denied.json()).error, "product_mcp_retry_correlation_invalid");
-  }
-  assert.equal(keys.length, 2);
-  assert.equal(operationCount, 2);
+  // Read-only catalog calls must work for MCP clients without OpenAI retry
+  // metadata; each still receives a fresh operation ID and Runtime snapshot.
+  const noCorrelation = await handler(request(), null);
+  assert.equal(noCorrelation.status, 202);
+  assert.equal((await noCorrelation.json()).request_id, "88888888-8888-4888-8888-888888888888");
+  assert.equal(keys.length, 3);
+  assert.equal(operationCount, 3);
 });
 
 test("second Owner device repository catalog respects its own read grant", async () => {
