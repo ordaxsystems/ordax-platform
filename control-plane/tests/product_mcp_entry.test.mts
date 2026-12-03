@@ -975,22 +975,17 @@ test("Forge tool calls and native executor routes enter through the canonical Or
   assert.equal(paths[1], "/v1/forge/instance/register");
 });
 
-test("the retired Forge MCP hostname returns 410 and workers.dev cannot expose native Forge routes", async () => {
+test("retired Forge hostname is not routed and workers.dev cannot expose native Forge routes", async () => {
   const { handlers } = fakeHandlers();
   let routed = 0;
   const forgeGateway = async () => { routed++; return Response.json({ ok: true }); };
   const gateway = createCanonicalProductMcpGateway(
     FORGE_ENV, handlers, fetch, PRODUCT_MCP_DIRECT_TOOLS, {}, undefined, forgeGateway,
   );
-  const retired = await gateway(new Request("https://forge-mcp.ordax.com.br/mcp", {
-    method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 43, method: "tools/list" }),
+  const retired = await gateway(new Request("https://forge-mcp.ordax.com.br/v1/forge/instance/register", {
+    method: "POST", headers: { "content-type": "application/json" }, body: "{}",
   }));
-  assert.equal(retired.status, 410);
-  assert.deepEqual(await retired.json(), {
-    ok: false, error: "forge_mcp_discontinued",
-    canonical_mcp_url: "https://mcp.ordax.com.br/mcp",
-  });
+  assert.equal(retired.status, 404);
   const workersDev = await gateway(new Request(
     "https://ordax-mcp.ordaxsystems.workers.dev/v1/forge/instance/register",
     { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
@@ -1034,7 +1029,7 @@ test("Forge tool execution fails closed when the Forge RPC transport is not conf
 });
 
 
-test("legacy Forge hostname is private-API compatibility only, never a second MCP", async () => {
+test("Forge App private API is served only through canonical OrdaX MCP hostname", async () => {
   const { handlers } = fakeHandlers();
   const paths: string[] = [];
   const forgeGateway = async (request: Request) => {
@@ -1045,14 +1040,16 @@ test("legacy Forge hostname is private-API compatibility only, never a second MC
     FORGE_ENV, handlers, fetch, PRODUCT_MCP_DIRECT_TOOLS, {}, undefined, forgeGateway,
   );
   const native = await gateway(new Request(
-    "https://forge-mcp.ordax.com.br/v1/forge/instance/presence",
+    "https://mcp.ordax.com.br/v1/forge/instance/presence",
     { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
   ));
   assert.equal(native.status, 200);
   assert.deepEqual(paths, ["/v1/forge/instance/presence"]);
 
-  const metadata = await gateway(new Request(
-    "https://forge-mcp.ordax.com.br/.well-known/oauth-protected-resource",
+  const retired = await gateway(new Request(
+    "https://forge-mcp.ordax.com.br/v1/forge/instance/presence",
+    { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
   ));
-  assert.equal(metadata.status, 410);
+  assert.equal(retired.status, 404);
+  assert.deepEqual(paths, ["/v1/forge/instance/presence"]);
 });
