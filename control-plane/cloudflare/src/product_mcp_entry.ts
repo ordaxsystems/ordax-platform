@@ -80,7 +80,7 @@ import {
   handleProductGithubWebhook,
   PRODUCT_GITHUB_WEBHOOK_PATH,
 } from "./product_github_webhook.ts";
-import {createForgeMcpGateway,FORGE_MCP_HOSTNAME} from "./forge_mcp_gateway.ts";
+import {createForgeAppAdapter} from "./forge_app_adapter.ts";
 import {forgeSupabaseRpcConfigured,type ForgeSupabaseRpcEnv} from "./forge_supabase_rpc.ts";
 
 type Env = ProductAuthEnv & ProductPostgresEnv & ForgeSupabaseRpcEnv & {
@@ -384,26 +384,21 @@ export function createCanonicalProductMcpGateway(
   allowedTools: ReadonlySet<string> = PRODUCT_MCP_DIRECT_TOOLS,
   recoveryDependencies: SessionRecoveryDependencies = {},
   postgresReadiness: typeof checkCanonicalProductPostgresReadiness = checkCanonicalProductPostgresReadiness,
-  forgeMcpGateway: (request: Request) => Promise<Response> = createForgeMcpGateway(env),
+  forgeAppAdapter: (request: Request) => Promise<Response> = createForgeAppAdapter(env),
 ) {
   return async (
     request: Request,
     context?: { waitUntil(promise: Promise<unknown>): void },
   ): Promise<Response> => {
     const url = new URL(request.url);
-    // The old hostname is no longer a public MCP surface. Keep only its
-    // exact native API paths as a rolling-upgrade compatibility transport for
-    // already-installed Forge Apps; new clients use the canonical hostname.
-    if ((url.hostname === FORGE_MCP_HOSTNAME || url.hostname === PRODUCT_CANONICAL_MCP_HOSTNAME)
+    // Forge App native operations use private routes on the canonical OrdaX
+    // MCP hostname only; no retired hostname or compatibility transport.
+    if (url.hostname === PRODUCT_CANONICAL_MCP_HOSTNAME
         && url.pathname.startsWith("/v1/forge/")) {
       if (!forgeSupabaseRpcConfigured(env)) {
         return respond({ok:false,error:"forge_app_mcp_unavailable"},503);
       }
-      return forgeMcpGateway(request);
-    }
-    if (url.hostname === FORGE_MCP_HOSTNAME) {
-      return respond({ ok: false, error: "forge_mcp_discontinued",
-        canonical_mcp_url: "https://mcp.ordax.com.br/mcp" }, 410);
+      return forgeAppAdapter(request);
     }
     if (url.hostname === PRODUCT_TRUSTED_CLIENT_HOSTNAME && !isProductTrustedClientPath(url.pathname)) {
       return respond({ ok: false, error: "not_found" }, 404);
@@ -534,7 +529,7 @@ export function createCanonicalProductMcpGateway(
         if (!forgeSupabaseRpcConfigured(env)) {
           return respond({ok:false,error:"forge_app_mcp_unavailable"},503);
         }
-        return forgeMcpGateway(request);
+        return forgeAppAdapter(request);
       }
       // This single request-owned scheduler serves SQL-committed action wakes
       // and device-attested session challenges. No second queue or authority.
@@ -686,7 +681,7 @@ export function createCanonicalProductMcpGateway(
       if (rpcEnvelope?.method !== "tools/list" || !forgeSupabaseRpcConfigured(env)) return productResponse;
       const productPayload = await productResponse.clone().json().catch(() => null) as any;
       if (!productPayload || !Array.isArray(productPayload.result?.tools)) return productResponse;
-      const forgeResponse = await forgeMcpGateway(request.clone());
+      const forgeResponse = await forgeAppAdapter(request.clone());
       const forgePayload = await forgeResponse.clone().json().catch(() => null) as any;
       if (!forgeResponse.ok || forgePayload?.jsonrpc !== "2.0"
           || forgePayload.id !== productPayload.id

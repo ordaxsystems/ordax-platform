@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {createHash} from "node:crypto";
 import {
-  createForgeMcpGateway,FORGE_MCP_HOSTNAME,FORGE_INSTANCE_REGISTER_PATH,
+  createForgeAppAdapter,ORDAX_MCP_HOSTNAME,FORGE_INSTANCE_REGISTER_PATH,
   FORGE_INSTANCE_CLAIM_PATH,FORGE_INSTANCE_REPORT_PATH,validForgeCatalog,
-} from "../cloudflare/src/forge_mcp_gateway.ts";
+} from "../cloudflare/src/forge_app_adapter.ts";
 
 const OWNER="11111111-1111-4111-8111-111111111111";
 const CLIENT="22222222-2222-4222-8222-222222222222";
@@ -27,7 +27,7 @@ const env:any={
 };
 
 function request(body:unknown,path="/mcp"){
-  return new Request("https://"+FORGE_MCP_HOSTNAME+path,{
+  return new Request("https://"+ORDAX_MCP_HOSTNAME+path,{
     method:"POST",headers:{authorization:"Bearer test","content-type":"application/json"},
     body:JSON.stringify(body),
   });
@@ -55,8 +55,18 @@ test("Forge catalog validator accepts the App-owned MCP projection and rejects d
   assert.equal(validForgeCatalog([{...CATALOG[0],name:"forge_tool_dispatch"}]),false);
 });
 
-test("Forge MCP initialize matches the ChatGPT-compatible OrdaX MCP protocol",async()=>{
-  const gateway=createForgeMcpGateway(env,{
+
+
+test("Forge App adapter exposes no independent health, readiness or OAuth metadata endpoint",async()=>{
+  const gateway=createForgeAppAdapter(env,{authenticateMcp:mcpIdentity as any});
+  for(const path of ["/health","/ready","/.well-known/oauth-protected-resource"]){
+    const response=await gateway(new Request("https://mcp.ordax.com.br"+path,{method:"GET"}));
+    assert.equal(response.status,404,path);
+  }
+});
+
+test("Forge App initialize matches the ChatGPT-compatible OrdaX MCP protocol",async()=>{
+  const gateway=createForgeAppAdapter(env,{
     authenticateMcp:mcpIdentity as any,
   });
   const response=await gateway(request({jsonrpc:"2.0",id:1,method:"initialize",params:{}}));
@@ -66,8 +76,8 @@ test("Forge MCP initialize matches the ChatGPT-compatible OrdaX MCP protocol",as
   assert.deepEqual(body.result.capabilities,{tools:{listChanged:false}});
 });
 
-test("Forge MCP tools/list projects the instance catalog without duplicating it in Platform",async()=>{
-  const gateway=createForgeMcpGateway(env,{
+test("Forge App tools/list projects the instance catalog without duplicating it in Platform",async()=>{
+  const gateway=createForgeAppAdapter(env,{
     authenticateMcp:mcpIdentity as any,
     resolve:async()=>resolution(),
   });
@@ -95,7 +105,7 @@ test("Forge status and tool execution require recent physical executor heartbeat
     let enqueued=0;
     const presence={...resolution(),
       online:scenario.stored,last_seen_at:new Date(clock-scenario.age).toISOString()};
-    const gateway=createForgeMcpGateway(env,{
+    const gateway=createForgeAppAdapter(env,{
       authenticateMcp:mcpIdentity as any,
       resolve:async()=>presence,now:()=>clock,
       randomUUID:()=> "66666666-6666-4666-8666-666666666666",
@@ -124,7 +134,7 @@ test("Forge status and tool execution require recent physical executor heartbeat
       assert.equal(enqueued,0,"offline Forge cannot enqueue new work");
     }
   }
-  const invalidGateway=createForgeMcpGateway(env,{
+  const invalidGateway=createForgeAppAdapter(env,{
     authenticateMcp:mcpIdentity as any,now:()=>clock,
     resolve:async()=>({...resolution(),last_seen_at:"invalid"}),
   });
@@ -133,9 +143,9 @@ test("Forge status and tool execution require recent physical executor heartbeat
   assert.equal((await invalid.json() as any).result.structuredContent.online,false);
 });
 
-test("Forge MCP read call uses a fresh Platform receipt and returns the Forge result",async()=>{
+test("Forge App read call uses a fresh Platform receipt and returns the Forge result",async()=>{
   const enqueued:any[]=[];
-  const gateway=createForgeMcpGateway(env,{
+  const gateway=createForgeAppAdapter(env,{
     authenticateMcp:mcpIdentity as any,
     resolve:async()=>resolution(),
     randomUUID:()=> "66666666-6666-4666-8666-666666666666",
@@ -162,7 +172,7 @@ test("Forge MCP read call uses a fresh Platform receipt and returns the Forge re
 
 test("Forge action status executes one authority-scoped read without redundant instance resolution",async()=>{
   let resolutions=0,reads=0;
-  const gateway=createForgeMcpGateway(env,{
+  const gateway=createForgeAppAdapter(env,{
     authenticateMcp:mcpIdentity as any,
     resolve:async()=>{resolutions++;throw Error("status must not resolve instance");},
     getAction:async(_env,input:any)=>{
@@ -184,7 +194,7 @@ test("Forge action status executes one authority-scoped read without redundant i
 
 test("Forge status keeps SQL authorization denial and invalid IDs fail without a DB lookup",async()=>{
   let resolutions=0,reads=0;
-  const gateway=createForgeMcpGateway(env,{
+  const gateway=createForgeAppAdapter(env,{
     authenticateMcp:mcpIdentity as any,
     resolve:async()=>{resolutions++;return resolution();},
     getAction:async()=>{
@@ -215,7 +225,7 @@ test("Forge status keeps SQL authorization denial and invalid IDs fail without a
 
 test("Forge configured HTTPS status uses only mcp_get, preserving Supabase OAuth authority",async()=>{
   const operations:string[]=[];
-  const gateway=createForgeMcpGateway({...env,
+  const gateway=createForgeAppAdapter({...env,
     FORGE_SUPABASE_PUBLISHABLE_KEY:"sb_publishable_test"},{
     authenticateMcp:mcpIdentity as any,
     fetchImpl:(async(_url:any,init:any)=>{
@@ -236,10 +246,10 @@ test("Forge configured HTTPS status uses only mcp_get, preserving Supabase OAuth
   assert.deepEqual(operations,["mcp_get"]);
 });
 
-test("Forge MCP pending action wait uses bounded Supabase reads with final deadline receipt",async()=>{
+test("Forge App pending action wait uses bounded Supabase reads with final deadline receipt",async()=>{
   let clock=0,calls=0,enqueues=0;
   const sleeps:number[]=[];
-  const gateway=createForgeMcpGateway(env,{
+  const gateway=createForgeAppAdapter(env,{
     authenticateMcp:mcpIdentity as any,
     resolve:async()=>resolution(new Date(0).toISOString()),
     randomUUID:()=> "66666666-6666-4666-8666-666666666666",
@@ -262,11 +272,11 @@ test("Forge MCP pending action wait uses bounded Supabase reads with final deadl
   assert.equal(calls,8,"pending wait must use one initial and seven bounded reads");
 });
 
-test("Forge MCP wait returns terminal receipt promptly and reads at the deadline",async()=>{
+test("Forge App wait returns terminal receipt promptly and reads at the deadline",async()=>{
   for(const finalAt of [750,8000]){
     let clock=0,calls=0;
     const sleeps:number[]=[];
-    const gateway=createForgeMcpGateway(env,{
+    const gateway=createForgeAppAdapter(env,{
       authenticateMcp:mcpIdentity as any,
       resolve:async()=>resolution(new Date(0).toISOString()),
       randomUUID:()=> "66666666-6666-4666-8666-666666666666",
@@ -289,9 +299,9 @@ test("Forge MCP wait returns terminal receipt promptly and reads at the deadline
   }
 });
 
-test("Forge MCP aborts status polling on DB errors without false pending",async()=>{
+test("Forge App aborts status polling on DB errors without false pending",async()=>{
   let reads=0,sleeps=0;
-  const gateway=createForgeMcpGateway(env,{
+  const gateway=createForgeAppAdapter(env,{
     authenticateMcp:mcpIdentity as any,
     resolve:async()=>resolution(new Date(0).toISOString()),
     randomUUID:()=> "66666666-6666-4666-8666-666666666666",
@@ -310,8 +320,8 @@ test("Forge MCP aborts status polling on DB errors without false pending",async(
   assert.equal(sleeps,0);
 });
 
-test("Forge MCP stays installable when no Forge instance is registered",async()=>{
-  const gateway=createForgeMcpGateway(env,{
+test("Forge App stays installable when no Forge instance is registered",async()=>{
+  const gateway=createForgeAppAdapter(env,{
     authenticateMcp:mcpIdentity as any,
     resolve:async()=>({ok:false,error:"forge_instance_unavailable"}),
   });
@@ -326,7 +336,7 @@ test("Forge native registration accepts only a catalog whose digest matches exac
     value&&typeof value==="object"?Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])):value;
   const digest=createHash("sha256").update(JSON.stringify(canonical(CATALOG))).digest("hex");
   let registered:any=null;
-  const gateway=createForgeMcpGateway(env,{
+  const gateway=createForgeAppAdapter(env,{
     authenticateOwner:(()=>ownerIdentity(FORGE_NATIVE_CLIENT)) as any,
     register:async(_env,input:any)=>{registered=input;return {ok:true,instance_id:INSTANCE};},
   });
@@ -341,7 +351,7 @@ test("Forge native registration accepts only a catalog whose digest matches exac
 
 test("Forge native report rejects oversized UTF-8 results before writing a receipt",async()=>{
   let reports=0;
-  const gateway=createForgeMcpGateway(env,{
+  const gateway=createForgeAppAdapter(env,{
     authenticateOwner:(()=>ownerIdentity(FORGE_NATIVE_CLIENT)) as any,
     report:async()=>{reports++;return {ok:true};},
   });
@@ -363,7 +373,7 @@ test("Forge native routes require OAuth before any store write",async()=>{
     value&&typeof value==="object"?Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])):value;
   const digest=createHash("sha256").update(JSON.stringify(canonical(CATALOG))).digest("hex");
   let writes=0;
-  const gateway=createForgeMcpGateway(env,{
+  const gateway=createForgeAppAdapter(env,{
     authenticateOwner:(()=>ownerIdentity()) as any,
     register:async()=>{writes++;return {ok:true,instance_id:INSTANCE};},
   });
@@ -381,7 +391,7 @@ test("Forge native client SSOT is enforced by the authenticated PostgreSQL RPC",
     value&&typeof value==="object"?Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])):value;
   const digest=createHash("sha256").update(JSON.stringify(canonical(CATALOG))).digest("hex");
   let legacyWrites=0,remoteCalls=0;
-  const gateway=createForgeMcpGateway({...env,
+  const gateway=createForgeAppAdapter({...env,
     FORGE_SUPABASE_PUBLISHABLE_KEY:"sb_publishable_test"},{
     authenticateOwner:(()=>ownerIdentity(CLIENT)) as any,
     register:async()=>{legacyWrites++;return {ok:true,instance_id:INSTANCE};},
@@ -403,9 +413,9 @@ test("Forge native client SSOT is enforced by the authenticated PostgreSQL RPC",
   assert.equal(legacyWrites,0);
 });
 
-test("Forge MCP tools/list uses Supabase HTTPS RPC instead of Hyperdrive when configured",async()=>{
+test("Forge App tools/list uses Supabase HTTPS RPC instead of Hyperdrive when configured",async()=>{
   let legacyResolves=0,remoteCalls=0;
-  const gateway=createForgeMcpGateway({...env,
+  const gateway=createForgeAppAdapter({...env,
     FORGE_SUPABASE_PUBLISHABLE_KEY:"sb_publishable_test"},{
     authenticateMcp:mcpIdentity as any,
     resolve:async()=>{legacyResolves++;return resolution();},
@@ -434,7 +444,7 @@ test("Forge Supabase transport exposes bounded fetch failure instead of opaque W
     value&&typeof value==="object"?Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])):value;
   const digest=createHash("sha256").update(JSON.stringify(canonical(CATALOG))).digest("hex");
   let legacyWrites=0;
-  const gateway=createForgeMcpGateway({...env,
+  const gateway=createForgeAppAdapter({...env,
     FORGE_SUPABASE_PUBLISHABLE_KEY:"sb_publishable_test"},{
     authenticateOwner:(()=>ownerIdentity(FORGE_NATIVE_CLIENT)) as any,
     register:async()=>{legacyWrites++;return {ok:true,instance_id:INSTANCE};},
@@ -454,7 +464,7 @@ test("Forge Supabase transport blocks redirects without forwarding the bearer",a
     value&&typeof value==="object"?Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])):value;
   const digest=createHash("sha256").update(JSON.stringify(canonical(CATALOG))).digest("hex");
   let legacyWrites=0;
-  const gateway=createForgeMcpGateway({...env,
+  const gateway=createForgeAppAdapter({...env,
     FORGE_SUPABASE_PUBLISHABLE_KEY:"sb_publishable_test"},{
     authenticateOwner:(()=>ownerIdentity(FORGE_NATIVE_CLIENT)) as any,
     register:async()=>{legacyWrites++;return {ok:true,instance_id:INSTANCE};},
@@ -472,8 +482,8 @@ test("Forge Supabase transport blocks redirects without forwarding the bearer",a
   assert.equal(legacyWrites,0);
 });
 
-test("Forge MCP unauthenticated requests advertise the shared Supabase OAuth resource",async()=>{
-  const gateway=createForgeMcpGateway(env,{
+test("Forge App unauthenticated requests advertise the shared Supabase OAuth resource",async()=>{
+  const gateway=createForgeAppAdapter(env,{
     authenticateMcp:async()=>({ok:false as const,error:"product_auth_required",status:401}),
   });
   const response=await gateway(request({jsonrpc:"2.0",id:1,method:"initialize",params:{}}));
@@ -486,7 +496,7 @@ test("Forge native claim caps Supabase RPC polling to four empty checks per 20-s
   let clock=0;
   const sleeps:number[]=[];
   const operations:string[]=[];
-  const gateway=createForgeMcpGateway({...env,
+  const gateway=createForgeAppAdapter({...env,
     FORGE_SUPABASE_PUBLISHABLE_KEY:"sb_publishable_test"},{
     authenticateOwner:(()=>ownerIdentity(FORGE_NATIVE_CLIENT)) as any,
     now:()=>clock,
@@ -513,7 +523,7 @@ test("Forge native claim stays immediate for work and never retries on failure",
   for(const expected of [0,3,-1]){
     let clock=0,claims=0;
     const job={request_id:REQUEST};
-    const gateway=createForgeMcpGateway(env,{
+    const gateway=createForgeAppAdapter(env,{
       authenticateOwner:(()=>ownerIdentity(FORGE_NATIVE_CLIENT)) as any,
       now:()=>clock,
       sleep:async(ms:number)=>{clock+=ms;},
@@ -543,7 +553,7 @@ test("Forge 15s idle claim performs only three SQL checks and never invents jobs
   let clock=0;
   const sleeps:number[]=[];
   let claims=0;
-  const gateway=createForgeMcpGateway(env,{
+  const gateway=createForgeAppAdapter(env,{
     authenticateOwner:(()=>ownerIdentity(FORGE_NATIVE_CLIENT)) as any,
     now:()=>clock,
     sleep:async(ms:number)=>{sleeps.push(ms);clock+=ms;},
@@ -566,7 +576,7 @@ test("Forge instance choice is explicit even when the selected old instance is o
   const TARGET="77777777-7777-4777-8777-777777777777";
   const observed:any[]=[];
   let binding=INSTANCE,queueCalls=0;
-  const gateway=createForgeMcpGateway(env,{
+  const gateway=createForgeAppAdapter(env,{
     authenticateMcp:mcpIdentity as any,
     resolve:async()=>({...resolution("2026-11-21T00:00:00Z"),
       instance_id:binding,online:false}),
@@ -622,7 +632,7 @@ test("Forge instance choice is explicit even when the selected old instance is o
 
 test("Forge instance selection rejects invalid inputs before any DB mutation",async()=>{
   let calls=0;
-  const gateway=createForgeMcpGateway(env,{
+  const gateway=createForgeAppAdapter(env,{
     authenticateMcp:mcpIdentity as any,
     selectInstance:async()=>{calls++;return {ok:true};},
     listInstances:async()=>{calls++;return {ok:true,instances:[]};},
@@ -647,7 +657,7 @@ test("Forge instance selection rejects invalid inputs before any DB mutation",as
 test("HTTPS Forge instance selection passes only verified OAuth and exact CAS arguments",async()=>{
   const operations:string[]=[];
   const destination="77777777-7777-4777-8777-777777777777";
-  const gateway=createForgeMcpGateway({...env,
+  const gateway=createForgeAppAdapter({...env,
     FORGE_SUPABASE_PUBLISHABLE_KEY:"sb_publishable_test"},{
     authenticateMcp:mcpIdentity as any,
     fetchImpl:(async(url:any,init:any)=>{
@@ -682,7 +692,7 @@ test("HTTPS Forge instance selection passes only verified OAuth and exact CAS ar
 
 test("Forge stable catalog exposes the exact live App tool schemas without new effects",async()=>{
   let resolutions=0,enqueues=0;
-  const gateway=createForgeMcpGateway(env,{
+  const gateway=createForgeAppAdapter(env,{
     authenticateMcp:mcpIdentity as any,resolve:async()=>{resolutions++;return resolution();},
     enqueue:async()=>{enqueues++;throw Error("catalog never enqueues");},
   });
@@ -703,7 +713,7 @@ test("Forge stable catalog exposes the exact live App tool schemas without new e
 
 test("Forge stable dispatch routes read tools through the existing instance ledger",async()=>{
   const enqueued:any[]=[];
-  const gateway=createForgeMcpGateway(env,{
+  const gateway=createForgeAppAdapter(env,{
     authenticateMcp:mcpIdentity as any,resolve:async()=>resolution(),
     randomUUID:()=> "66666666-6666-4666-8666-666666666666",
     enqueue:async(_env,record:any)=>{
@@ -730,7 +740,7 @@ test("Forge stable dispatch routes read tools through the existing instance ledg
 
 test("Forge stable dispatch rejects spoofed, cross-surface or unlisted operations before any effect",async()=>{
   let enqueued=0;
-  const gateway=createForgeMcpGateway(env,{
+  const gateway=createForgeAppAdapter(env,{
     authenticateMcp:mcpIdentity as any,resolve:async()=>resolution(),
     enqueue:async()=>{enqueued++;throw Error("no action expected");},
   });
@@ -750,7 +760,7 @@ test("Forge stable dispatch rejects spoofed, cross-surface or unlisted operation
     assert.equal(body.error?.code,-32602,JSON.stringify(input));
   }
   assert.equal(enqueued,0);
-  const stale=createForgeMcpGateway(env,{
+  const stale=createForgeAppAdapter(env,{
     authenticateMcp:mcpIdentity as any,
     resolve:async()=>({...resolution("2026-11-21T00:00:00Z"),online:false}),
     enqueue:async()=>{enqueued++;throw Error("stale instance denied");},
@@ -771,7 +781,7 @@ test("Forge stable dispatch retains authentic GPT retry correlation for WRITE an
   };
   let enqueued=0;
   const rows:any[]=[];
-  const gateway=createForgeMcpGateway(env,{
+  const gateway=createForgeAppAdapter(env,{
     authenticateMcp:mcpIdentity as any,
     resolve:async()=>({...resolution(),catalog:[...CATALOG,WRITE_TOOL]}),
     enqueue:async(_env,record:any)=>{
@@ -785,7 +795,7 @@ test("Forge stable dispatch retains authentic GPT retry correlation for WRITE an
   const missing=await gateway(request({jsonrpc:"2.0",id:505,method:"tools/call",
     params:{name:"forge_tool_dispatch",arguments:wrapperArgs}}));
   assert.equal((await missing.json() as any).result.structuredContent.error,
-    "forge_mcp_retry_correlation_required");
+    "forge_app_retry_correlation_required");
   assert.equal(enqueued,0);
   const correlated={jsonrpc:"2.0",id:505,method:"tools/call",
     params:{name:"forge_tool_dispatch",arguments:wrapperArgs,

@@ -72,9 +72,6 @@ Regras de produto e autoridade:
 - a presença do Forge é confirmada pelo heartbeat físico; instâncias offline/stale não recebem execução, e a seleção explícita de instância continua protegida por compare-and-swap;
 - as ferramentas Forge são descobertas junto às ferramentas OrdaX em um único `tools/list`. O nome `forge_status` permanece reservado para o estado nativo do OrdaX Runtime; o status do App Forge é publicado como `forge_app_status`;
 - as rotas de registro, presença, lease e recibo do App são transporte interno sob o hostname canônico do OrdaX MCP, não um segundo endpoint MCP para o usuário;
-- o hostname legado `forge-mcp.ordax.com.br` deixa de oferecer MCP: `/mcp`, metadados OAuth, `/health` e `/ready` respondem `410 Gone` com a URL canônica;
-- durante a atualização gradual dos Apps instalados, apenas as rotas nativas exatas `/v1/forge/*` permanecem aceitas no hostname legado, com a mesma autenticação OAuth e a mesma autoridade PostgreSQL. Elas são transporte privado de compatibilidade, não um servidor MCP alternativo; clientes novos usam `mcp.ordax.com.br` e o alias legado poderá ser retirado quando todos estiverem atualizados;
-- o manifesto/conector separado `plugins/forge-chatgpt/mcp.json` é removido.
 
 O antigo Cloudflare Access app, o CNAME `cfargotunnel.com` e o Tunnel por máquina foram retirados em 14/11/2026. Não recriá-los como fallback.
 

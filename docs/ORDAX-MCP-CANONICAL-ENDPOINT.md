@@ -203,7 +203,7 @@ A economia real depende da frequência de replays terminais e não deve
 ser declarada como uma porcentagem de Hyperdrive antes de medir a
 composição de carga.
 
-### Forge MCP: leitura direta de recibo autorizado — 21/11/2026
+### Forge App pelo OrdaX MCP: leitura direta de recibo autorizado — 21/11/2026
 
 A ferramenta `forge_action_status` não executa `mcp_resolve` antes do
 `mcp_get`. A resolução da instância era descartada nesse caminho: o recibo

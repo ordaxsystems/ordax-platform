@@ -65,7 +65,7 @@ test("operational guidance is one versioned projection, without dispatch", async
   assert.match(ORDAX_MCP_INSTRUCTIONS, /duplicate active\/unreconciled processes/);
   assert.match(ORDAX_MCP_INSTRUCTIONS, /Remote Desktop Commander/);
   assert.match(ORDAX_MCP_INSTRUCTIONS, /verification_required/);
-  assert.match(ORDAX_MCP_INSTRUCTIONS, /do not invoke Forge MCP/);
+  assert.match(ORDAX_MCP_INSTRUCTIONS, /sole authorized executor/);
   assert.match(ORDAX_MCP_INSTRUCTIONS, /connected MCP tool input schema/);
   assert.match(ORDAX_MCP_INSTRUCTIONS, /refresh or reconnect the OrdaX MCP catalog/);
   assert.equal(dispatched, 0);

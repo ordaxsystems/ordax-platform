@@ -2,10 +2,10 @@ import {readBoundedJsonObject} from "./request_json.ts";
 import {isCanonicalUuid} from "./product_remote_grant_contract.ts";
 import {
   authenticateProductMcpClientRequest,authenticateProductRequest,
-  productAuthConfigured,type ProductAuthEnv,type VerifiedProductMcpClient,
+  type ProductAuthEnv,type VerifiedProductMcpClient,
 } from "./product_auth.ts";
 import {verifiedMcpRetryDigest} from "./mcp_http.ts";
-import {productPostgresConfigured,type ProductPostgresEnv} from "./product_postgres_store.ts";
+import {type ProductPostgresEnv} from "./product_postgres_store.ts";
 import {
   registerForgeInstance,updateForgePresence,resolveForgeMcpInstance,
   listForgeMcpInstances,selectForgeMcpInstance,
@@ -23,7 +23,7 @@ type ForgeTool=Readonly<{
   annotations?:Readonly<Record<string,unknown>>;
 }>;
 
-export const FORGE_MCP_HOSTNAME="forge-mcp.ordax.com.br";
+export const ORDAX_MCP_HOSTNAME="mcp.ordax.com.br";
 export const FORGE_INSTANCE_REGISTER_PATH="/v1/forge/instance/register";
 export const FORGE_INSTANCE_PRESENCE_PATH="/v1/forge/instance/presence";
 export const FORGE_INSTANCE_CLAIM_PATH="/v1/forge/instance/claim";
@@ -51,7 +51,7 @@ const CONNECTION_TOOL:ForgeTool=Object.freeze({
 });
 const ACTION_STATUS_TOOL:ForgeTool=Object.freeze({
   name:"forge_action_status",
-  description:"Read the status/result of an existing Forge gateway request_id without re-enqueuing the operation.",
+  description:"Read the status/result of an existing Forge App action request_id without re-enqueuing the operation.",
   inputSchema:{type:"object",properties:{request_id:{type:"string",format:"uuid"}},required:["request_id"],additionalProperties:false},
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false},
 });
@@ -160,16 +160,8 @@ async function validatedCatalog(catalog:unknown,digest:unknown):Promise<ForgeToo
   if(!validForgeCatalog(catalog)||typeof digest!=="string"||!HEX64.test(digest))return null;
   return await sha256(catalog)===digest?catalog:null;
 }
-function metadata(origin:string,issuer:string):Json{
-  return {
-    resource:origin+"/mcp",
-    authorization_servers:[issuer],
-    bearer_methods_supported:["header"],
-    scopes_supported:["openid","email","offline_access"],
-  };
-}
 function authChallenge():string{
-  return `Bearer resource_metadata="https://${FORGE_MCP_HOSTNAME}${FORGE_RESOURCE_METADATA_PATH}"`;
+  return `Bearer resource_metadata="https://${ORDAX_MCP_HOSTNAME}${FORGE_RESOURCE_METADATA_PATH}"`;
 }
 function nativeOwner(identity:Awaited<ReturnType<typeof authenticateProductRequest>>):
   {ok:true;ownerUserId:string}|{ok:false;error:string;status:number}{
@@ -264,7 +256,7 @@ type Dependencies=Readonly<{
   sleep?:(ms:number)=>Promise<void>;
 }>;
 
-export function createForgeMcpGateway(env:Env,deps:Dependencies={}){
+export function createForgeAppAdapter(env:Env,deps:Dependencies={}){
   const authenticateMcp=deps.authenticateMcp??authenticateProductMcpClientRequest;
   const authenticateOwner=deps.authenticateOwner??authenticateProductRequest;
   const register=deps.register??registerForgeInstance;
@@ -331,30 +323,8 @@ export function createForgeMcpGateway(env:Env,deps:Dependencies={}){
     return receipt;
   }
 
-  return async function handleForge(request:Request):Promise<Response>{
+  return async function handleForgeApp(request:Request):Promise<Response>{
     const url=new URL(request.url);
-    if(request.method==="GET"&&
-      (url.pathname===FORGE_RESOURCE_METADATA_PATH||url.pathname===FORGE_RESOURCE_METADATA_PATH+"/mcp")){
-      if(!productAuthConfigured(env))return json({ok:false,error:"product_auth_unconfigured"},503);
-      return json(metadata(url.origin,String(env.PRODUCT_AUTH_ISSUER)));
-    }
-    if(request.method==="GET"&&url.pathname==="/health"){
-      return json({ok:true,service:"ordax-forge-mcp",gateway:"ordax-platform",
-        auth_configured:productAuthConfigured(env),
-        forge_rpc_transport:"supabase_https",
-        forge_rpc_configured:forgeSupabaseRpcConfigured(env),
-        legacy_hyperdrive_configured:productPostgresConfigured(env),
-        local_tunnel_required:false,model_relay:false});
-    }
-    if(request.method==="GET"&&url.pathname==="/ready"){
-      const ready=productAuthConfigured(env)&&forgeSupabaseRpcConfigured(env);
-      return json({ok:ready,service:"ordax-forge-mcp",
-        auth_configured:productAuthConfigured(env),
-        forge_rpc_transport:"supabase_https",
-        forge_rpc_configured:forgeSupabaseRpcConfigured(env),
-        local_tunnel_required:false},ready?200:503);
-    }
-
     const nativePaths=new Set([
       FORGE_INSTANCE_REGISTER_PATH,FORGE_INSTANCE_PRESENCE_PATH,FORGE_INSTANCE_CLAIM_PATH,
       FORGE_INSTANCE_START_PATH,FORGE_INSTANCE_RENEW_PATH,FORGE_INSTANCE_REPORT_PATH,
@@ -488,8 +458,8 @@ export function createForgeMcpGateway(env:Env,deps:Dependencies={}){
       return rpcResult(id,{
         protocolVersion:"2025-06-18",
         capabilities:{tools:{listChanged:false}},
-        serverInfo:{name:"ordax-forge",title:"OrdaX Forge",version:"1"},
-        instructions:"Forge MCP controls the selected Forge App. Platform receipts are authoritative for transport; Forge owns project, Task, Git grants and evidence. When the client has cached only static tools, call forge_catalog_tools to inspect live App-owned input schemas, then forge_tool_dispatch with the exact tool_name and arguments. Writes still need authentic GPT retry metadata and a valid Task claim.",
+        serverInfo:{name:"ordax-forge-app-tools",title:"OrdaX Forge App tools",version:"1"},
+        instructions:"These Forge App tools are routed internally by OrdaX MCP. OrdaX action receipts are authoritative for transport; Forge App Core owns project, Task, Git grants and evidence. When the client has cached only static tools, call forge_catalog_tools to inspect live App-owned input schemas, then forge_tool_dispatch with the exact tool_name and arguments. Writes still need authentic GPT retry metadata and a valid Task claim.",
       });
     }
 
@@ -589,10 +559,10 @@ export function createForgeMcpGateway(env:Env,deps:Dependencies={}){
       {session:{client_id:identity.clientId}},id as string|number,message.params,
     );
     if(mode==="write"&&digest===null)
-      return rpcResult(id,toolResult({ok:false,error:"forge_mcp_retry_correlation_required"},true));
+      return rpcResult(id,toolResult({ok:false,error:"forge_app_retry_correlation_required"},true));
     const opId=mode==="write"?digest!:randomUUID().toLowerCase();
     if(mode==="read"&&!isCanonicalUuid(opId))
-      return rpcResult(id,toolResult({ok:false,error:"forge_gateway_unavailable"},true));
+      return rpcResult(id,toolResult({ok:false,error:"forge_app_action_unavailable"},true));
 
     const queued=await store.enqueue({
       ownerUserId:identity.ownerUserId,clientId:identity.clientId,
