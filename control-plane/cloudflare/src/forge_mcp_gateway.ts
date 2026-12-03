@@ -333,8 +333,6 @@ export function createForgeMcpGateway(env:Env,deps:Dependencies={}){
 
   return async function handleForge(request:Request):Promise<Response>{
     const url=new URL(request.url);
-    if(url.hostname!==FORGE_MCP_HOSTNAME)return json({ok:false,error:"not_found"},404);
-
     if(request.method==="GET"&&
       (url.pathname===FORGE_RESOURCE_METADATA_PATH||url.pathname===FORGE_RESOURCE_METADATA_PATH+"/mcp")){
       if(!productAuthConfigured(env))return json({ok:false,error:"product_auth_unconfigured"},503);

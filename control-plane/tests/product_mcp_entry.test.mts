@@ -10,6 +10,7 @@ const ENV = Object.freeze({
   PRODUCT_AUTH_JWKS_URL: "https://jhfphsjptrpmtnzkpwud.supabase.co/auth/v1/.well-known/jwks.json",
   POSTGRES: { connectionString: "postgresql://localhost:6543/example" },
 });
+const FORGE_ENV = Object.freeze({ ...ENV, FORGE_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test" });
 const MCP_URL = "https://canary.example/mcp";
 const request = (name: string, args: Record<string, unknown> = {}, authorized = false) => new Request(MCP_URL, {
   method: "POST", headers: { "content-type": "application/json", ...(authorized ? { authorization: "Bearer test-product-mcp-token" } : {}) },
@@ -907,4 +908,151 @@ test("Owner Project binding intent is a trusted Product path but remains default
   assert.match(source, /handleProductOwnerProjectOnboarding\(request, env\)/);
   assert.doesNotMatch(release, /OWNER_PROJECT_DEVICE_BINDING_ENABLED\s*=/,
     "merging source must not activate Project binding before Runtime attestation");
+});
+
+
+test("one OrdaX MCP discovery merges Forge App tools without name collisions", async () => {
+  const { handlers } = fakeHandlers();
+  const forgeCalls: string[] = [];
+  const forgeGateway = async (request: Request) => {
+    const body = await request.json() as any;
+    forgeCalls.push(body.method);
+    if (body.method === "tools/list") {
+      return Response.json({ jsonrpc: "2.0", id: body.id, result: { tools: [
+        { name: "forge_connection_status" },
+        { name: "forge_app_status" },
+      ] } });
+    }
+    return Response.json({ jsonrpc: "2.0", id: body.id,
+      error: { code: -32601, message: "Method not found" } });
+  };
+  const gateway = createCanonicalProductMcpGateway(
+    FORGE_ENV, handlers, fetch, PRODUCT_MCP_DIRECT_TOOLS, {}, undefined, forgeGateway,
+  );
+  const response = await gateway(new Request("https://mcp.ordax.com.br/mcp", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 41, method: "tools/list" }),
+  }));
+  assert.equal(response.status, 200);
+  const payload = await response.json() as any;
+  const names = payload.result.tools.map((tool: any) => tool.name);
+  assert.ok(names.includes("forge_status"), "retain the OrdaX Runtime status tool");
+  assert.ok(names.includes("forge_app_status"), "expose Forge App status under its unique name");
+  assert.ok(names.includes("forge_connection_status"));
+  assert.equal(new Set(names).size, names.length, "combined MCP catalog must be unique");
+  assert.deepEqual(forgeCalls, ["tools/list"]);
+});
+
+test("Forge tool calls and native executor routes enter through the canonical OrdaX MCP host", async () => {
+  const { handlers, calls } = fakeHandlers();
+  const paths: string[] = [];
+  const forgeGateway = async (request: Request) => {
+    const url = new URL(request.url);
+    paths.push(url.pathname);
+    const body = request.method === "POST" && url.pathname === "/mcp"
+      ? await request.json() as any : null;
+    return Response.json(body ? { jsonrpc: "2.0", id: body.id,
+      result: { structuredContent: { routed: "forge", tool: body.params?.name } } } : { ok: true });
+  };
+  const gateway = createCanonicalProductMcpGateway(
+    FORGE_ENV, handlers, fetch, PRODUCT_MCP_DIRECT_TOOLS, {}, undefined, forgeGateway,
+  );
+  const toolCall = await gateway(new Request("https://mcp.ordax.com.br/mcp", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 42, method: "tools/call",
+      params: { name: "forge_projects_list", arguments: {} } }),
+  }));
+  const toolPayload = await toolCall.json() as any;
+  assert.deepEqual(toolPayload.result.structuredContent,
+    { routed: "forge", tool: "forge_projects_list" });
+  assert.equal(paths[0], "/mcp");
+  assert.equal(calls.session, 0, "Forge calls must not be mistaken for OrdaX Runtime tools");
+
+  const native = await gateway(new Request("https://mcp.ordax.com.br/v1/forge/instance/register", {
+    method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+  }));
+  assert.equal(native.status, 200);
+  assert.equal(paths[1], "/v1/forge/instance/register");
+});
+
+test("the retired Forge MCP hostname returns 410 and workers.dev cannot expose native Forge routes", async () => {
+  const { handlers } = fakeHandlers();
+  let routed = 0;
+  const forgeGateway = async () => { routed++; return Response.json({ ok: true }); };
+  const gateway = createCanonicalProductMcpGateway(
+    FORGE_ENV, handlers, fetch, PRODUCT_MCP_DIRECT_TOOLS, {}, undefined, forgeGateway,
+  );
+  const retired = await gateway(new Request("https://forge-mcp.ordax.com.br/mcp", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 43, method: "tools/list" }),
+  }));
+  assert.equal(retired.status, 410);
+  assert.deepEqual(await retired.json(), {
+    ok: false, error: "forge_mcp_discontinued",
+    canonical_mcp_url: "https://mcp.ordax.com.br/mcp",
+  });
+  const workersDev = await gateway(new Request(
+    "https://ordax-mcp.ordaxsystems.workers.dev/v1/forge/instance/register",
+    { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
+  ));
+  assert.equal(workersDev.status, 404);
+  assert.equal(routed, 0);
+});
+
+
+test("Forge discovery stays absent when the Forge RPC transport is not configured", async () => {
+  const { handlers } = fakeHandlers();
+  let routed = 0;
+  const gateway = createCanonicalProductMcpGateway(
+    ENV, handlers, fetch, PRODUCT_MCP_DIRECT_TOOLS, {}, undefined,
+    async () => { routed++; return Response.json({ jsonrpc: "2.0", id: 44, result: { tools: [] } }); },
+  );
+  const response = await gateway(new Request("https://mcp.ordax.com.br/mcp", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 44, method: "tools/list" }),
+  }));
+  assert.equal(response.status, 200);
+  assert.equal(routed, 0);
+  const payload = await response.json() as any;
+  assert.ok(Array.isArray(payload.result.tools));
+});
+
+test("Forge tool execution fails closed when the Forge RPC transport is not configured", async () => {
+  const { handlers } = fakeHandlers();
+  let routed = 0;
+  const gateway = createCanonicalProductMcpGateway(
+    ENV, handlers, fetch, PRODUCT_MCP_DIRECT_TOOLS, {}, undefined,
+    async () => { routed++; return Response.json({ ok: true }); },
+  );
+  const response = await gateway(new Request("https://mcp.ordax.com.br/mcp", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 45, method: "tools/call",
+      params: { name: "forge_projects_list", arguments: {} } }),
+  }));
+  assert.equal(response.status, 503);
+  assert.equal(routed, 0);
+});
+
+
+test("legacy Forge hostname is private-API compatibility only, never a second MCP", async () => {
+  const { handlers } = fakeHandlers();
+  const paths: string[] = [];
+  const forgeGateway = async (request: Request) => {
+    paths.push(new URL(request.url).pathname);
+    return Response.json({ ok: true });
+  };
+  const gateway = createCanonicalProductMcpGateway(
+    FORGE_ENV, handlers, fetch, PRODUCT_MCP_DIRECT_TOOLS, {}, undefined, forgeGateway,
+  );
+  const native = await gateway(new Request(
+    "https://forge-mcp.ordax.com.br/v1/forge/instance/presence",
+    { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
+  ));
+  assert.equal(native.status, 200);
+  assert.deepEqual(paths, ["/v1/forge/instance/presence"]);
+
+  const metadata = await gateway(new Request(
+    "https://forge-mcp.ordax.com.br/.well-known/oauth-protected-resource",
+  ));
+  assert.equal(metadata.status, 410);
 });

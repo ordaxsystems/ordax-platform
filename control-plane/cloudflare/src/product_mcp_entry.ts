@@ -81,8 +81,9 @@ import {
   PRODUCT_GITHUB_WEBHOOK_PATH,
 } from "./product_github_webhook.ts";
 import {createForgeMcpGateway,FORGE_MCP_HOSTNAME} from "./forge_mcp_gateway.ts";
+import {forgeSupabaseRpcConfigured,type ForgeSupabaseRpcEnv} from "./forge_supabase_rpc.ts";
 
-type Env = ProductAuthEnv & ProductPostgresEnv & {
+type Env = ProductAuthEnv & ProductPostgresEnv & ForgeSupabaseRpcEnv & {
   FORGE_NATIVE_DELEGATION_ENABLED?: string;
 };
 
@@ -91,6 +92,7 @@ type Env = ProductAuthEnv & ProductPostgresEnv & {
 // installed OrdaX MCP Runtime when the branded custom domain is unreachable
 // from a device network. It reuses the same Worker, OAuth checks, PostgreSQL
 // authority and handlers; it is not a second MCP server or fallback authority.
+export const PRODUCT_CANONICAL_MCP_HOSTNAME = "mcp.ordax.com.br";
 export const PRODUCT_TRUSTED_CLIENT_HOSTNAME = "ordax-mcp.ordaxsystems.workers.dev";
 export const PRODUCT_OWNER_SESSION_PATH = "/v3/product/session";
 export function isProductTrustedClientPath(pathname: string): boolean {
@@ -382,14 +384,26 @@ export function createCanonicalProductMcpGateway(
   allowedTools: ReadonlySet<string> = PRODUCT_MCP_DIRECT_TOOLS,
   recoveryDependencies: SessionRecoveryDependencies = {},
   postgresReadiness: typeof checkCanonicalProductPostgresReadiness = checkCanonicalProductPostgresReadiness,
+  forgeMcpGateway: (request: Request) => Promise<Response> = createForgeMcpGateway(env),
 ) {
   return async (
     request: Request,
     context?: { waitUntil(promise: Promise<unknown>): void },
   ): Promise<Response> => {
     const url = new URL(request.url);
+    // The old hostname is no longer a public MCP surface. Keep only its
+    // exact native API paths as a rolling-upgrade compatibility transport for
+    // already-installed Forge Apps; new clients use the canonical hostname.
+    if ((url.hostname === FORGE_MCP_HOSTNAME || url.hostname === PRODUCT_CANONICAL_MCP_HOSTNAME)
+        && url.pathname.startsWith("/v1/forge/")) {
+      if (!forgeSupabaseRpcConfigured(env)) {
+        return respond({ok:false,error:"forge_app_mcp_unavailable"},503);
+      }
+      return forgeMcpGateway(request);
+    }
     if (url.hostname === FORGE_MCP_HOSTNAME) {
-      return createForgeMcpGateway(env)(request);
+      return respond({ ok: false, error: "forge_mcp_discontinued",
+        canonical_mcp_url: "https://mcp.ordax.com.br/mcp" }, 410);
     }
     if (url.hostname === PRODUCT_TRUSTED_CLIENT_HOSTNAME && !isProductTrustedClientPath(url.pathname)) {
       return respond({ ok: false, error: "not_found" }, 404);
@@ -514,6 +528,14 @@ export function createCanonicalProductMcpGateway(
       };
       const routingHint = await mcpRoutingHint(request);
       const toolName = routingHint?.toolName ?? null;
+      // Forge-owned tools are dispatched internally by the same OrdaX MCP
+      // ingress. Keep the OrdaX Runtime forge_status tool on its native path.
+      if (toolName?.startsWith("forge_") && toolName !== "forge_status") {
+        if (!forgeSupabaseRpcConfigured(env)) {
+          return respond({ok:false,error:"forge_app_mcp_unavailable"},503);
+        }
+        return forgeMcpGateway(request);
+      }
       // This single request-owned scheduler serves SQL-committed action wakes
       // and device-attested session challenges. No second queue or authority.
       const wakeDependencies = context
@@ -652,13 +674,45 @@ export function createCanonicalProductMcpGateway(
                   : createAttestedDeviceActionHandler(env, trusted, wakeDependencies),
         };
       }
-      return handleOrdaxMcp(request, {
+      const productHandlers: OrdaxMcpHandlers = {
         ...handlers,
         verifiedActionDeviceId,
         verifiedNativeRetryClientId,
         waitForCompletion: (deviceId, requestId, remainingMs) =>
           waitProductActionCompletion(env, deviceId, requestId, remainingMs),
-      }, allowedTools, context);
+      };
+      const rpcEnvelope = await readBoundedJsonObject(request.clone(), MAX_MCP_REQUEST_BYTES);
+      const productResponse = await handleOrdaxMcp(request.clone(), productHandlers, allowedTools, context);
+      if (rpcEnvelope?.method !== "tools/list" || !forgeSupabaseRpcConfigured(env)) return productResponse;
+      const productPayload = await productResponse.clone().json().catch(() => null) as any;
+      if (!productPayload || !Array.isArray(productPayload.result?.tools)) return productResponse;
+      const forgeResponse = await forgeMcpGateway(request.clone());
+      const forgePayload = await forgeResponse.clone().json().catch(() => null) as any;
+      if (!forgeResponse.ok || forgePayload?.jsonrpc !== "2.0"
+          || forgePayload.id !== productPayload.id
+          || !Array.isArray(forgePayload.result?.tools)) {
+        return respond({ jsonrpc: "2.0", id: productPayload.id ?? null,
+          error: { code: -32603, message: "MCP catalog source unavailable" } }, 503);
+      }
+      const combinedTools = [...productPayload.result.tools, ...forgePayload.result.tools];
+      const names = new Set<string>();
+      for (const tool of combinedTools) {
+        if (!tool || typeof tool.name !== "string" || names.has(tool.name)) {
+          return respond({ jsonrpc: "2.0", id: productPayload.id ?? null,
+            error: { code: -32603, message: "MCP tool catalog collision" } }, 503);
+        }
+        names.add(tool.name);
+      }
+      const mergedHeaders = new Headers(productResponse.headers);
+      // The body changed; validators and encoded lengths from the original
+      // OrdaX-only response are no longer valid for the merged catalog.
+      for (const header of ["content-length", "content-encoding", "content-md5", "etag"]) {
+        mergedHeaders.delete(header);
+      }
+      return new Response(JSON.stringify({ ...productPayload,
+        result: { ...productPayload.result, tools: combinedTools } }), {
+        status: productResponse.status, headers: mergedHeaders,
+      });
     }
     return respond({ ok: false, error: "not_found" }, 404);
   };
