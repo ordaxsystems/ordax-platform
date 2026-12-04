@@ -672,13 +672,13 @@ test("session reports the expanded canonical computer tool count", async () => {
   assert.ok(!names.includes("project_create"));
 });
 
-test("OrdaX MCP publishes continuous improvement guidance and keeps Forge as an independent owner", async () => {
+test("OrdaX MCP publishes continuous improvement guidance and the ADR-033 Forge App projection boundary", async () => {
   const { handlers } = fakeHandlers();
   const gateway = createCanonicalProductMcpGateway(ENV, handlers);
   const session = await gateway(request("ordax_session"));
   const payload = await session.json() as any;
   const protocol = payload.result?.structuredContent?.operational_protocol;
-  assert.equal(protocol?.revision, "ordax.mcp.operational-protocol/5");
+  assert.equal(protocol?.revision, "ordax.mcp.operational-protocol/6");
   assert.equal(protocol?.guidance_only, true);
   const rules = new Map((protocol?.rules ?? []).map((rule: any) => [rule.id, rule.text]));
   const evolution = String(rules.get("continuous_evolution") ?? "");
@@ -688,9 +688,15 @@ test("OrdaX MCP publishes continuous improvement guidance and keeps Forge as an 
   assert.match(evolution, /actual owner approval and existing gates/i);
   assert.match(evolution, /must not be delegated to the user/i);
   const boundaries = String(rules.get("boundaries") ?? "");
-  assert.match(boundaries, /independent Forge MCP/);
-  assert.match(boundaries, /must never become a Forge product executor/);
-  assert.doesNotMatch(boundaries, /Forge App adapter/i);
+  assert.match(boundaries, /ADR-033/);
+  assert.match(boundaries, /single public MCP entry/);
+  assert.match(boundaries, /never register a second public Forge MCP endpoint/i);
+  assert.match(boundaries, /live Forge App-owned typed tool catalog/);
+  assert.match(boundaries, /Platform owns the public MCP protocol/);
+  assert.match(boundaries, /Forge App owns the Forge product/);
+  assert.match(boundaries, /Runtime owns local device execution/);
+  assert.match(boundaries, /do not duplicate them in Runtime SQLite/i);
+  assert.doesNotMatch(boundaries, /Forge product work belongs to the independent Forge MCP/i);
 
   const initialized = await gateway(new Request(MCP_URL, {
     method: "POST", headers: { "content-type": "application/json" },
@@ -698,7 +704,7 @@ test("OrdaX MCP publishes continuous improvement guidance and keeps Forge as an 
   }));
   const hello = await initialized.json() as any;
   assert.match(hello.result.instructions, /Continuous improvement is a standing responsibility of every AI using OrdaX MCP/);
-  assert.match(hello.result.instructions, /independent Forge MCP/);
+  assert.match(hello.result.instructions, /single public MCP entry/);
 });
 
 test("ordax_session returns OAuth identity without opening a conversation binding",async()=>{
