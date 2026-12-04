@@ -672,6 +672,35 @@ test("session reports the expanded canonical computer tool count", async () => {
   assert.ok(!names.includes("project_create"));
 });
 
+test("OrdaX MCP publishes continuous improvement guidance and keeps Forge as an independent owner", async () => {
+  const { handlers } = fakeHandlers();
+  const gateway = createCanonicalProductMcpGateway(ENV, handlers);
+  const session = await gateway(request("ordax_session"));
+  const payload = await session.json() as any;
+  const protocol = payload.result?.structuredContent?.operational_protocol;
+  assert.equal(protocol?.revision, "ordax.mcp.operational-protocol/5");
+  assert.equal(protocol?.guidance_only, true);
+  const rules = new Map((protocol?.rules ?? []).map((rule: any) => [rule.id, rule.text]));
+  const evolution = String(rules.get("continuous_evolution") ?? "");
+  assert.match(evolution, /standing responsibility of every AI/i);
+  assert.match(evolution, /evidence-backed opportunities/i);
+  assert.match(evolution, /low-risk, reversible improvements/i);
+  assert.match(evolution, /actual owner approval and existing gates/i);
+  assert.match(evolution, /must not be delegated to the user/i);
+  const boundaries = String(rules.get("boundaries") ?? "");
+  assert.match(boundaries, /independent Forge MCP/);
+  assert.match(boundaries, /must never become a Forge product executor/);
+  assert.doesNotMatch(boundaries, /Forge App adapter/i);
+
+  const initialized = await gateway(new Request(MCP_URL, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "initialize" }),
+  }));
+  const hello = await initialized.json() as any;
+  assert.match(hello.result.instructions, /Continuous improvement is a standing responsibility of every AI using OrdaX MCP/);
+  assert.match(hello.result.instructions, /independent Forge MCP/);
+});
+
 test("ordax_session returns OAuth identity without opening a conversation binding",async()=>{
   const {handlers}=fakeHandlers();
   let resolves=0,opens=0;
