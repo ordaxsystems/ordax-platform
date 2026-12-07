@@ -91,7 +91,9 @@ test("Native Aura consultation uses only an exact dedicated Owner grant and prom
     });
     const response=await denied(actionRequest(action,args));
     assert.equal(response.status,403,name);
-    assert.deepEqual(await response.json(),{ok:false,error:"product_grant_not_resolved",action_dispatched:false});
+    assert.deepEqual(await response.json(),{ok:false,error:"product_grant_not_resolved",
+      required_profile:"ordax-intelligence-consult",
+      owner_action:"authorize_in_ordax_owner_permissions",action_dispatched:false});
   }
 });
 
@@ -533,7 +535,11 @@ test("missing grant returns the capability family's owner remediation without en
     });
     const response = await handler(actionRequest(action, args));
     assert.equal(response.status, 403);
-    assert.deepEqual(await response.json(),{ok:false,error:"product_grant_not_resolved",action_dispatched:false});
+    // The denial names the exact profile the Owner must grant; it never
+    // authorizes the call or enqueues anything.
+    assert.deepEqual(await response.json(),{ok:false,error:"product_grant_not_resolved",
+      required_profile:expectedProfile,
+      owner_action:"authorize_in_ordax_owner_permissions",action_dispatched:false});
     assert.equal(enqueued, false);
   }
 });
@@ -975,4 +981,82 @@ test("Native Desktop denies Windows-only actions before any queue or executor at
     owner_action: "choose_device_with_runtime_capability_or_update_runtime",
   });
   assert.equal(enqueues, 0);
+});
+
+test("computer text batch read reuses the filesystem grant with bounded paths", async () => {
+  const action = "computer.text_read_batch";
+  assert.equal(validAttestedDeviceActionArguments(action, { paths: ["C:\\work\\a.txt", "C:\\work\\b.txt"] }), true);
+  assert.equal(validAttestedDeviceActionArguments(action, { paths: ["C:\\work\\a.txt"], max_total_bytes: 786432 }), true);
+  for (const invalid of [
+    {},
+    { paths: [] },
+    { paths: ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt", "f.txt", "g.txt", "h.txt", "i.txt", "j.txt", "k.txt", "l.txt", "m.txt", "n.txt", "o.txt", "p.txt", "q.txt"] },
+    { paths: [""] },
+    { paths: [42] },
+    { paths: ["a.txt"], max_total_bytes: 65535 },
+    { paths: ["a.txt"], max_total_bytes: 786433 },
+    { paths: ["a.txt"], unexpected: true },
+  ]) assert.equal(validAttestedDeviceActionArguments(action, invalid), false, JSON.stringify(invalid));
+  let calls = 0;
+  const handler = createAttestedDeviceActionHandler(ENV, TRUSTED, {
+    authenticate: identity,
+    listTargets: async () => catalog(grantGroup("computer-filesystem", action, "read")),
+    enqueue: async (_env, input) => {
+      calls++;
+      assert.equal(input.capability, action);
+      assert.equal(input.accessMode, "read");
+      assert.equal(input.projectId, null);
+      return { ok: true, replayed: false, request_id: REQUEST, effect_id: EFFECT, status: "queued" };
+    },
+  });
+  assert.equal((await handler(actionRequest(action, { paths: ["C:\\work\\a.txt"] }))).status, 202);
+  assert.equal(calls, 1);
+  const denied = createAttestedDeviceActionHandler(ENV, TRUSTED, {
+    authenticate: identity,
+    listTargets: async () => catalog(grantGroup("computer-observe", "computer.active_window", "read")),
+    enqueue: async () => { throw Error("batch read without a filesystem grant must never enqueue"); },
+  });
+  const response = await denied(actionRequest(action, { paths: ["C:\\work\\a.txt"] }));
+  assert.equal(response.status, 403);
+  assert.deepEqual(await response.json(), { ok: false, error: "product_grant_not_resolved",
+    required_profile: "computer-filesystem",
+    owner_action: "authorize_in_ordax_owner_permissions", action_dispatched: false });
+});
+
+test("device system metrics require their dedicated read profile, never full-computer-control by inference", async () => {
+  const action = "computer.system_metrics";
+  assert.equal(validAttestedDeviceActionArguments(action, {}), true);
+  assert.equal(validAttestedDeviceActionArguments(action, { cpu: true }), false);
+  let calls = 0;
+  const handler = createAttestedDeviceActionHandler(ENV, TRUSTED, {
+    authenticate: identity,
+    listTargets: async () => catalog(grantGroup("device-system-metrics-read", action, "read")),
+    enqueue: async (_env, input) => {
+      calls++;
+      assert.equal(input.capability, action);
+      assert.equal(input.accessMode, "read");
+      assert.equal(input.projectId, null);
+      return { ok: true, replayed: false, request_id: REQUEST, effect_id: EFFECT, status: "queued" };
+    },
+  });
+  assert.equal((await handler(actionRequest(action, {}))).status, 202);
+  assert.equal(calls, 1);
+  for (const name of ["full-computer-control", "computer-observe"]) {
+    const denied = createAttestedDeviceActionHandler(ENV, TRUSTED, {
+      authenticate: identity,
+      listTargets: async () => catalog(grantGroup(name, action, "read")),
+      enqueue: async () => { throw Error("metrics without the dedicated grant must never enqueue"); },
+    });
+    const response = await denied(actionRequest(action, {}));
+    assert.equal(response.status, 403, name);
+    assert.deepEqual(await response.json(), { ok: false, error: "product_grant_not_resolved",
+      required_profile: "device-system-metrics-read",
+      owner_action: "authorize_in_ordax_owner_permissions", action_dispatched: false });
+  }
+  // The dedicated profile is exact: its capability is not part of the broad
+  // computer grant, so the catalog preflight must not treat it as covered.
+  assert.equal(catalogAllowsAttestedDeviceAction(
+    catalog(grantGroup("full-computer-control", action, "read")), DEVICE, action), false);
+  assert.equal(catalogAllowsAttestedDeviceAction(
+    catalog(grantGroup("device-system-metrics-read", action, "read")), DEVICE, action), true);
 });

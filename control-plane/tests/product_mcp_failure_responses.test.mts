@@ -539,6 +539,39 @@ test("missing repository and continuity grants identify the exact Owner profile 
   assert.equal(calls, cases.length);
 });
 
+test("device terminal, process, surface, forge and new read tools name their exact Owner profile", async () => {
+  const cases: readonly [string, Record<string, unknown>, string, boolean][] = [
+    ["computer_terminal_exec", { argv: ["id"] }, "device-native-terminal", true],
+    ["computer_process_start", { argv: ["node", "--version"] }, "device-native-process", true],
+    ["ordax_surface_status", {}, "ordax-surface-read", false],
+    ["forge_status", {}, "forge-app-read", false],
+    ["computer_system_metrics", {}, "device-system-metrics-read", false],
+    ["computer_text_read_batch", { paths: ["C:\\work\\x.txt"] }, "computer-filesystem", true],
+  ];
+  for (const [name, args, profile, hasAlternative] of cases) {
+    const { body } = await call(name, {
+      createAction: async () => Response.json({
+        ok: false, error: "product_grant_not_resolved",
+      }, { status: 403 }),
+      getAction: async () => { assert.fail("denied grant must not poll an action"); },
+    }, args);
+    const result = body.result.structuredContent;
+    assert.equal(body.result.isError, true, name);
+    assert.equal(result.error, "product_grant_not_resolved", name);
+    assert.equal(result.authorization_required, true, name);
+    assert.equal(result.required_owner_profile, profile, name);
+    assert.match(result.authorization_surface, /\/v3\/owner\/remote-grant-groups/, name);
+    // full-computer-control is only an alternative when the capability is
+    // actually in that profile. Metrics live in their own dedicated profile
+    // and must never advertise the broad grant as a shortcut.
+    assert.equal("alternative_owner_profile" in result, hasAlternative, name);
+    if (hasAlternative) {
+      assert.equal(result.alternative_owner_profile, "full-computer-control", name);
+      assert.equal(result.alternative_profile_requires_local_full_access, true, name);
+    }
+  }
+});
+
 test("unregistered project explains exact Owner setup without inventing grants or device bindings", async () => {
   let dispatched = 0;
   for (const action of ["process_list", "terminal_exec"]) {

@@ -119,16 +119,14 @@ class McpReleaseContract(unittest.TestCase):
         self.assertRegex(value,r"^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$")
         self.assertRegex(forge_key,r"^sb_publishable_[A-Za-z0-9_-]{20,}$")
         self.assertNotIn("FORGE_NATIVE_OAUTH_CLIENT_ID",self.config["vars"])
-        self.assertEqual(self.config["vars"]["FORGE_NATIVE_DELEGATION_ENABLED"],"enabled")
-        for invalid in (None,"disabled","true",""):
-            c=copy.deepcopy(self.config)
-            if invalid is None:
-                c["vars"].pop("FORGE_NATIVE_DELEGATION_ENABLED")
-            else:
-                c["vars"]["FORGE_NATIVE_DELEGATION_ENABLED"]=invalid
-            with self.subTest(forge_native_gate=invalid):
-                with self.assertRaisesRegex(McpReleaseError,"forge_native_rollout_flag_invalid"):
-                    validate(self.foundation,c)
+        # The Forge native delegation flag was removed 2026-12-07 with the
+        # native admission branch: it must be absent from vars, and
+        # re-adding it must fail the exact-vars gate.
+        self.assertNotIn("FORGE_NATIVE_DELEGATION_ENABLED",self.config["vars"])
+        c=copy.deepcopy(self.config)
+        c["vars"]["FORGE_NATIVE_DELEGATION_ENABLED"]="enabled"
+        with self.assertRaisesRegex(McpReleaseError,"mcp_auth_vars_not_canonical"):
+            validate(self.foundation,c)
         self.assertEqual(self.config["vars"]["PRODUCT_GENERIC_MCP_SESSION_ENABLED"],"enabled")
         for invalid in (None,"disabled","true",""):
             c=copy.deepcopy(self.config)

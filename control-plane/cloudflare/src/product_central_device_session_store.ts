@@ -30,6 +30,10 @@ export type CentralDeviceSessionResolveResult = Readonly<{
   device_id?: string;
   request_id?: string;
   expires_at?: string;
+  // The waiting Owner ticket, when the backend names one. Never a grant,
+  // device choice or Runtime attestation; only a correlation reference the
+  // client may show the Owner for confirmation.
+  challenge_id?: string;
   error?: string;
 }>;
 

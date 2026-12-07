@@ -53,7 +53,40 @@ O único Durable Object registrado no Worker publicado é `ProductDeviceWake`, u
 
 `src/mcp_http.ts` monta o catalogo publico de ferramentas sob demanda e reutiliza
 descritores estaticos e lookup por nome. O allowlist da operacao continua sendo
-filtrado em cada chamada. `src/product_auth.ts` reutiliza somente importacoes
+filtrado em cada chamada.
+
+### Catalogo MCP: um inventario, uma visao por superficie
+
+`TOOLS` em `src/mcp_http.ts` e o inventario de definicoes (110 specs); nao e o
+catalogo anunciado. Cada superficie projeta um subconjunto pelo seu allowlist e
+`tools/list` e `ordax_session` leem o mesmo catalogo resolvido
+(`mergedToolDefinitions`/`resolveExposedCatalog`): a superficie direta Product
+MCP e `PRODUCT_MCP_DIRECT_TOOLS` (86 tools); a composicao Central projeta so
+`PRODUCT_MCP_CORE_READ_TOOLS`; chamadas relay/lab sem allowlist veem o
+inventario inteiro. Uma tool definida pode nao aparecer no `tools/list` de um
+cliente porque nao esta no allowlist daquela superficie — nao e definicao
+ausente nem remocao silenciosa. As 24 specs de projeto/workspace/git/
+app-intelligence sao definidas para superficies sem allowlist (handlers
+scoped de relay/central exercem p. ex. `workspace_text_read`) e nao fazem parte
+da superficie direta; nao apaga-las como "mortas" sem aposentar essas
+superficies.
+
+Variantes de escopo nao sao duplicatas: `computer_process_*`/`process_*` e
+`computer_terminal_exec`/`terminal_exec` despacham capabilities distintas
+(`computer.process_*` vs `process.*`, `computer.terminal_exec` vs
+`terminal.exec`) sob grants distintos (`device-native-*` vs
+`project-native-*`) e handlers distintos (device atestado vs projeto
+atestado). Um nome canonico por acao ja vale — nenhuma acao tem dois nomes.
+A projecao Forge (`forge_*`) segue a mesma regra: o gateway a resolve via
+`resolveProjectedTools` e as duas visoes a fundem juntas; `ordax_session`
+informa `forge_tool_projection` (`projected`/`not_configured`, com contagem),
+entao uma tool Forge ausente e atribuivel (transporte nao configurado,
+instancia nao vinculada ou sem presenca), nunca excecao silenciosa. Quando a
+fonte da projecao falha ou colide, o catalogo falha fechado com o mesmo erro
+JSON-RPC `-32603` nas duas visoes. Presenca no catalogo nao prova grant: cada
+acao continua verificada contra o grant exato antes do dispatch.
+
+`src/product_auth.ts` reutiliza somente importacoes
 WebCrypto de chaves **publicas** JWKS, por identidade de objeto e algoritmo.
 A renovacao das chaves substitui os objetos e importa a nova chave; falhas de
 importacao nao ficam armazenadas. Token, assinatura, claims, expiracao e

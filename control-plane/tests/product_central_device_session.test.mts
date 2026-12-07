@@ -26,16 +26,35 @@ function mcpRequest(jwt:string,session=marker,name="ordax_session"){
   });
 }
 
-test("provider marker is correlation only and parsed only from tools/call _meta",async()=>{
+test("vendor session namespaces are ignored; the marker comes only from signed OAuth client_id",async()=>{
+  await withIssuer(async()=>{
   const jwt=await token();
-  assert.equal(await centralSessionMarker(mcpRequest(jwt)),marker);
+  assert.equal(await centralSessionMarker(mcpRequest(jwt), env),"product-mcp-v1:"+client);
+  // A legacy ChatGPT marker (even malformed), a legacy Forge nonce, both
+  // together, or no _meta at all: admission is identical — the marker is
+  // derived only from the verified token claims, never from _meta.
+  assert.equal(await centralSessionMarker(mcpRequest(jwt,"bad marker with spaces"), env),"product-mcp-v1:"+client);
+  const both=new Request("https://mcp.ordax.com.br/mcp",{
+    method:"POST",headers:{authorization:"Bearer "+jwt,"content-type":"application/json"},
+    body:JSON.stringify({jsonrpc:"2.0",id:7,method:"tools/call",params:{
+      name:"ordax_session",arguments:{device_id:"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"},
+      _meta:{"openai/session":marker,"ordax/native-session":"N".repeat(43)},
+    }}),
+  });
+  assert.equal(await centralSessionMarker(both, env),"product-mcp-v1:"+client);
+  assert.equal(await centralSessionMarker(new Request("https://mcp.ordax.com.br/mcp",{
+    method:"POST",headers:{authorization:"Bearer "+jwt,"content-type":"application/json"},
+    body:JSON.stringify({jsonrpc:"2.0",id:7,method:"tools/call",params:{
+      name:"ordax_session",arguments:{device_id:"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"},
+    }}),
+  }), env),"product-mcp-v1:"+client);
   assert.equal(await centralSessionMarker(new Request("https://mcp.ordax.com.br/mcp",{
     method:"POST",headers:{"content-type":"application/json"},
     body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/list",params:{
       _meta:{"openai/session":marker},
     }}),
-  })),null);
-  assert.equal(await centralSessionMarker(mcpRequest(jwt,"bad marker with spaces")),null);
+  }), env), null);
+  });
 });
 
 test("one request-scoped OAuth proof is reused across Central resolve/open while SQL stays fresh", async () => {
@@ -239,14 +258,22 @@ test("discovery-only online device reports missing action Runtime rather than op
   });
 });
 
-test("missing provider marker fails closed before Postgres open",async()=>{
+test("missing rollout flag or unsigned client fails closed before Postgres open",async()=>{
   await withIssuer(async()=>{
     const jwt=await token();
     let calls=0;
-    const response=await openCentralSessionFromMcp(mcpRequest(jwt,"bad marker"),env,{
+    const { PRODUCT_GENERIC_MCP_SESSION_ENABLED: _removed, ...disabled } = env as any;
+    const response=await openCentralSessionFromMcp(mcpRequest(jwt),disabled,{
       open:async()=>{calls++;throw new Error("must not run");},
     });
     assert.equal(response.status,409);
+    assert.equal(calls,0);
+    // A request carrying legacy vendor markers but no signed OAuth token is
+    // still denied: markers never substitute for authentication.
+    const unsigned=await openCentralSessionFromMcp(mcpRequest("bad.jwt.token"),env,{
+      open:async()=>{calls++;throw new Error("must not run");},
+    });
+    assert.equal(unsigned.status,409);
     assert.equal(calls,0);
   });
 });

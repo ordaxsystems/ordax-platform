@@ -59,13 +59,13 @@ const ACTION_STATUS_TOOL:ForgeTool=Object.freeze({
 // instance. Listing is read-only; a switch needs an explicit CAS target.
 const INSTANCES_TOOL:ForgeTool=Object.freeze({
   name:"forge_instances_list",
-  description:"List Forge instances registered to this authenticated account and which one this ChatGPT client is bound to. Does not switch, execute work, or grant access.",
+  description:"List Forge instances registered to this authenticated account and which one this authenticated client is bound to. Does not switch, execute work, or grant access.",
   inputSchema:{type:"object",properties:{},required:[],additionalProperties:false},
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false},
 });
 const SELECT_INSTANCE_TOOL:ForgeTool=Object.freeze({
   name:"forge_instance_select",
-  description:"Explicitly bind only this authenticated ChatGPT client to one owned, online Forge instance. Supply instance_id from forge_instances_list and expected_instance_id from the current binding (omit expected_instance_id only if unbound). Fails closed on races, active requests or other accounts; does not transfer tasks or grants.",
+  description:"Explicitly bind only this authenticated client to one owned, online Forge instance. Supply instance_id from forge_instances_list and expected_instance_id from the current binding (omit expected_instance_id only if unbound). Fails closed on races, active requests or other accounts; does not transfer tasks or grants.",
   inputSchema:{type:"object",properties:{
     instance_id:{type:"string",format:"uuid"},
     expected_instance_id:{type:"string",format:"uuid"},
@@ -77,13 +77,13 @@ const SELECT_INSTANCE_TOOL:ForgeTool=Object.freeze({
 // dispatch resolves and validates the exact live App-owned tool below.
 const CATALOG_TOOL:ForgeTool=Object.freeze({
   name:"forge_catalog_tools",
-  description:"List the canonical tools and input schemas currently published by the selected online Forge App. No task is created and no permissions are granted. Use forge_tool_dispatch for an operation that ChatGPT has not loaded as a direct tool.",
+  description:"List the canonical tools and input schemas currently published by the selected online Forge App. No task is created and no permissions are granted. Use forge_tool_dispatch for an operation that the client has not loaded as a direct tool.",
   inputSchema:{type:"object",properties:{},required:[],additionalProperties:false},
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false},
 });
 const DISPATCH_TOOL:ForgeTool=Object.freeze({
   name:"forge_tool_dispatch",
-  description:"Execute exactly one Forge App-owned operation from forge_catalog_tools, with its original arguments. The same OAuth, live instance, Git/Task grants and command ledger apply. Writes additionally require a verified GPT session retry marker; this gateway cannot invent one.",
+  description:"Execute exactly one Forge App-owned operation from forge_catalog_tools, with its original arguments. The same OAuth, live instance, Git/Task grants and command ledger apply. Writes additionally require a verified session retry marker; this gateway cannot invent one.",
   inputSchema:{type:"object",properties:{
     tool_name:{type:"string",pattern:"^forge_[a-z0-9_]{2,112}$"},
     arguments:{type:"object"},
@@ -459,7 +459,7 @@ export function createForgeAppAdapter(env:Env,deps:Dependencies={}){
         protocolVersion:"2025-06-18",
         capabilities:{tools:{listChanged:false}},
         serverInfo:{name:"ordax-forge-app-tools",title:"OrdaX Forge App tools",version:"1"},
-        instructions:"These Forge App tools are routed internally by OrdaX MCP. OrdaX action receipts are authoritative for transport; Forge App Core owns project, Task, Git grants and evidence. When the client has cached only static tools, call forge_catalog_tools to inspect live App-owned input schemas, then forge_tool_dispatch with the exact tool_name and arguments. Writes still need authentic GPT retry metadata and a valid Task claim.",
+        instructions:"These Forge App tools are routed internally by OrdaX MCP. OrdaX action receipts are authoritative for transport; Forge App Core owns project, Task, Git grants and evidence. When the client has cached only static tools, call forge_catalog_tools to inspect live App-owned input schemas, then forge_tool_dispatch with the exact tool_name and arguments. Writes still need authentic session retry metadata and a valid Task claim.",
       });
     }
 
@@ -540,7 +540,7 @@ export function createForgeAppAdapter(env:Env,deps:Dependencies={}){
         catalog_digest:resolution.catalog_digest,tools:resolution.catalog}));
     }
     // Keep the original envelope for verifiedMcpRetryDigest. It hashes the
-    // authenticated GPT marker + original tool name and exact arguments,
+    // authenticated session marker + original tool name and exact arguments,
     // including dispatch parameters, for collision-safe retry reconciliation.
     const dispatched=name===DISPATCH_TOOL.name;
     if(dispatched&&(!exactKeys(args,["tool_name","arguments"])||

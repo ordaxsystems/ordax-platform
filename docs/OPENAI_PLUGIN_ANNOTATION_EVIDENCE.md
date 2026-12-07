@@ -89,6 +89,8 @@ This document is reviewer-facing evidence for the OpenAI plugin submission. The 
 | `computer_file_stat` | true | false | false | Reads bounded metadata for one locally allowed computer path. |
 | `computer_directory_list` | true | false | false | Lists filesystem entries only inside roots allowed by the local ORDAX computer-access policy. |
 | `computer_text_read` | true | false | false | Reads bounded UTF-8 text only from a locally allowed computer path. |
+| `computer_text_read_batch` | true | false | false | Reads bounded UTF-8 text from up to 16 locally allowed computer paths in one call, under the same access policy as computer_text_read. |
+| `computer_system_metrics` | true | false | false | Reads bounded CPU, memory and disk usage from the authorized computer; requires the dedicated device-system-metrics-read grant. |
 | `computer_search` | true | false | false | Performs a bounded local filename/text search inside an allowed computer root. |
 | `computer_processes` | true | false | false | Lists bounded local process metadata without changing process state. |
 | `computer_terminate_process` | false | true | false | Terminates one local non-critical process only after PID and expected process name are revalidated; ORDAX and protected system processes are refused. |

@@ -107,6 +107,7 @@ export const COMPUTER_DEVICE_ACTIONS = new Set<string>([
   "computer.terminal_exec",
   "computer.text_patch",
   "computer.text_read",
+  "computer.text_read_batch",
   "computer.text_write",
   "computer.transfer_begin",
   "computer.transfer_chunk",
@@ -122,8 +123,20 @@ export const USB_MEDIA_DEVICE_ACTIONS = new Set<string>([
   "usb.inspect",
 ]);
 
+/**
+ * Read-only device CPU/RAM/disk metrics. Deliberately NOT part of
+ * COMPUTER_DEVICE_ACTIONS: like usb-media-read, it has its own
+ * least-privilege profile (device-system-metrics-read) and is never folded
+ * into full-computer-control by inference. The Runtime must report the
+ * capability before the gateway dispatches it.
+ */
+export const DEVICE_SYSTEM_METRICS_ACTIONS = new Set<string>([
+  "computer.system_metrics",
+]);
+
 export const DEVICE_SCOPED_ACTIONS = new Set<string>([
   ...USB_MEDIA_DEVICE_ACTIONS,
+  ...DEVICE_SYSTEM_METRICS_ACTIONS,
   "forge.app_read",
   ...COMPUTER_DEVICE_ACTIONS,
   ...DEVICE_BLENDER_ACTIONS,
@@ -212,6 +225,7 @@ export const OWNER_DEVICE_COMPUTER_GRANT_PROFILES: Readonly<Record<string, reado
     "computer.search",
     "computer.text_patch",
     "computer.text_read",
+    "computer.text_read_batch",
     "computer.text_write",
     "computer.transfer_begin",
     "computer.transfer_chunk",

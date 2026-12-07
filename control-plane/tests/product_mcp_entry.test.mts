@@ -345,6 +345,7 @@ test("MCP discovery advertises core, computer control and promoted safe computer
     "computer_drag", "computer_clipboard_write", "computer_launch_app",
     "computer_scroll", "computer_type", "computer_hotkey",
     "computer_access_status", "usb_list", "usb_inspect", "ordax_intelligence_respond", "ordax_surface_status", "ordax_surface_open", "forge_status", "computer_file_stat", "computer_directory_list", "computer_text_read",
+    "computer_text_read_batch", "computer_system_metrics",
     "computer_search", "computer_processes", "computer_terminate_process",
     "computer_transfer_begin", "computer_transfer_chunk", "computer_transfer_status",
     "computer_transfer_commit", "computer_transfer_abort",
@@ -382,6 +383,8 @@ test("MCP discovery advertises core, computer control and promoted safe computer
   assert.equal((byName.get("browser_screenshot") as any).inputSchema.required.includes("project"), true);
   assert.equal((byName.get("computer_clipboard_read") as any).annotations.readOnlyHint, true);
   assert.equal((byName.get("computer_text_read") as any).annotations.readOnlyHint, true);
+  assert.equal((byName.get("computer_text_read_batch") as any).annotations.readOnlyHint, true);
+  assert.equal((byName.get("computer_system_metrics") as any).annotations.readOnlyHint, true);
   assert.equal((byName.get("computer_click") as any).annotations.readOnlyHint, false);
   assert.equal((byName.get("computer_text_write") as any).annotations.destructiveHint, true);
   assert.equal((byName.get("computer_text_patch") as any).annotations.destructiveHint, true);
@@ -672,7 +675,7 @@ test("session reports the expanded canonical computer tool count", async () => {
   assert.ok(!names.includes("project_create"));
 });
 
-test("OrdaX MCP publishes continuous improvement guidance and the ADR-033 Forge App projection boundary", async () => {
+test("OrdaX MCP publishes continuous improvement guidance and the vendor-neutral Forge App projection boundary", async () => {
   const { handlers } = fakeHandlers();
   const gateway = createCanonicalProductMcpGateway(ENV, handlers);
   const session = await gateway(request("ordax_session"));
@@ -688,8 +691,8 @@ test("OrdaX MCP publishes continuous improvement guidance and the ADR-033 Forge 
   assert.match(evolution, /actual owner approval and existing gates/i);
   assert.match(evolution, /must not be delegated to the user/i);
   const boundaries = String(rules.get("boundaries") ?? "");
-  assert.match(boundaries, /ADR-033/);
-  assert.match(boundaries, /single public MCP entry/);
+  assert.doesNotMatch(boundaries, /ADR-033/);
+  assert.match(boundaries, /single public MCP entry for any signed Product MCP client/);
   assert.match(boundaries, /never register a second public Forge MCP endpoint/i);
   assert.match(boundaries, /live Forge App-owned typed tool catalog/);
   assert.match(boundaries, /Platform owns the public MCP protocol/);
@@ -734,6 +737,27 @@ test("session never invents Device authority when canonical binding is unresolve
   assert.equal(json.result.structuredContent.authenticated, true);
   assert.equal("device_binding" in json.result.structuredContent, false);
   assert.equal("owner_selection" in json.result.structuredContent, false);
+});
+
+test("project tool Owner-selection denial carries the challenge_id in the tool result", async () => {
+  const { handlers } = fakeHandlers();
+  const challenge = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const gateway = createCanonicalProductMcpGateway(ENV, handlers, fetch, PRODUCT_MCP_DIRECT_TOOLS, {
+    authenticate: async () => ({ ok: true, ownerUserId: "11111111-1111-4111-8111-111111111111",
+      clientId: "22222222-2222-4222-8222-222222222222",
+      expiresAt: Math.floor(Date.now() / 1000) + 3600 } as any),
+    resolve: async () => ({ ok: false as const, error: "central_session_unbound" }),
+    open: async () => Response.json({ ok: true, status: "awaiting_owner", challenge_id: challenge,
+      expires_at: new Date(Date.now() + 300000).toISOString() }, { status: 202 }),
+  });
+  const response = await gateway(request("blender_status",
+    { device_id: "33333333-3333-4333-8333-333333333333" }, true));
+  const payload = await response.json() as any;
+  const result = payload.result?.structuredContent;
+  assert.equal(result?.error, "central_session_owner_selection_required");
+  assert.equal(result?.challenge_id, challenge);
+  assert.equal(result?.action_dispatched, false);
+  assert.equal(result?.owner_confirmation_required, true);
 });
 
 test("restricted MCP projection reports only allowed names in session diagnostics", async () => {

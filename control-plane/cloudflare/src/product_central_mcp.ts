@@ -4,6 +4,13 @@
  * Uses existing signed OAuth and PostgreSQL SECURITY DEFINER RPCs for device
  * discovery and accepted action history. It does not route, enqueue, or
  * execute actions. NOT wired to the public MCP Worker pending #42 cutover.
+ *
+ * DORMANT + CUT DATE 2027-03-31: the per-conversation session gateways in
+ * this file (createCanonicalCentralSessionMcpGateway,
+ * createPersistedCentralSessionMcpGateway, matchesCentralMcpSession) are
+ * not mounted on any public route; their only session identifier is the
+ * vendor "openai/session" marker. See the cut note in
+ * product_central_admission.ts — same date, same condition.
  */
 import { authenticateProductMcpClientRequest, type ProductAuthEnv } from "./product_auth.ts";
 import { createCanonicalProductMcpReadHandlers } from "./product_mcp_reads.ts";

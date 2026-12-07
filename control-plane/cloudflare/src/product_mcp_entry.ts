@@ -13,7 +13,7 @@
  */
 export { ProductDeviceWake } from "./product_device_wake.ts";
 import { waitProductActionCompletion } from "./product_device_wake.ts";
-import { handleOrdaxMcp, MAX_MCP_REQUEST_BYTES, validMcpToolCallEnvelope, type OrdaxMcpHandlers } from "./mcp_http.ts";
+import { handleOrdaxMcp, MAX_MCP_REQUEST_BYTES, validMcpToolCallEnvelope, type JsonObject, type OrdaxMcpHandlers } from "./mcp_http.ts";
 import { readBoundedJsonObject } from "./request_json.ts";
 import { isCanonicalUuid } from "./product_remote_grant_contract.ts";
 import { handleProductDevicePresence, PRODUCT_DEVICE_PRESENCE_PATH } from "./product_device_presence.ts";
@@ -83,9 +83,7 @@ import {
 import {createForgeAppAdapter} from "./forge_app_adapter.ts";
 import {forgeSupabaseRpcConfigured,type ForgeSupabaseRpcEnv} from "./forge_supabase_rpc.ts";
 
-type Env = ProductAuthEnv & ProductPostgresEnv & ForgeSupabaseRpcEnv & {
-  FORGE_NATIVE_DELEGATION_ENABLED?: string;
-};
+type Env = ProductAuthEnv & ProductPostgresEnv & ForgeSupabaseRpcEnv;
 
 // Any signed OAuth Product MCP client is a public MCP identity on
 // mcp.ordax.com.br — admission is vendor-neutral, not tied to ChatGPT, Forge
@@ -135,6 +133,7 @@ const ATTESTED_DEVICE_OBSERVE_TOOLS: ReadonlySet<string> = new Set([
   "computer_active_window",
   "computer_processes",
   "computer_screen_info",
+  "computer_system_metrics",
   "computer_windows",
 ]);
 const ATTESTED_DEVICE_INTERACTIVE_TOOLS: ReadonlySet<string> = new Set([
@@ -152,6 +151,7 @@ const ATTESTED_DEVICE_FILESYSTEM_READ_TOOLS: ReadonlySet<string> = new Set([
   "computer_file_stat",
   "computer_directory_list",
   "computer_text_read",
+  "computer_text_read_batch",
   "computer_search",
 ]);
 const ATTESTED_DEVICE_TEXT_EDIT_TOOLS: ReadonlySet<string> = new Set([
@@ -247,9 +247,6 @@ type McpRoutingHint = Readonly<{
   toolName: string;
   explicitNonNullSpace: boolean;
   explicitProject: boolean;
-  // Correlation intent only. Runtime attestation + signed native client are
-  // checked independently before this becomes retry-correlation authority.
-  nativeSessionRequested: boolean;
 }>;
 
 async function mcpRoutingHint(request: Request): Promise<McpRoutingHint | null> {
@@ -263,12 +260,9 @@ async function mcpRoutingHint(request: Request): Promise<McpRoutingHint | null> 
   const name = body.params.name;
   if (typeof name !== "string") return null;
   const args = body.params.arguments;
-  const meta = body.params._meta;
   return {
     toolName: name,
     explicitProject: !!args && typeof args === "object" && Object.hasOwn(args, "project"),
-    nativeSessionRequested: Boolean(meta && typeof meta === "object"
-      && !Array.isArray(meta) && Object.hasOwn(meta, "ordax/native-session")),
     // Device-scoped commands never inherit a model-supplied Space. Detect
     // that denial without creating an Owner challenge for an impossible call.
     // Project-scoped commands still resolve their Space via the canonical RPC.
@@ -343,8 +337,16 @@ export async function resolveOrBootstrapAttestedSession(
     const failed: unknown = await opened.clone().json().catch(() => null);
     const code = failed && typeof failed === "object" && !Array.isArray(failed)
       ? (failed as Record<string, unknown>).error : null;
+    // A failed open never grants anything, but when the backend names the
+    // waiting Owner ticket, the client may show that challenge_id to the
+    // Owner for confirmation. A competing session's ticket carries no
+    // challenge_id by design and stays private (see the single-flight test).
+    const failedChallengeId = failed && typeof failed === "object" && !Array.isArray(failed)
+      ? (failed as Record<string, unknown>).challenge_id : null;
     return typeof code === "string" && CENTRAL_SESSION_REMEDIATION_ERRORS.has(code)
-      ? { ok: false as const, error: code }
+      ? { ok: false as const, error: code,
+          ...(isCanonicalUuid(failedChallengeId) ? { challenge_id: failedChallengeId } : {}),
+        }
       : result;
   }
   const payload: unknown = await opened.clone().json().catch(() => null);
@@ -356,7 +358,7 @@ export async function resolveOrBootstrapAttestedSession(
   if ((payload as Record<string, unknown>).status === "awaiting_owner") {
     const challengeId = (payload as Record<string, unknown>).challenge_id;
     // A challenge UUID is only an Owner-visible correlation reference, never
-    // an access grant or the private ChatGPT session marker/hash.
+    // an access grant or a private session marker/hash.
     return { ok: false as const, error: "central_session_owner_selection_required",
       ...(isCanonicalUuid(challengeId) ? { challenge_id: challengeId } : {}),
     };
@@ -541,7 +543,6 @@ export function createCanonicalProductMcpGateway(
       // Device-scoped operations rely on the authenticated OAuth client and
       // explicit device_id, never a conversation-specific session marker.
       let verifiedActionDeviceId: string | undefined;
-      let verifiedNativeRetryClientId: string | undefined;
       let handlers: OrdaxMcpHandlers = deniedHandlers;
       if (toolName === "ordax_action_list" && allowedTools.has(toolName)) {
         const historyRequest = request.clone();
@@ -605,7 +606,7 @@ export function createCanonicalProductMcpGateway(
           // OAuth connection is the app authorization boundary. The exact
           // device_id is supplied by the MCP tool from ordax_targets and is
           // revalidated against the account's active devices + live OAuth consent.
-          // No ChatGPT conversation marker or per-device confirmation is needed.
+          // No conversation marker or per-device confirmation is needed.
           try {
             const identity = await authenticate(request.clone(), env);
             if (identity.ok) {
@@ -633,9 +634,6 @@ export function createCanonicalProductMcpGateway(
                 deviceId: resolved.deviceId,
               });
               verifiedActionDeviceId = trusted.deviceId;
-              if (routingHint?.nativeSessionRequested
-                && env.FORGE_NATIVE_DELEGATION_ENABLED === "enabled")
-                verifiedNativeRetryClientId = trusted.clientId;
             } else {
               pending = resolved.error === "central_session_pending";
               if (CENTRAL_SESSION_REMEDIATION_ERRORS.has(resolved.error)) {
@@ -674,42 +672,37 @@ export function createCanonicalProductMcpGateway(
       const productHandlers: OrdaxMcpHandlers = {
         ...handlers,
         verifiedActionDeviceId,
-        verifiedNativeRetryClientId,
         waitForCompletion: (deviceId, requestId, remainingMs) =>
           waitProductActionCompletion(env, deviceId, requestId, remainingMs),
       };
-      const rpcEnvelope = await readBoundedJsonObject(request.clone(), MAX_MCP_REQUEST_BYTES);
-      const productResponse = await handleOrdaxMcp(request.clone(), productHandlers, allowedTools, context);
-      if (rpcEnvelope?.method !== "tools/list" || !forgeSupabaseRpcConfigured(env)) return productResponse;
-      const productPayload = await productResponse.clone().json().catch(() => null) as any;
-      if (!productPayload || !Array.isArray(productPayload.result?.tools)) return productResponse;
-      const forgeResponse = await forgeAppAdapter(request.clone());
-      const forgePayload = await forgeResponse.clone().json().catch(() => null) as any;
-      if (!forgeResponse.ok || forgePayload?.jsonrpc !== "2.0"
-          || forgePayload.id !== productPayload.id
-          || !Array.isArray(forgePayload.result?.tools)) {
-        return respond({ jsonrpc: "2.0", id: productPayload.id ?? null,
-          error: { code: -32603, message: "MCP catalog source unavailable" } }, 503);
-      }
-      const combinedTools = [...productPayload.result.tools, ...forgePayload.result.tools];
-      const names = new Set<string>();
-      for (const tool of combinedTools) {
-        if (!tool || typeof tool.name !== "string" || names.has(tool.name)) {
-          return respond({ jsonrpc: "2.0", id: productPayload.id ?? null,
-            error: { code: -32603, message: "MCP tool catalog collision" } }, 503);
+      // One catalog rule: the Forge App projection is resolved once, after
+      // the session probe inside the dispatcher, and merged by the same code
+      // for tools/list and ordax_session. The dispatcher fails the catalog
+      // closed (same JSON-RPC error for both methods) when the projection
+      // source is unavailable or collides with a Product tool. Other tool
+      // calls never trigger the projection fetch.
+      const resolveProjectedTools = forgeSupabaseRpcConfigured(env)
+        ? async (): Promise<ReadonlyArray<JsonObject>> => {
+          const envelope = await readBoundedJsonObject(request.clone(), MAX_MCP_REQUEST_BYTES);
+          const id = envelope && typeof envelope === "object" && !Array.isArray(envelope)
+            && "id" in envelope ? (envelope as Record<string, unknown>).id : null;
+          const forgeRequest = new Request(new URL("/mcp", request.url).toString(), {
+            method: "POST",
+            headers: request.headers,
+            body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/list" }),
+          });
+          const forgeResponse = await forgeAppAdapter(forgeRequest);
+          const forgePayload = await forgeResponse.clone().json().catch(() => null) as {
+            jsonrpc?: unknown; id?: unknown; result?: { tools?: unknown };
+          } | null;
+          if (!forgeResponse.ok || forgePayload?.jsonrpc !== "2.0" || forgePayload.id !== id
+              || !Array.isArray(forgePayload.result?.tools)) {
+            throw new Error("MCP catalog source unavailable");
+          }
+          return forgePayload.result.tools as JsonObject[];
         }
-        names.add(tool.name);
-      }
-      const mergedHeaders = new Headers(productResponse.headers);
-      // The body changed; validators and encoded lengths from the original
-      // OrdaX-only response are no longer valid for the merged catalog.
-      for (const header of ["content-length", "content-encoding", "content-md5", "etag"]) {
-        mergedHeaders.delete(header);
-      }
-      return new Response(JSON.stringify({ ...productPayload,
-        result: { ...productPayload.result, tools: combinedTools } }), {
-        status: productResponse.status, headers: mergedHeaders,
-      });
+        : undefined;
+      return handleOrdaxMcp(request.clone(), productHandlers, allowedTools, context, resolveProjectedTools);
     }
     return respond({ ok: false, error: "not_found" }, 404);
   };

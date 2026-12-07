@@ -128,13 +128,13 @@ test("standard MCP session IDs provide retry correlation for non-OpenAI clients"
     },
   };
   const first = await verifiedMcpRetryDigest(
-    sessionPayload, 1, genericParams, undefined, "claude-mcp-session-1234567890",
+    sessionPayload, 1, genericParams, "claude-mcp-session-1234567890",
   );
   const retry = await verifiedMcpRetryDigest(
-    sessionPayload, 1, genericParams, undefined, "claude-mcp-session-1234567890",
+    sessionPayload, 1, genericParams, "claude-mcp-session-1234567890",
   );
   const otherSession = await verifiedMcpRetryDigest(
-    sessionPayload, 1, genericParams, undefined, "different-mcp-session-123456789",
+    sessionPayload, 1, genericParams, "different-mcp-session-123456789",
   );
   assert.match(first ?? "", /^[a-f0-9]{64}$/);
   assert.equal(first, retry);
@@ -153,4 +153,39 @@ test("MCP retry correlation still requires verified client/session metadata", as
       _meta: { "openai/session": "bad" },
     },
   ), null);
+});
+
+test("removed Forge native namespace is ignored by retry correlation", async () => {
+  const base = {
+    name: "computer_terminal_exec",
+    arguments: {
+      device_id: "22222222-2222-4222-8222-222222222222",
+      argv: ["cmd", "/c", "echo", "native"],
+    },
+  };
+  const nativeOnly = { ...base, _meta: { "ordax/native-session": "N".repeat(43) } };
+  // No standard session id either: a native value alone correlates nothing.
+  assert.equal(await verifiedMcpRetryDigest(sessionPayload, 1, nativeOnly), null);
+  // With a standard MCP session id, the digest comes from the session id —
+  // the native value contributes nothing and cannot change the digest.
+  const withSession = await verifiedMcpRetryDigest(
+    sessionPayload, 1, nativeOnly, "claude-mcp-session-1234567890",
+  );
+  const withoutNative = await verifiedMcpRetryDigest(
+    sessionPayload, 1, base, "claude-mcp-session-1234567890",
+  );
+  assert.match(withSession ?? "", /^[a-f0-9]{64}$/);
+  assert.equal(withSession, withoutNative);
+  // A native value next to a ChatGPT marker does not deny or override it:
+  // the legacy marker still correlates until its 2027-03-31 cut, and the
+  // native value is simply ignored.
+  const chatgptOnly = { ...base, _meta: { "openai/session": SESSION } };
+  const chatgptPlusNative = {
+    ...base,
+    _meta: { "openai/session": SESSION, "ordax/native-session": "N".repeat(43) },
+  };
+  assert.equal(
+    await verifiedMcpRetryDigest(sessionPayload, 1, chatgptPlusNative),
+    await verifiedMcpRetryDigest(sessionPayload, 1, chatgptOnly),
+  );
 });

@@ -31,6 +31,7 @@ import {
   NATIVE_SURFACE_DEVICE_ACTIONS,
   NATIVE_INTELLIGENCE_DEVICE_ACTIONS,
   DEVICE_BLENDER_ACTIONS,
+  DEVICE_SYSTEM_METRICS_ACTIONS,
   USB_MEDIA_DEVICE_ACTIONS,
 } from "./product_action_scope.ts";
 import { validAttestedBlenderActionArguments } from "./product_mcp_attested_project_action.ts";
@@ -71,6 +72,7 @@ const ATTESTED_FILESYSTEM_READ_ACTIONS = new Set([
   "computer.file_stat",
   "computer.directory_list",
   "computer.text_read",
+  "computer.text_read_batch",
   "computer.transfer_status",
   "computer.search",
 ]);
@@ -86,6 +88,7 @@ const ATTESTED_TERMINAL_ACTIONS = new Set(["computer.terminal_exec"]);
 const ATTESTED_DEVICE_PROCESS_ACTIONS = new Set(["computer.process_start", "computer.process_status", "computer.process_list", "computer.process_logs", "computer.process_write_stdin", "computer.process_stop"]);
 export const ATTESTED_MCP_DEVICE_ACTIONS: ReadonlySet<string> = new Set([
   ...USB_MEDIA_DEVICE_ACTIONS,
+  ...DEVICE_SYSTEM_METRICS_ACTIONS,
   "forge.app_read",
   ...NATIVE_SURFACE_DEVICE_ACTIONS,
   ...NATIVE_INTELLIGENCE_DEVICE_ACTIONS,
@@ -121,6 +124,7 @@ function validAttestedDevice(value: AttestedMcpDevice | null): value is Attested
 function requiredProfile(action: string): string | null {
   if (DEVICE_BLENDER_ACTIONS.has(action)) return "device-blender-control";
   if (USB_MEDIA_DEVICE_ACTIONS.has(action)) return "usb-media-read";
+  if (DEVICE_SYSTEM_METRICS_ACTIONS.has(action)) return "device-system-metrics-read";
   if (action === "forge.app_read") return "forge-app-read";
   if (action === "ordax.surface.status") return "ordax-surface-read";
   if (action === "ordax.surface.open") return "ordax-surface-control";
@@ -143,10 +147,15 @@ function requiredProfile(action: string): string | null {
   }
   return null;
 }
-function grantRequired(): Response {
+function grantRequired(action: string): Response {
   // OAuth has already authenticated this client. A denial here is an exact
   // missing capability grant, never evidence that the MCP app is disconnected.
+  // The required profile is information only: it never authorizes the call,
+  // and the canonical enqueue RPC rechecks the stored grant before dispatch.
+  const profile = requiredProfile(action);
   return json({ ok: false, error: "product_grant_not_resolved",
+    ...(profile ? { required_profile: profile } : {}),
+    owner_action: "authorize_in_ordax_owner_permissions",
     action_dispatched: false }, 403);
 }
 
@@ -274,6 +283,18 @@ export function validAttestedDeviceActionArguments(action: string, value: unknow
       && (value.max_depth === undefined || boundedInteger(value.max_depth, 1, 12))
       && (value.max_entries === undefined || boundedInteger(value.max_entries, 1, 5000))
       && (value.include_hidden === undefined || typeof value.include_hidden === "boolean");
+  }
+  if (action === "computer.system_metrics") {
+    return keys.length === 0;
+  }
+  if (action === "computer.text_read_batch") {
+    // Same files, same read mode, same local access policy as computer_text_read;
+    // only the call count is batched. Bounds mirror project_read_batch.
+    return keysOnly(value, ["paths", "max_total_bytes"])
+      && Array.isArray(value.paths) && value.paths.length >= 1 && value.paths.length <= 16
+      && value.paths.every((item: unknown) => boundedString(item, 4096))
+      && (value.max_total_bytes === undefined
+        || boundedInteger(value.max_total_bytes, 65536, 786432));
   }
   if (action === "computer.text_read") {
     return keysOnly(value, ["path", "start_line", "end_line"])
@@ -486,7 +507,8 @@ export function catalogAllowsAttestedDeviceAction(
         : new Set(["ordax-surface-control"]);
       if (!allowedNativeProfiles.has(rawGroup.profile_key)) continue;
     } else if (NATIVE_INTELLIGENCE_DEVICE_ACTIONS.has(action)
-      || USB_MEDIA_DEVICE_ACTIONS.has(action) || action === "forge.app_read") {
+      || USB_MEDIA_DEVICE_ACTIONS.has(action) || DEVICE_SYSTEM_METRICS_ACTIONS.has(action)
+      || action === "forge.app_read") {
       if (rawGroup.profile_key !== profile) continue;
     } else if (rawGroup.profile_key !== profile
       && rawGroup.profile_key !== FULL_COMPUTER_CONTROL_MODE
@@ -552,7 +574,7 @@ export function createAttestedDeviceActionHandler(
         clientId: identity.clientId,
       });
       if (!catalogAllowsAttestedDeviceAction(catalog, targetDeviceId, body.action)) {
-        return grantRequired();
+        return grantRequired(body.action);
       }
       if (runtimeCapabilityAvailability(catalog, targetDeviceId, body.action) === "unavailable") {
         return json({ ok: false, error: "product_runtime_capability_unavailable",
@@ -587,7 +609,7 @@ export function createAttestedDeviceActionHandler(
 
       if (result.ok === false) {
         if (result.error === "product_grant_not_resolved" || result.error === "product_owner_auth_ineligible") {
-          return grantRequired();
+          return grantRequired(body.action);
         }
         // PostgreSQL rejects new work with no live executor; never advertise
         // a queued request that cannot currently be claimed. Replay receipts
@@ -619,7 +641,7 @@ export function createAttestedDeviceActionHandler(
     } catch (error) {
       if (error instanceof ProductPostgresError
         && (error.code === "product_grant_not_resolved" || error.code === "product_owner_auth_ineligible")) {
-        return grantRequired();
+        return grantRequired(body.action);
       }
       return json({ ok: false, error: "product_action_unavailable" }, 503);
     }

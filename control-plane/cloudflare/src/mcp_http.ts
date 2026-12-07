@@ -1,5 +1,6 @@
 import {
   OWNER_DEVICE_COMPUTER_GRANT_PROFILES,
+  COMPUTER_DEVICE_ACTIONS,
   DEVICE_BLENDER_ACTIONS,
   PROJECT_CONTINUITY_ACTIONS,
   REPOSITORY_CATALOG_DEVICE_ACTIONS,
@@ -20,17 +21,13 @@ export interface OrdaxMcpHandlers {
   session: Handler;
   targets: Handler;
   /** Internal retry correlation is computed from the authenticated OAuth
-   * client and verified OpenAI/native or standard MCP session marker; never
+   * client and a verified session marker; never
    * supplied by the model as an action argument. */
   createAction: (request: Request, retryDigest?: string | null) => Promise<Response>;
   getAction: StatusHandler;
   /** Request-local device selected by the attested PostgreSQL session, never by
    * MCP action arguments. Used only for an advisory pre-read completion wait. */
   verifiedActionDeviceId?: string;
-  /** Set ONLY by the Product gateway after the Forge native correlation has
-   * passed signed OAuth, the enabled rollout and a fresh Runtime-confirmed
-   * PostgreSQL session resolve. It never comes from JSON-RPC arguments. */
-  verifiedNativeRetryClientId?: string;
   /** Advisory wait after canonical authorization; never returns a receipt. */
   waitForCompletion?: (deviceId: string, requestId: string, remainingMs: number) => Promise<"signalled" | "timeout" | "unavailable">;
   listRecentActions?: (input: { deviceId: string; pendingOnly: boolean; limit: number }) => Promise<Response>;
@@ -118,13 +115,52 @@ export const ORDAX_MCP_OPERATIONAL_PROTOCOL = Object.freeze({
     Object.freeze({ id: "completion", text: "Do not report completed from a child checkpoint alone. Require the original action receipt terminal, the same process terminal with exit code 0, a final checkpoint matching the mission step manifest, and independent owner readback/tests for every completion criterion. Keep verification_required until those checks pass; report concrete evidence and any remaining blocker." }),
     Object.freeze({ id: "handoff", text: "Record durable progress and real blockers in the existing project continuity or handoff, not a new memory store. Keep facts, proposals and verified effects distinct. Continue through available steps in the current interaction; do not promise unexecuted work." }),
     Object.freeze({ id: "continuous_evolution", text: "Continuous improvement is a standing responsibility of every AI using OrdaX MCP. At meaningful milestones, inspect the current tool catalog and schemas, relevant Runtime capabilities, receipts, failures, tests and owner contracts; identify material, evidence-backed opportunities in correctness, security, reliability, recovery, performance, compatibility and maintainability. Surface non-duplicate proposals with expected impact, risk, affected owner and proof required, and record them in the existing project continuity, handoff or active Task. Keep proposals separate from accepted decisions and verified outcomes. Implement only low-risk, reversible improvements that directly serve the user's request and fit the current owner, device/project scope, grants and Task authority; verify with targeted tests and readback. Changes to authentication, grants, security, data or persistence schemas, cross-owner contracts, destructive operations, releases, deployments, billing or other high-impact areas require the actual owner approval and existing gates. Never self-grant, bypass a denial, alter approvals, duplicate stores, executors or schedulers, or create speculative churn. If no supported improvement exists, do not invent one; routine discovery and maintenance must not be delegated to the user." }),
-    Object.freeze({ id: "boundaries", text: "For device and Runtime long-mission workflows, OrdaX MCP is the primary authorized executor under its own current scopes and grants. For ChatGPT, ADR-033 defines OrdaX MCP at https://mcp.ordax.com.br/mcp as the single public MCP entry; never register a second public Forge MCP endpoint for the same user journey. The OrdaX MCP session may project the live Forge App-owned typed tool catalog and route Forge-owned calls through the existing Platform gateway only while preserving the same OAuth owner/client identity, explicit instance selection, live catalog digest, write retry correlation, Task/command claims, fencing, receipts and Runtime-side enforcement. Platform owns the public MCP protocol, OAuth identity, grants, instance routing, remote dispatch, PostgreSQL receipts and audit. Forge App owns the Forge product, typed tool catalog, Project/Task semantics, internal ordax.forge/1 contract and domain evidence. Runtime owns local device execution and native Forge executor transport. Keep Forge Tasks, dependencies, leases, messages, memory and domain receipts in their existing Forge App state; do not duplicate them in Runtime SQLite or add another scheduler, queue or executor. A catalog entry, authenticated session, target presence or queued receipt alone never proves a Forge effect. Do not broaden grants or use generic app dispatch. Guidance does not confer grants or override client instructions." }),
+    Object.freeze({ id: "boundaries", text: "For device and Runtime long-mission workflows, OrdaX MCP is the primary authorized executor under its own current scopes and grants. OrdaX MCP at https://mcp.ordax.com.br/mcp is the single public MCP entry for any signed Product MCP client; never register a second public Forge MCP endpoint for the same user journey. The OrdaX MCP session may project the live Forge App-owned typed tool catalog and route Forge-owned calls through the existing Platform gateway only while preserving the same OAuth owner/client identity, explicit instance selection, live catalog digest, write retry correlation, Task/command claims, fencing, receipts and Runtime-side enforcement. Platform owns the public MCP protocol, OAuth identity, grants, instance routing, remote dispatch, PostgreSQL receipts and audit. Forge App owns the Forge product, typed tool catalog, Project/Task semantics, internal ordax.forge/1 contract and domain evidence. Runtime owns local device execution and native Forge executor transport. Keep Forge Tasks, dependencies, leases, messages, memory and domain receipts in their existing Forge App state; do not duplicate them in Runtime SQLite or add another scheduler, queue or executor. A catalog entry, authenticated session, target presence or queued receipt alone never proves a Forge effect. Do not broaden grants or use generic app dispatch. Guidance does not confer grants or override client instructions." }),
   ]),
 });
 export const ORDAX_MCP_INSTRUCTIONS = ORDAX_MCP_OPERATIONAL_PROTOCOL.rules.map(rule => rule.text).join(" ");
 
+/**
+ * MCP tool catalog: one definition inventory, one exposed view per surface.
+ *
+ * TOOLS is the definition inventory (110 specs). It is NOT the advertised
+ * catalog: each surface projects a subset through its allowlist, and
+ * tools/list and ordax_session both read the same projection, so the two
+ * views can never disagree. The direct Product MCP surface is
+ * PRODUCT_MCP_DIRECT_TOOLS (86 tools); the Central composition projects only
+ * PRODUCT_MCP_CORE_READ_TOOLS; relay/lab callers that pass no allowlist see
+ * the full inventory. A tool defined here may therefore not appear in a
+ * given client's tools/list — it is not in that surface's allowlist, not a
+ * missing definition. The 24 project/workspace/git/app-intelligence specs
+ * (project_inventory, project_text_*, projects_list, project_create,
+ * project_import, project_search, project_read_batch, project_health,
+ * project_preview_status, workspace_*, git_*, app_intelligence_*) are defined
+ * for allowlist-less surfaces (relay/central scoped handlers exercise e.g.
+ * workspace_text_read) and are intentionally not part of the direct surface;
+ * do not delete them as "dead" without retiring those surfaces first.
+ *
+ * Scope variants are NOT duplicates: computer_process_* / process_* and
+ * computer_terminal_exec / terminal_exec dispatch different capabilities
+ * (computer.process_* vs process.*, computer.terminal_exec vs
+ * terminal.exec) under different grants (device-native-* vs
+ * project-native-*) and different handlers (attested device vs attested
+ * project, projectRequired vs device-only). One canonical name per action
+ * already holds — no two specs share one action string — so there is no
+ * alias to remove. The Blender tools are the one dual-scope precedent:
+ * a single blender_* name with projectOptional, mapped at dispatch by
+ * deviceBlenderAction(). Unifying process/terminal the same way would merge
+ * the device/project grant models and is out of scope here.
+ *
+ * The Forge App projection (forge_* tools) follows the same rule: the
+ * gateway supplies it through resolveProjectedTools and both views merge it
+ * with mergedToolDefinitions. The adapter returns its 6 meta tools whenever
+ * the Forge RPC transport answers, plus live App-owned tools only when a
+ * Forge instance is bound to this OAuth client and its presence is fresh.
+ * A defined Forge tool that is not projected is therefore unbound/offline,
+ * never silently dropped.
+ */
 const TOOLS: ToolSpec[] = [
-  { name: "ordax_session", description: "Inspect the authenticated OrdaX MCP client and tool catalog. Device actions use an explicit device_id from ordax_targets and the OAuth-connected app identity; they do not require a ChatGPT conversation marker. Project continuity remains scoped to its registered project." },
+  { name: "ordax_session", description: "Inspect the authenticated OrdaX MCP client and tool catalog. Device actions use an explicit device_id from ordax_targets and the OAuth-connected app identity; they do not require any conversation marker. Project continuity remains scoped to its registered project." },
   { name: "ordax_profile", description: "Return the authenticated OrdaX account subject id for connector identity display. Compatibility tool: not an OS Profile, Profile Pack, Space or preferences." },
   { name: "ordax_targets", description: "List the computers connected to this OrdaX account and their Online/Offline state. The OAuth connection authorizes this MCP app for active computers; use the exact device_id for every action. No per-action profile authorization or conversation binding is required. Online does not prove Runtime readiness." },
   { name: "ordax_action_status", description: "Read the status/result of an existing ORDAX request_id. Keep the original ID and poll until terminal; never re-enqueue a potentially non-idempotent command just because status is queued or temporarily unavailable. Optional wait_for_completion_ms long-polls up to 20 seconds without re-executing.", properties: { request_id: STRING, wait_for_completion_ms: { ...WAIT, default: 0, description: "Optional verified status long-poll, 0-20000 milliseconds; default 0 for immediate read." } }, required: ["request_id"] },
@@ -211,6 +247,8 @@ const TOOLS: ToolSpec[] = [
   { name: "computer_file_stat", description: "Inspect a file or directory allowed by the local computer-access policy.", action: "computer.file_stat", properties: { device_id: DEVICE, space_id: SPACE, path: STRING, wait_for_completion_ms: WAIT }, required: ["device_id", "path"] },
   { name: "computer_directory_list", description: "List a directory tree allowed by the local computer-access policy.", action: "computer.directory_list", properties: { device_id: DEVICE, space_id: SPACE, path: STRING, max_depth: { type: "integer", minimum: 1, maximum: 12 }, max_entries: { type: "integer", minimum: 1, maximum: 5000 }, include_hidden: BOOLEAN, wait_for_completion_ms: WAIT }, required: ["device_id", "path"] },
   { name: "computer_text_read", description: "Read bounded UTF-8 text from an allowed computer path.", action: "computer.text_read", properties: { device_id: DEVICE, space_id: SPACE, path: STRING, start_line: { type: "integer", minimum: 1 }, end_line: { type: "integer", minimum: 1 }, wait_for_completion_ms: WAIT }, required: ["device_id", "path"] },
+  { name: "computer_text_read_batch", description: "Read several allowed computer text files in one bounded call. Same files, same read mode and same local access policy as computer_text_read; only the call count is batched.", action: "computer.text_read_batch", properties: { device_id: DEVICE, space_id: SPACE, paths: { type: "array", items: STRING, minItems: 1, maxItems: 16 }, max_total_bytes: { type: "integer", minimum: 65536, maximum: 786432 }, wait_for_completion_ms: WAIT }, required: ["device_id", "paths"] },
+  { name: "computer_system_metrics", description: "Read bounded CPU, memory and disk usage from the authorized computer. Read-only; requires the dedicated device-system-metrics-read grant and a Runtime that reports the computer.system_metrics capability.", action: "computer.system_metrics", properties: { device_id: DEVICE, space_id: SPACE, wait_for_completion_ms: WAIT }, required: ["device_id"] },
   { name: "computer_search", description: "Search names or bounded text content under an allowed computer root.", action: "computer.search", properties: { device_id: DEVICE, space_id: SPACE, root: STRING, query: STRING, mode: { type: "string", enum: ["name", "content", "both"] }, max_results: { type: "integer", minimum: 1, maximum: 500 }, max_depth: { type: "integer", minimum: 1, maximum: 12 }, include_hidden: BOOLEAN, wait_for_completion_ms: WAIT }, required: ["device_id", "root", "query"] },
   { name: "computer_processes", description: "List bounded system process metadata on the authorized computer.", action: "computer.processes", properties: { device_id: DEVICE, space_id: SPACE, query: STRING, max_items: { type: "integer", minimum: 1, maximum: 1000 }, wait_for_completion_ms: WAIT }, required: ["device_id"] },
   { name: "computer_terminate_process", description: "Terminate one non-critical process only when expected_name still matches the PID.", action: "computer.terminate_process", properties: { device_id: DEVICE, space_id: SPACE, pid: { type: "integer", minimum: 1 }, expected_name: STRING, force: BOOLEAN, tree: BOOLEAN, wait_for_completion_ms: WAIT }, required: ["device_id", "pid", "expected_name"] },
@@ -289,6 +327,8 @@ const READ_ONLY_TOOLS = new Set([
   "computer_file_stat",
   "computer_directory_list",
   "computer_text_read",
+  "computer_text_read_batch",
+  "computer_system_metrics",
   "computer_search",
   "computer_processes",
   "computer_process_status",
@@ -472,6 +512,8 @@ const TOOL_TITLES: Record<string, string> = {
   computer_file_stat: "Inspect computer path",
   computer_directory_list: "List computer directory",
   computer_text_read: "Read computer text",
+  computer_text_read_batch: "Read computer text files",
+  computer_system_metrics: "Inspect device system metrics",
   computer_search: "Search computer files",
   computer_processes: "List system processes",
   computer_terminate_process: "Terminate system process",
@@ -508,14 +550,6 @@ function toolAnnotations(name: string): JsonObject {
     destructiveHint: destructive,
     openWorldHint: OPEN_WORLD_TOOLS.has(name),
     idempotentHint: readOnly,
-  };
-}
-
-function toolInvocationText(name: string): { invoking: string; invoked: string } {
-  const title = TOOL_TITLES[name] ?? name.replace(/_/g, " ");
-  return {
-    invoking: `${title}…`.slice(0, 64),
-    invoked: `${title} complete`.slice(0, 64),
   };
 }
 
@@ -887,7 +921,6 @@ function cloneWithAuth(source: Request, url: string, method: string, body?: unkn
 
 function buildToolDefinitions(): JsonObject[] {
   return TOOLS.map((tool) => {
-    const invocation = toolInvocationText(tool.name);
     return {
       name: tool.name,
       title: TOOL_TITLES[tool.name] ?? tool.name.replace(/_/g, " "),
@@ -896,9 +929,6 @@ function buildToolDefinitions(): JsonObject[] {
       annotations: toolAnnotations(tool.name),
       _meta: {
         securitySchemes: [{ type: "oauth2", scopes: OAUTH_SCOPES }],
-        ...(tool.name === "ordax_profile" ? { "openai/profile": true } : {}),
-        "openai/toolInvocation/invoking": invocation.invoking,
-        "openai/toolInvocation/invoked": invocation.invoked,
       },
       inputSchema: {
         type: "object",
@@ -933,6 +963,83 @@ function toolDefinitions(allowedTools?: ReadonlySet<string>): JsonObject[] {
     !allowedTools || allowedTools.has(String(tool.name)));
 }
 
+/** Gateway-supplied projection (Forge App tools) for the exposed catalog.
+ * Resolved lazily, after the session probe, only for the two catalog-reading
+ * methods (tools/list and ordax_session). A rejection means the projection
+ * source is unavailable; the dispatcher fails the catalog closed. */
+export type ResolveProjectedMcpTools = () => Promise<ReadonlyArray<JsonObject>>;
+
+const PROJECTED_TOOL_NAME = /^forge_[a-z0-9_]{2,112}$/;
+
+/**
+ * The one catalog merge. The exposed catalog is the caller's allowlist
+ * projection of the TOOLS inventory plus the gateway-supplied projection.
+ * tools/list and ordax_session both read this merge, so the two views agree
+ * by construction. A projected name that is malformed, collides with a
+ * Product tool, or repeats inside the projection fails the catalog closed
+ * instead of advertising a partial or ambiguous inventory.
+ */
+export function mergedToolDefinitions(
+  allowedTools: ReadonlySet<string> | undefined,
+  projected: ReadonlyArray<JsonObject>,
+): JsonObject[] {
+  const definitions = toolDefinitions(allowedTools);
+  const names = new Set(definitions.map((tool) => String(tool.name)));
+  for (const tool of projected) {
+    const name = tool && typeof tool === "object" && !Array.isArray(tool)
+      ? String((tool as JsonObject).name ?? "") : "";
+    if (!PROJECTED_TOOL_NAME.test(name) || names.has(name)) {
+      throw new Error("MCP tool catalog collision");
+    }
+    names.add(name);
+  }
+  return [...definitions, ...projected];
+}
+
+export type ResolvedMcpCatalog = Readonly<{
+  definitions: JsonObject[];
+  /** Tools contributed by the gateway projection (0 when none was supplied). */
+  projectedCount: number;
+  state: "projected" | "not_configured";
+}>;
+
+function catalogUnavailable(id: unknown): Response {
+  return responseJson({ jsonrpc: "2.0", id, error: { code: -32603, message: "MCP catalog source unavailable" } }, 503);
+}
+
+function catalogCollision(id: unknown): Response {
+  return responseJson({ jsonrpc: "2.0", id, error: { code: -32603, message: "MCP tool catalog collision" } }, 503);
+}
+
+/**
+ * Resolve the single exposed catalog for a catalog-reading method. Without a
+ * gateway projection the catalog is the Product allowlist projection alone
+ * (state "not_configured"); with one, the merged catalog (state
+ * "projected"). A failed or colliding projection fails the catalog closed
+ * with the same JSON-RPC error for tools/list and ordax_session alike.
+ */
+async function resolveExposedCatalog(
+  id: unknown,
+  allowedTools: ReadonlySet<string> | undefined,
+  resolveProjectedTools?: ResolveProjectedMcpTools,
+): Promise<ResolvedMcpCatalog | Response> {
+  if (!resolveProjectedTools) {
+    return { definitions: toolDefinitions(allowedTools), projectedCount: 0, state: "not_configured" };
+  }
+  let projected: ReadonlyArray<JsonObject>;
+  try {
+    projected = await resolveProjectedTools();
+  } catch {
+    return catalogUnavailable(id);
+  }
+  try {
+    return { definitions: mergedToolDefinitions(allowedTools, projected),
+      projectedCount: projected.length, state: "projected" };
+  } catch {
+    return catalogCollision(id);
+  }
+}
+
 /**
  * Deterministic MCP catalog identity, computed from the canonical public tool
  * definitions (including security annotations, input schemas and descriptions).
@@ -948,6 +1055,101 @@ export async function mcpCatalogRevision(definitions: readonly JsonObject[]): Pr
 let surfaceRevisionPromise: Promise<string> | undefined;
 function currentMcpToolSurfaceRevision(): Promise<string> {
   return surfaceRevisionPromise ??= mcpCatalogRevision(toolDefinitions());
+}
+
+/** tools/list paging. The full catalog is ~132 KB with schemas, so a
+ * client that only needs names (or a page at a time) should not pay for all
+ * of it on every call. Pagination is opt-in and backward compatible: with no
+ * cursor, pageSize or summary param the response is exactly the current full
+ * catalog, with no nextCursor key. A summary entry carries only name, title
+ * and description — no inputSchema/outputSchema/annotations/_meta. */
+export const TOOLS_LIST_PAGE_SIZE = 25;
+export const TOOLS_LIST_MAX_PAGE_SIZE = 200;
+
+export type ToolsListCursor = { offset: number; summary: boolean; pageSize: number };
+
+export function encodeToolsListCursor(cursor: ToolsListCursor): string {
+  const bytes = new TextEncoder().encode(JSON.stringify({
+    o: cursor.offset, s: cursor.summary ? 1 : 0, p: cursor.pageSize,
+  }));
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+export function decodeToolsListCursor(value: unknown): ToolsListCursor | null {
+  if (typeof value !== "string" || !value || value.length > 256) return null;
+  if (!/^[A-Za-z0-9_-]+$/.test(value)) return null;
+  try {
+    const padded = value + "=".repeat((4 - (value.length % 4)) % 4);
+    const binary = atob(padded.replaceAll("-", "+").replaceAll("_", "/"));
+    const parsed = JSON.parse(new TextDecoder().decode(
+      Uint8Array.from(binary, (char) => char.charCodeAt(0)))) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const record = parsed as Record<string, unknown>;
+    const offset = record.o;
+    const summary = record.s;
+    const pageSize = record.p;
+    if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) return null;
+    if (summary !== 0 && summary !== 1) return null;
+    if (typeof pageSize !== "number" || !Number.isSafeInteger(pageSize)
+      || pageSize < 1 || pageSize > TOOLS_LIST_MAX_PAGE_SIZE) return null;
+    return { offset, summary: summary === 1, pageSize };
+  } catch {
+    return null;
+  }
+}
+
+export function summarizeToolDefinition(tool: JsonObject): JsonObject {
+  const summary: JsonObject = { name: tool.name };
+  if (typeof tool.title === "string" && tool.title) summary.title = tool.title;
+  summary.description = tool.description;
+  return summary;
+}
+
+/** One tools/list page. Returns null for invalid params (caller maps to
+ * -32602); never throws, never guesses a page for a malformed cursor. */
+export function listToolsPage(
+  definitions: readonly JsonObject[],
+  params: JsonObject,
+): { tools: JsonObject[]; nextCursor?: string } | null {
+  const keys = Object.keys(params);
+  if (keys.some((key) => key !== "cursor" && key !== "pageSize" && key !== "summary")) return null;
+  const hasCursor = Object.hasOwn(params, "cursor");
+  const hasPageSize = Object.hasOwn(params, "pageSize");
+  const hasSummary = Object.hasOwn(params, "summary");
+  if (!hasCursor && !hasPageSize && !hasSummary) return { tools: [...definitions] };
+  let cursor: ToolsListCursor | null = null;
+  if (hasCursor) {
+    cursor = decodeToolsListCursor(params.cursor);
+    if (!cursor) return null;
+  }
+  let pageSize = cursor?.pageSize ?? TOOLS_LIST_PAGE_SIZE;
+  if (hasPageSize) {
+    const size = params.pageSize;
+    if (typeof size !== "number" || !Number.isSafeInteger(size)
+      || size < 1 || size > TOOLS_LIST_MAX_PAGE_SIZE) return null;
+    pageSize = size;
+  }
+  let summary = cursor?.summary ?? false;
+  if (hasSummary) {
+    if (typeof params.summary !== "boolean") return null;
+    summary = params.summary;
+  }
+  // Summary without paging: the full catalog, slim entries when asked for,
+  // still one page. summary:false without paging is the current full list.
+  if (!hasCursor && !hasPageSize) {
+    return { tools: summary ? definitions.map(summarizeToolDefinition) : [...definitions] };
+  }
+  const offset = cursor?.offset ?? 0;
+  const page = definitions.slice(offset, offset + pageSize);
+  const projected = summary ? page.map(summarizeToolDefinition) : [...page];
+  const nextOffset = offset + page.length;
+  if (nextOffset >= definitions.length) return { tools: projected };
+  return {
+    tools: projected,
+    nextCursor: encodeToolsListCursor({ offset: nextOffset, summary, pageSize }),
+  };
 }
 
 const TOOL_SPEC_BY_NAME: ReadonlyMap<string, ToolSpec> = new Map(TOOLS.map(tool => [tool.name, tool] as const));
@@ -976,6 +1178,19 @@ const OWNER_GRANT_HINT_BY_ACTION = new Map<string, OwnerGrantHint>([
   ...[...PROJECT_CONTINUITY_ACTIONS].map((action) =>
     [action, { profile: "project-continuity", surface: PROJECT_GRANT_SURFACE }] as const),
   ["ordax.intelligence.respond", { profile: "ordax-intelligence-consult", surface: APP_INTELLIGENCE_GRANT_SURFACE }],
+  ["ordax.surface.status", { profile: "ordax-surface-read", surface: COMPUTER_GRANT_SURFACE }],
+  ["ordax.surface.open", { profile: "ordax-surface-control", surface: COMPUTER_GRANT_SURFACE }],
+  ["forge.app_read", { profile: "forge-app-read", surface: COMPUTER_GRANT_SURFACE }],
+  ["computer.terminal_exec", { profile: "device-native-terminal", surface: COMPUTER_GRANT_SURFACE }],
+  ...[
+    "computer.process_start",
+    "computer.process_status",
+    "computer.process_list",
+    "computer.process_logs",
+    "computer.process_write_stdin",
+    "computer.process_stop",
+  ].map((action) => [action, { profile: "device-native-process", surface: COMPUTER_GRANT_SURFACE }] as const),
+  ["computer.system_metrics", { profile: "device-system-metrics-read", surface: COMPUTER_GRANT_SURFACE }],
   ["usb.list", { profile: "usb-media-read", surface: COMPUTER_GRANT_SURFACE }],
   ["usb.inspect", { profile: "usb-media-read", surface: COMPUTER_GRANT_SURFACE }],
   ...[
@@ -1013,7 +1228,13 @@ const OWNER_GRANT_HINT_BY_ACTION = new Map<string, OwnerGrantHint>([
 function authorizationHintForAction(action: string): JsonObject | null {
   const hint = OWNER_GRANT_HINT_BY_ACTION.get(action);
   if (!hint) return null;
-  const computerAlternative = action.startsWith("computer.")
+  // full-computer-control is only a real alternative when the capability is
+  // actually in that profile. Dedicated-profile capabilities (usb-media-read,
+  // device-system-metrics-read) are never folded into it by inference, and
+  // their preflight rejects a full-computer-control group outright.
+  const inFullComputerControl = COMPUTER_DEVICE_ACTIONS.has(action)
+    || DEVICE_BLENDER_ACTIONS.has(action);
+  const computerAlternative = action.startsWith("computer.") && inFullComputerControl
     ? {
         alternative_owner_profile: "full-computer-control",
         alternative_profile_requires_local_full_access: true,
@@ -1159,8 +1380,55 @@ async function waitForAction(source: Request, requestId: string, timeoutMs: numb
       if (hint === "signalled") completionHintSeen = true;
     } catch { /* Advisory failure restores normal SQL-first recovery. */ }
   }
+  // Request-local poll authorization cache for this request_id. The enqueue
+  // in THIS incoming request already proved, via PostgreSQL, that this exact
+  // request_id belongs to this signed OAuth client and is queued; that fact
+  // is cached only for this waitForAction call (TTL = the caller's deadline,
+  // at most 20000 ms by the wire contract) and only to skip the one
+  // provably-redundant first SQL re-read of the state the enqueue just
+  // proved. It caches authorization, never a status: every projection
+  // returned below still comes from a fresh ordax_get_product_action_v1
+  // read, whose WHERE clause revalidates owner/client/request_id on every
+  // round, so a revoked grant is observed at most one poll interval late and
+  // a terminal state is never served from the cache. The cache is created
+  // only from the enqueue receipt in this same request — never from a
+  // request body, header or another request — and it never crosses an HTTP
+  // request boundary: no isolate/global token or permission cache exists, per
+  // product_auth.ts. A standalone status check (acceptedReceipt=false) has
+  // no enqueue proof in this request and must begin with SQL to authorize
+  // the ID, so it never uses the cache.
+  let pollAuthorization: {
+    requestId: string;
+    deviceId: string | undefined;
+    verifiedAtMs: number;
+    expiresAtMs: number;
+  } | null = acceptedReceipt && initiallyQueued
+    ? {
+        requestId,
+        deviceId: handlers.verifiedActionDeviceId,
+        verifiedAtMs: Date.now(),
+        expiresAtMs: deadline,
+      }
+    : null;
   const retryRead = boundedTransientActionStatusRetry(deadline);
   while (true) {
+    if (pollAuthorization && !completionHintSeen) {
+      // Consume the cache once: the enqueue just proved this request_id is
+      // queued, so re-reading it 0 ms later cannot return anything else.
+      // Start with the first poll delay instead of a redundant SQL read, then
+      // fall through to the fresh SQL read below — the caller still gets a
+      // projection read from PostgreSQL, never the cached queued state. If
+      // the deadline already passed during the hint wait, skip the sleep and
+      // read immediately so the caller still gets a fresh projection.
+      const remainingMs = Math.max(0, deadline - Date.now());
+      const expired = Date.now() >= pollAuthorization.expiresAtMs;
+      pollAuthorization = null;
+      if (!expired && remainingMs > 0) {
+        const delayMs = canonicalProductStatusPollDelayMs(remainingMs, pollRound);
+        pollRound++;
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+    }
     const statusResponse = await readActionStatusWithRecovery(source, requestId, handlers, retryRead, acceptedReceipt ? "worker_wait" : "client_wait");
     if (!statusResponse) return unreadable();
     if (!statusResponse.ok) {
@@ -1210,19 +1478,41 @@ function canonicalRetryValue(value: unknown): unknown {
 }
 
 /** Stable per signed OAuth client, independently verified session marker,
- * JSON-RPC call ID and exact tool call. Forge native markers are accepted
- * ONLY with the Product gateway's request-local Runtime-attested proof.
- * JSON-RPC permits sequential request ID reuse, so an ID
- * alone cannot distinguish a retry from a later, different tool invocation.
- * The tool name and canonical arguments participate only in this in-memory
- * digest; neither content nor marker is persisted or forwarded. PostgreSQL
- * remains responsible for ownership, current grants, payload conflicts and
- * replay, and this digest never grants authority. */
+ * JSON-RPC call ID and exact tool call. JSON-RPC permits sequential request
+ * ID reuse, so an ID alone cannot distinguish a retry from a later,
+ * different tool invocation. The tool name and canonical arguments
+ * participate only in this in-memory digest; neither content nor marker is
+ * persisted or forwarded. PostgreSQL remains responsible for ownership,
+ * current grants, payload conflicts and replay, and this digest never grants
+ * authority.
+ *
+ * REMOVED 2026-12-07 (owner order): the Forge Native namespace. A native
+ * value in _meta is now IGNORED entirely — it neither produces a digest
+ * nor denies one. The Forge Native client is a signed Product MCP OAuth
+ * client; its retry correlation is the standard MCP session id below,
+ * exactly like any other non-ChatGPT client. A forged native value used
+ * to fail closed; it is no longer a correlation input at all, so there is
+ * nothing left to forge.
+ *
+ * KEPT, WITH CUT DATE 2027-03-31: the "openai/session" ChatGPT
+ * per-conversation marker, as a retry-correlation input ONLY — never as
+ * admission (admission no longer reads it; see
+ * product_central_device_session.ts). It stays because the live Forge App
+ * adapter (forge_app_adapter.ts) calls this digest with no MCP session id
+ * and hard-requires a digest for writes: today the ChatGPT marker is the
+ * only correlation source that can produce one for the ChatGPT client, and
+ * the standard MCP session id path was built for non-OpenAI clients
+ * (mcp_http.ts initialize issues it "for non-OpenAI clients"). Removing
+ * this branch now would break all Forge App writes from ChatGPT with
+ * forge_app_retry_correlation_required. Migration before the cut date:
+ * (1) thread the Mcp-Session-Id header into the Forge adapter's digest
+ * call, (2) verify live that the ChatGPT client echoes the issued session
+ * id on subsequent tools/call requests, (3) delete this branch. If the
+ * live check fails, the cut moves only by explicit Owner decision. */
 export async function verifiedMcpRetryDigest(
   sessionPayload: JsonObject,
   requestId: string | number,
   params: unknown,
-  verifiedNativeClientId?: string,
   mcpSessionId?: string | null,
 ): Promise<string | null> {
   if (!params || typeof params !== "object" || Array.isArray(params)) return null;
@@ -1235,23 +1525,17 @@ export async function verifiedMcpRetryDigest(
   if ((metaValue !== undefined && !meta)
     || typeof name !== "string" || !name
     || !args || typeof args !== "object" || Array.isArray(args)) return null;
+  // The removed Forge native namespace is deliberately NOT read here: a
+  // native value is ignored, never a digest input and never a denial. Only
+  // the legacy ChatGPT marker below (cut 2027-03-31) and the standard MCP
+  // session id still correlate retries.
   const chatgpt = meta?.["openai/session"];
-  const native = meta?.["ordax/native-session"];
   const session = sessionPayload.session;
   const clientId = session && typeof session === "object" && !Array.isArray(session)
     ? (session as JsonObject).client_id : null;
   if (!isCanonicalUuid(clientId)) return null;
-  const verifiedNative = native !== undefined && chatgpt === undefined
-    && typeof native === "string" && /^[A-Za-z0-9_-]{43}$/.test(native)
-    && isCanonicalUuid(verifiedNativeClientId)
-    && verifiedNativeClientId.toLowerCase() === clientId.toLowerCase();
-  // Native and ChatGPT sessions are separate correlation namespaces. Never
-  // fall back to another marker when a native or ChatGPT marker is malformed.
-  if (native !== undefined && !verifiedNative) return null;
   let marker: string;
-  if (verifiedNative) {
-    marker = "forge-native-v1:" + native;
-  } else if (validChatGptSessionMarker(chatgpt)) {
+  if (validChatGptSessionMarker(chatgpt)) {
     marker = chatgpt;
   } else if (chatgpt !== undefined) {
     return null;
@@ -1280,7 +1564,7 @@ export async function verifiedMcpRetryDigest(
   return Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2, "0")).join("");
 }
 
-async function callTool(source: Request, name: string, args: JsonObject, handlers: OrdaxMcpHandlers, allowedTools: ReadonlySet<string> | undefined, retryDigest: string | null): Promise<JsonObject> {
+async function callTool(source: Request, name: string, args: JsonObject, handlers: OrdaxMcpHandlers, allowedTools: ReadonlySet<string> | undefined, retryDigest: string | null, catalog?: ResolvedMcpCatalog): Promise<JsonObject> {
   if (name === "ordax_session") {
     const response = await handlers.session(cloneWithAuth(source, new URL("/v3/product/session", source.url).toString(), "GET"));
     const payload = await bodyJson(response);
@@ -1294,8 +1578,12 @@ async function callTool(source: Request, name: string, args: JsonObject, handler
       ? session as JsonObject : null;
     const signedClientId = authenticated && identity?.client_kind === "product-mcp"
       && isCanonicalUuid(identity.client_id) ? identity.client_id.toLowerCase() : null;
-    // Derived from the same filtered catalog as tools/list, never a second inventory.
-    const toolNames = toolDefinitions(allowedTools).map((tool) => String(tool.name));
+    // The same merged catalog as tools/list, never a second inventory. The
+    // projection state is reported explicitly so a missing forge_* tool is
+    // attributable (not configured vs projected), never a silent exception.
+    const exposed = catalog ?? { definitions: toolDefinitions(allowedTools), projectedCount: 0, state: "not_configured" as const };
+    const toolNames = exposed.definitions.map((tool) => String(tool.name));
+    const forgeProjection = { state: exposed.state, tool_count: exposed.projectedCount };
     return textToolResult(
       authenticated
         ? {
@@ -1306,6 +1594,7 @@ async function callTool(source: Request, name: string, args: JsonObject, handler
             mcp_tool_surface_revision: await currentMcpToolSurfaceRevision(),
             mcp_tool_count: toolNames.length,
             mcp_tool_names: toolNames,
+            forge_tool_projection: forgeProjection,
             operational_protocol: ORDAX_MCP_OPERATIONAL_PROTOCOL,
           }
         : {
@@ -1314,6 +1603,7 @@ async function callTool(source: Request, name: string, args: JsonObject, handler
             error: "authentication_required",
             mcp_tool_surface_revision: await currentMcpToolSurfaceRevision(),
             mcp_tool_count: toolNames.length,
+            forge_tool_projection: forgeProjection,
           },
       !authenticated,
     );
@@ -1677,6 +1967,10 @@ export async function handleOrdaxMcp(
   handlers: OrdaxMcpHandlers,
   allowedTools?: ReadonlySet<string>,
   context?: { waitUntil(promise: Promise<unknown>): void },
+  /** Gateway-supplied Forge App projection. Absent for callers without a
+   * Forge projection (relay/lab); tools/list and ordax_session still agree
+   * because both read the same resolved catalog. */
+  resolveProjectedTools?: ResolveProjectedMcpTools,
 ): Promise<Response> {
   if (request.method === "GET") return new Response(null, { status: 405, headers: { allow: "POST" } });
   if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "GET, POST" } });
@@ -1728,19 +2022,39 @@ export async function handleOrdaxMcp(
     response.headers.set("Mcp-Protocol-Version", "2025-06-18");
     return response;
   }
-  if (method === "tools/list") return rpcResult(id, { tools: toolDefinitions(allowedTools) });
+  if (method === "tools/list") {
+    const catalog = await resolveExposedCatalog(id, allowedTools, resolveProjectedTools);
+    if (catalog instanceof Response) return catalog;
+    const params = message.params;
+    if (params !== undefined && (typeof params !== "object" || Array.isArray(params))) {
+      return rpcError(id, -32602, "Invalid params");
+    }
+    // Paginate the resolved catalog (Product + Forge projection), so both
+    // views stay identical: same definitions, same order, same cursor.
+    const page = listToolsPage(catalog.definitions, (params ?? {}) as JsonObject);
+    if (!page) return rpcError(id, -32602, "Invalid params");
+    return rpcResult(id, page);
+  }
   if (method === "tools/call") {
     if (!validMcpToolCallEnvelope(message)) return rpcError(id, -32602, "Invalid params");
     const params = message.params;
     const name = typeof params.name === "string" ? String(params.name) : "";
     const args = (params.arguments ?? {}) as JsonObject;
     if (!specFor(name) || (allowedTools && !allowedTools.has(name))) return rpcError(id, -32601, "Tool not found", { tool: name });
+    // Only the session tool reads the catalog. Other calls never pay for the
+    // Forge projection fetch and never fail on its unavailability.
+    let catalog: ResolvedMcpCatalog | undefined;
+    if (name === "ordax_session") {
+      const resolved = await resolveExposedCatalog(id, allowedTools, resolveProjectedTools);
+      if (resolved instanceof Response) return resolved;
+      catalog = resolved;
+    }
     try {
       const retryDigest = await verifiedMcpRetryDigest(
-        sessionPayload, id, params, handlers.verifiedNativeRetryClientId,
+        sessionPayload, id, params,
         request.headers.get("Mcp-Session-Id"),
       );
-      const result = await callTool(request, name, args, handlers, allowedTools, retryDigest);
+      const result = await callTool(request, name, args, handlers, allowedTools, retryDigest, catalog);
       if (result.isError !== true && result.structuredContent?.ok !== false && handlers.recordUsage) {
         // Shadow-only accounting records actual successful tools, never an
         // Owner-selection prompt (ok:false with isError:false). A slow write

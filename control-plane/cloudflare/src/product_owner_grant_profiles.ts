@@ -7,6 +7,7 @@ import {
   PROJECT_BROWSER_ACTIONS,
   PROJECT_BLENDER_ACTIONS,
   DEVICE_BLENDER_ACTIONS,
+  DEVICE_SYSTEM_METRICS_ACTIONS,
   PROJECT_ARTIFACT_ACTIONS,
   PROJECT_LOCAL_SERVICE_ACTIONS,
   PROJECT_CONTINUITY_ACTIONS,
@@ -65,6 +66,10 @@ export const OWNER_MCP_GRANT_PROFILES: Readonly<Record<string, OwnerGrantProfile
   "ordax-surface-control": profile("device", NATIVE_SURFACE_DEVICE_ACTIONS),
   "ordax-intelligence-consult": profile("device", NATIVE_INTELLIGENCE_DEVICE_ACTIONS),
   "usb-media-read": profile("device", USB_MEDIA_DEVICE_ACTIONS),
+  // Read-only CPU/RAM/disk metrics. Dedicated least-privilege profile, like
+  // usb-media-read: never folded into full-computer-control by inference.
+  // The Owner grants it explicitly; stored groups gain nothing automatically.
+  "device-system-metrics-read": profile("device", DEVICE_SYSTEM_METRICS_ACTIONS),
   "repository-catalog-read": profile("device", REPOSITORY_CATALOG_DEVICE_ACTIONS),
   "project-continuity": profile("project", PROJECT_CONTINUITY_ACTIONS),
   "forge-app-read": profile("device", ["forge.app_read"]),

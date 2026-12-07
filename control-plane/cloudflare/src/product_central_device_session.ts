@@ -1,7 +1,5 @@
 import { authenticateProductMcpClientRequest, type ProductAuthEnv, type VerifiedProductMcpClient } from "./product_auth.ts";
 import { scheduleProductDeviceWake } from "./product_device_wake.ts";
-import { resolveForgeMcpInstance } from "./forge_mcp_store.ts";
-import { validChatGptSessionMarker } from "./product_central_admission.ts";
 import {
   confirmCentralDeviceSession,
   openCentralDeviceSession,
@@ -15,11 +13,8 @@ import { MAX_MCP_REQUEST_BYTES, validMcpToolCallEnvelope } from "./mcp_http.ts";
 
 type Env = ProductAuthEnv & ProductPostgresEnv & {
   // Rollout must be explicitly approved. Missing config fails closed.
-  FORGE_NATIVE_DELEGATION_ENABLED?: string;
   PRODUCT_GENERIC_MCP_SESSION_ENABLED?: string;
 };
-type Json = Record<string, unknown>;
-
 export const PRODUCT_DEVICE_CENTRAL_SESSION_PATH = "/v3/product/device/central-session";
 const TOKEN = /^[\x21-\x7e]{32,512}$/;
 
@@ -40,23 +35,38 @@ async function sha256(value: string): Promise<string> {
  * PostgreSQL challenge + Runtime confirmation + per-action grants are always
  * required, for every client alike.
  *
- * Session admission is vendor-neutral: ANY signed OAuth Product MCP client
- * (clientKind "product-mcp") may open a Central session. The marker is
- * derived only from that client's own signed OAuth claims (its client_id)
- * — no vendor namespace, provider name, or per-AI special case is involved,
- * and no client can present another client's marker. Two legacy correlation
- * namespaces keep working for the clients that already own them:
- * "openai/session" (ChatGPT conversation marker) and "ordax/native-session"
- * (Forge Native, which additionally requires a bound Forge instance and
- * explicit rollout). They are compatibility paths, not the only paths.
+ * Session admission is vendor-neutral and has exactly ONE path: ANY signed
+ * OAuth Product MCP client (clientKind "product-mcp") is admitted on its own
+ * signed OAuth identity alone. The marker is derived only from that client's
+ * own signed OAuth claims (its client_id) — no vendor namespace, provider
+ * name, or per-AI special case is involved, and no client can present
+ * another client's marker. No _meta at all is required.
  *
- * Forge Native uses the SAME canonical session/queue/receipt pipeline, but a
- * distinct, app-owned correlation namespace; it must not forge openai/session
- * or create an alternate device executor. Explicit rollout and existing
- * PostgreSQL Forge OAuth consent/instance are required before a challenge.
+ * REMOVED 2026-12-07 (owner order; PR #467's compatibility decision
+ * superseded): the two legacy correlation namespaces — the ChatGPT
+ * conversation marker and the Forge Native nonce (which additionally
+ * required a bound Forge instance and its own rollout flag). Both consumers are
+ * signed Product MCP OAuth clients, so the generic path admits them
+ * unchanged — the ChatGPT client keeps working with no marker, and the
+ * Forge Native client (offline at removal time, host stuck at
+ * store_create_started) is admitted the same way when it returns, with no
+ * nonce and no instance binding required for admission. Any legacy
+ * vendor-namespace value a client still sends is IGNORED here: it neither
+ * admits nor denies, and it never reaches the session store. The
+ * per-conversation sessions those markers used to open
+ * are superseded by one per-client session; device binding and Owner
+ * selection were already keyed per (owner, client_id), so no Owner action
+ * is needed beyond the normal first challenge under the new marker.
+ *
+ * One vendor-specific correlation remains, deliberately, in
+ * verifiedMcpRetryDigest (mcp_http.ts): the ChatGPT per-conversation marker
+ * is still accepted there as a retry-correlation input until 2027-03-31,
+ * because Forge App writes from the ChatGPT client hard-require a digest
+ * and no verified standard-MCP-session-id correlation exists for that
+ * client yet. See the dated cut note there. Admission itself no longer
+ * reads any vendor namespace.
  */
 type VerifiedClientProof = Extract<VerifiedProductMcpClient, { ok: true }>;
-type NativeClientAuthorization = typeof resolveForgeMcpInstance;
 type CentralMarkerContext = Readonly<{
   marker: string | null;
   verifiedClientProof: VerifiedClientProof | null;
@@ -66,64 +76,23 @@ type CentralMarkerContext = Readonly<{
  * call. Nothing survives the request or substitutes for the fresh SQL check. */
 async function centralSessionContext(
   request: Request, env?: Env,
-  authorizeNativeClient: NativeClientAuthorization = resolveForgeMcpInstance,
   authenticateMcp: typeof authenticateProductMcpClientRequest = authenticateProductMcpClientRequest,
 ): Promise<CentralMarkerContext> {
   const denied = { marker: null, verifiedClientProof: null } as const;
   const body = await readBoundedJsonObject(request.clone(), MAX_MCP_REQUEST_BYTES);
   if (!validMcpToolCallEnvelope(body)) return denied;
-  const meta = body.params._meta;
-  const metaObject = meta && typeof meta === "object" && !Array.isArray(meta)
-    ? (meta as Json) : null;
-  const native = metaObject?.["ordax/native-session"];
-  const chatgpt = metaObject?.["openai/session"];
-  // No ambiguous identity namespaces or shadow fallback.
-  if (native !== undefined) {
-    if (chatgpt !== undefined || !env
-      || env.FORGE_NATIVE_DELEGATION_ENABLED !== "enabled"
-      || typeof native !== "string"
-      || !/^[A-Za-z0-9_-]{43}$/.test(native)) return denied;
-    const identity = await authenticateMcp(request.clone(), env);
-    if (!identity.ok) return denied;
-    // Reuse the EXACT PostgreSQL Forge consent/instance authority already
-    // serving the Forge gateway. No Worker-pinned OAuth ID or second grant.
-    // The idempotent Forge-instance binding NEVER selects a device or grants
-    // computer execution; the Runtime attestation and grants remain mandatory.
-    let forge;
-    try {
-      forge = await authorizeNativeClient(env, {
-        ownerUserId: identity.ownerUserId, clientId: identity.clientId,
-      });
-    } catch { return denied; }
-    if (forge?.ok !== true || !isCanonicalUuid(forge.instance_id))
-      return denied;
-    // Domain-separate the SQL hash from ChatGPT conversation correlations.
-    // The nonce is generated only by the native Forge Core and never shown in
-    // a tool result, App renderer, device selection or URL.
-    return { marker: "forge-native-v1:" + native, verifiedClientProof: identity };
-  }
-  if (chatgpt !== undefined) {
-    return {
-      marker: validChatGptSessionMarker(chatgpt) ? chatgpt : null,
-      verifiedClientProof: null,
-    };
-  }
-  // Generic Product MCP admission (any AI, no vendor namespace): a client
-  // that presents neither legacy marker is admitted on its own signed OAuth
-  // identity alone. The marker is derived ONLY from the verified token
-  // claims (client_id) — the client sends nothing vendor-specific, and no
-  // _meta at all is required. This is correlation ONLY: the same PostgreSQL
-  // session store, Owner central selection, Runtime confirmation and
-  // per-action grants still apply, exactly as for the legacy namespaces.
+  // Generic Product MCP admission (any AI, no vendor namespace): admission
+  // is decided ONLY by the signed OAuth identity. Any _meta a client sends
+  // — including any removed legacy vendor namespace — is ignored: it is not
+  // read, not validated and not hashed.
+  // This is correlation ONLY: the same PostgreSQL session store, Owner
+  // central selection, Runtime confirmation and per-action grants still
+  // apply, exactly as for the removed legacy namespaces.
   // Per-client marker is intended: device binding and Owner selection are
   // keyed per (owner, client_id) in the session store, so every session of
   // the same client shares one Central session. A per-conversation marker
-  // (like the legacy conversation marker's) would split one client's device
-  // binding into many sessions with no consumer for them.
-  // The two legacy namespaces are live contracts with live consumers
-  // (the public MCP entry; the native app), not obsolete fallbacks being
-  // replaced — they stay, with no cut date in this change. Removing either
-  // one needs its own Owner decision and migration.
+  // would split one client's device binding into many sessions with no
+  // consumer for them.
   // Rollout is explicitly flag-gated; missing config fails closed. A client
   // without a signed OAuth token, or whose clientKind is not "product-mcp",
   // is denied here, before any session is opened.
@@ -135,9 +104,8 @@ async function centralSessionContext(
 
 export async function centralSessionMarker(
   request: Request, env?: Env,
-  deps: { authorizeNativeClient?: NativeClientAuthorization } = {},
 ): Promise<string | null> {
-  return (await centralSessionContext(request, env, deps.authorizeNativeClient)).marker;
+  return (await centralSessionContext(request, env)).marker;
 }
 
 export async function openCentralSessionFromMcp(
@@ -145,17 +113,16 @@ export async function openCentralSessionFromMcp(
   env: Env,
   deps: {
     open?: typeof openCentralDeviceSession;
-    authorizeNativeClient?: NativeClientAuthorization;
     authenticate?: typeof authenticateProductMcpClientRequest;
     signalWake?: typeof scheduleProductDeviceWake;
     scheduleWake?: (wake: Promise<void>) => void;
   } = {},
 ): Promise<Response> {
   const authenticate = deps.authenticate ?? authenticateProductMcpClientRequest;
-  const context = await centralSessionContext(request, env, deps.authorizeNativeClient, authenticate);
+  const context = await centralSessionContext(request, env, authenticate);
   if (!context.marker) return json({ ok: false, error: "central_session_marker_required" }, 409);
   // centralSessionContext already verified this exact signed OAuth client
-  // (Forge Native nonce, or the generic Product MCP identity); do not verify
+  // (the generic Product MCP identity); do not verify
   // the same JWT twice in one request.
   const identity = context.verifiedClientProof ?? await authenticate(request, env);
   if (!identity.ok) return json({ ok: false, error: identity.error }, identity.status);
@@ -198,12 +165,11 @@ export async function resolveCentralSessionFromMcp(
   env: Env,
   deps: {
     resolve?: typeof resolveCentralDeviceSession;
-    authorizeNativeClient?: NativeClientAuthorization;
     authenticate?: typeof authenticateProductMcpClientRequest;
   } = {},
 ) {
   const authenticate = deps.authenticate ?? authenticateProductMcpClientRequest;
-  const context = await centralSessionContext(request, env, deps.authorizeNativeClient, authenticate);
+  const context = await centralSessionContext(request, env, authenticate);
   if (!context.marker) return { ok: false as const, error: "central_session_marker_required" };
   const identity = context.verifiedClientProof ?? await authenticate(request, env);
   if (!identity.ok) return { ok: false as const, error: identity.error };
@@ -214,7 +180,14 @@ export async function resolveCentralSessionFromMcp(
       sessionSha256: await sha256(context.marker),
     });
     if (result.ok !== true || !isCanonicalUuid(result.device_id)) {
-      return { ok: false as const, error: result.error ?? "central_session_unbound" };
+      // A failed resolve never grants anything, but when the backend names
+      // the waiting Owner ticket, carry its challenge_id so the tool error
+      // can show it to the Owner for confirmation. The resolve RPC today
+      // only reports unbound/revoked, so this is a forward-compatible
+      // passthrough, not a new authority.
+      return { ok: false as const, error: result.error ?? "central_session_unbound",
+        ...(isCanonicalUuid(result.challenge_id) ? { challenge_id: result.challenge_id } : {}),
+      };
     }
     return {
       ok: true as const,

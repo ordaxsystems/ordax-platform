@@ -107,7 +107,10 @@ test("repository catalog denies ungranted targets and untyped arguments", async 
   const wrongDevice = await handler(request("66666666-6666-4666-8666-666666666666"));
   assert.equal(wrongDevice.status, 403);
   assert.deepEqual(await wrongDevice.json(), {
-    ok: false, error: "product_grant_not_resolved", action_dispatched: false,
+    ok: false, error: "product_grant_not_resolved",
+    required_profile: "repository-catalog-read",
+    owner_action: "authorize_in_ordax_owner_permissions",
+    action_dispatched: false,
   });
 
   const extra = await handler(request(DEVICE, { query: "no" }));
