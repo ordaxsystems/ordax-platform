@@ -26,7 +26,10 @@ class McpSpeedContractTests(unittest.TestCase):
 
     def test_tools_list_uses_list_tools_page(self):
         handler = _function(self.ts, 'if (method === "tools/list")')
-        self.assertIn("listToolsPage(toolDefinitions(allowedTools)", handler)
+        # Pagination runs over the resolved catalog (Product + Forge
+        # projection), so both catalog views stay identical.
+        self.assertIn("resolveExposedCatalog(id, allowedTools, resolveProjectedTools)", handler)
+        self.assertIn("listToolsPage(catalog.definitions", handler)
         self.assertIn("Invalid params", handler)
 
     def test_no_cursor_no_summary_returns_current_full_catalog(self):
