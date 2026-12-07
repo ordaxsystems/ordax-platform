@@ -35,6 +35,14 @@ CENTRAL_OWNER_SELECTION_ENABLED = "enabled"
 # PostgreSQL verifies OAuth consent and Forge instance; no client ID, device,
 # grant or execution shortcut is configured in this Worker.
 FORGE_NATIVE_DELEGATION_ENABLED = "enabled"
+# Generic Product MCP session admission (any signed OAuth Product MCP client,
+# any AI — no vendor namespace, no per-provider special case). The marker is
+# derived only from the client's own signed OAuth client_id; the same
+# PostgreSQL session store, Owner central selection, Runtime confirmation and
+# per-action grants apply as for the legacy namespaces. Rollback: remove this
+# entry and redeploy this SAME Worker. Enabling is an explicit Owner rollout
+# decision.
+PRODUCT_GENERIC_MCP_SESSION_ENABLED = "enabled"
 PRODUCT_AUTH_JWKS_URL = "https://jhfphsjptrpmtnzkpwud.supabase.co/auth/v1/.well-known/jwks.json"
 # Advisory push only: PostgreSQL remains the canonical queue/lease authority.
 PRODUCT_DEVICE_WAKE_ENABLED = "enabled"
