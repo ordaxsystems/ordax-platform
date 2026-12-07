@@ -61,14 +61,16 @@ const DEFINED_NOT_DIRECT = [
 ].sort();
 
 test("catalog inventory has one canonical name per action (no aliases)", () => {
-  assert.equal(TOOLS.size, 110);
+  // 112 = 110 base + computer_text_read_batch + computer_system_metrics
+  // (integration front: both dispatch distinct actions, both direct).
+  assert.equal(TOOLS.size, 112);
   const byAction = new Map<string, string>();
   for (const [name, action] of TOOLS) {
     if (action === null) continue;
     assert.ok(!byAction.has(action), `action ${action} has two names: ${byAction.get(action)} and ${name}`);
     byAction.set(action, name);
   }
-  assert.equal(byAction.size, 105);
+  assert.equal(byAction.size, 107);
   // Hub-local tools carry no dispatched action.
   assert.deepEqual(
     [...TOOLS].filter(([, action]) => action === null).map(([name]) => name).sort(),
@@ -97,7 +99,8 @@ test("catalog inventory has one canonical name per action (no aliases)", () => {
 });
 
 test("direct surface is a subset of the inventory; defined-but-not-exposed set is exact", () => {
-  assert.equal(PRODUCT_MCP_DIRECT_TOOLS.size, 86);
+  // 88 = 86 base + the two new direct tools from the integration front.
+  assert.equal(PRODUCT_MCP_DIRECT_TOOLS.size, 88);
   for (const name of PRODUCT_MCP_DIRECT_TOOLS) {
     assert.ok(TOOLS.has(name), `direct tool ${name} has no definition in TOOLS`);
   }
