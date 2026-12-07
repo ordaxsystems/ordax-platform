@@ -189,6 +189,19 @@ test("attested device argument allowlist covers observation, interactive and pro
   assert.equal(validAttestedDeviceActionArguments("computer.windows", { max_items: 100 }), true);
   assert.equal(validAttestedDeviceActionArguments("computer.processes", { query: "node", max_items: 50 }), true);
   assert.equal(validAttestedDeviceActionArguments("computer.screenshot", { mode: "desktop" }), true);
+  assert.equal(validAttestedDeviceActionArguments("computer.screenshot", { mode: "window", handle: "0x5F01DC" }), true);
+  assert.equal(validAttestedDeviceActionArguments("computer.screenshot", {
+    mode: "window", handle: "0x5F01DC", expected_pid: 15172, include_preview: true,
+  }), true);
+  // Shape-only at the gateway: mode "window" without a handle still passes
+  // validation; the Runtime rejects it with window_handle_required.
+  assert.equal(validAttestedDeviceActionArguments("computer.screenshot", { mode: "window" }), true);
+  assert.equal(validAttestedDeviceActionArguments("computer.screenshot", { mode: "window", handle: "1234" }), false);
+  assert.equal(validAttestedDeviceActionArguments("computer.screenshot", { mode: "window", handle: "0xZZZ" }), false);
+  assert.equal(validAttestedDeviceActionArguments("computer.screenshot", { mode: "window", handle: "0x5F01DC", expected_pid: 0 }), false);
+  assert.equal(validAttestedDeviceActionArguments("computer.screenshot", { mode: "window", handle: "0x5F01DC", expected_pid: 4_294_967_296 }), false);
+  assert.equal(validAttestedDeviceActionArguments("computer.screenshot", { mode: "fullscreen" }), false);
+  assert.equal(validAttestedDeviceActionArguments("computer.screenshot", { mode: "window", handle: "0x5F01DC", extra: 1 }), false);
   assert.equal(validAttestedDeviceActionArguments("computer.focus_window", { handle: "0x1234" }), true);
   assert.equal(validAttestedDeviceActionArguments("computer.click", { x: 20, y: 30, button: "left", clicks: 2 }), true);
   assert.equal(validAttestedDeviceActionArguments("computer.mouse_move", { x: -10, y: 40, duration_ms: 250 }), true);
