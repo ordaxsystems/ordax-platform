@@ -16,6 +16,7 @@ import { MAX_MCP_REQUEST_BYTES, validMcpToolCallEnvelope } from "./mcp_http.ts";
 type Env = ProductAuthEnv & ProductPostgresEnv & {
   // Rollout must be explicitly approved. Missing config fails closed.
   FORGE_NATIVE_DELEGATION_ENABLED?: string;
+  PRODUCT_GENERIC_MCP_SESSION_ENABLED?: string;
 };
 type Json = Record<string, unknown>;
 
@@ -37,34 +38,45 @@ async function sha256(value: string): Promise<string> {
 /**
  * A correlation marker NEVER grants authority. Product OAuth + a fresh
  * PostgreSQL challenge + Runtime confirmation + per-action grants are always
- * required. The existing ChatGPT marker retains its original behavior.
+ * required, for every client alike.
+ *
+ * Session admission is vendor-neutral: ANY signed OAuth Product MCP client
+ * (clientKind "product-mcp") may open a Central session. The marker is
+ * derived only from that client's own signed OAuth claims (its client_id)
+ * — no vendor namespace, provider name, or per-AI special case is involved,
+ * and no client can present another client's marker. Two legacy correlation
+ * namespaces keep working for the clients that already own them:
+ * "openai/session" (ChatGPT conversation marker) and "ordax/native-session"
+ * (Forge Native, which additionally requires a bound Forge instance and
+ * explicit rollout). They are compatibility paths, not the only paths.
  *
  * Forge Native uses the SAME canonical session/queue/receipt pipeline, but a
  * distinct, app-owned correlation namespace; it must not forge openai/session
  * or create an alternate device executor. Explicit rollout and existing
  * PostgreSQL Forge OAuth consent/instance are required before a challenge.
  */
-type NativeClientProof = Extract<VerifiedProductMcpClient, { ok: true }>;
+type VerifiedClientProof = Extract<VerifiedProductMcpClient, { ok: true }>;
 type NativeClientAuthorization = typeof resolveForgeMcpInstance;
 type CentralMarkerContext = Readonly<{
   marker: string | null;
-  nativeClientProof: NativeClientProof | null;
+  verifiedClientProof: VerifiedClientProof | null;
 }>;
 
-/** A verified native identity is reusable only in this request's open/resolve
+/** A verified client identity is reusable only in this request's open/resolve
  * call. Nothing survives the request or substitutes for the fresh SQL check. */
 async function centralSessionContext(
   request: Request, env?: Env,
   authorizeNativeClient: NativeClientAuthorization = resolveForgeMcpInstance,
   authenticateMcp: typeof authenticateProductMcpClientRequest = authenticateProductMcpClientRequest,
 ): Promise<CentralMarkerContext> {
-  const denied = { marker: null, nativeClientProof: null } as const;
+  const denied = { marker: null, verifiedClientProof: null } as const;
   const body = await readBoundedJsonObject(request.clone(), MAX_MCP_REQUEST_BYTES);
   if (!validMcpToolCallEnvelope(body)) return denied;
   const meta = body.params._meta;
-  if (!meta || typeof meta !== "object" || Array.isArray(meta)) return denied;
-  const native = (meta as Json)["ordax/native-session"];
-  const chatgpt = (meta as Json)["openai/session"];
+  const metaObject = meta && typeof meta === "object" && !Array.isArray(meta)
+    ? (meta as Json) : null;
+  const native = metaObject?.["ordax/native-session"];
+  const chatgpt = metaObject?.["openai/session"];
   // No ambiguous identity namespaces or shadow fallback.
   if (native !== undefined) {
     if (chatgpt !== undefined || !env
@@ -88,12 +100,28 @@ async function centralSessionContext(
     // Domain-separate the SQL hash from ChatGPT conversation correlations.
     // The nonce is generated only by the native Forge Core and never shown in
     // a tool result, App renderer, device selection or URL.
-    return { marker: "forge-native-v1:" + native, nativeClientProof: identity };
+    return { marker: "forge-native-v1:" + native, verifiedClientProof: identity };
   }
-  return {
-    marker: validChatGptSessionMarker(chatgpt) ? chatgpt : null,
-    nativeClientProof: null,
-  };
+  if (chatgpt !== undefined) {
+    return {
+      marker: validChatGptSessionMarker(chatgpt) ? chatgpt : null,
+      verifiedClientProof: null,
+    };
+  }
+  // Generic Product MCP admission (any AI, no vendor namespace): a client
+  // that presents neither legacy marker is admitted on its own signed OAuth
+  // identity alone. The marker is derived ONLY from the verified token
+  // claims (client_id) — the client sends nothing vendor-specific, and no
+  // _meta at all is required. This is correlation ONLY: the same PostgreSQL
+  // session store, Owner central selection, Runtime confirmation and
+  // per-action grants still apply, exactly as for the legacy namespaces.
+  // Rollout is explicitly flag-gated; missing config fails closed. A client
+  // without a signed OAuth token, or whose clientKind is not "product-mcp",
+  // is denied here, before any session is opened.
+  if (!env || env.PRODUCT_GENERIC_MCP_SESSION_ENABLED !== "enabled") return denied;
+  const identity = await authenticateMcp(request.clone(), env);
+  if (!identity.ok || identity.clientKind !== "product-mcp") return denied;
+  return { marker: "product-mcp-v1:" + identity.clientId, verifiedClientProof: identity };
 }
 
 export async function centralSessionMarker(
@@ -117,9 +145,10 @@ export async function openCentralSessionFromMcp(
   const authenticate = deps.authenticate ?? authenticateProductMcpClientRequest;
   const context = await centralSessionContext(request, env, deps.authorizeNativeClient, authenticate);
   if (!context.marker) return json({ ok: false, error: "central_session_marker_required" }, 409);
-  // Forge Native already checked this exact signed OAuth client while
-  // validating its nonce; do not verify the same JWT twice in one request.
-  const identity = context.nativeClientProof ?? await authenticate(request, env);
+  // centralSessionContext already verified this exact signed OAuth client
+  // (Forge Native nonce, or the generic Product MCP identity); do not verify
+  // the same JWT twice in one request.
+  const identity = context.verifiedClientProof ?? await authenticate(request, env);
   if (!identity.ok) return json({ ok: false, error: identity.error }, identity.status);
   try {
     const result = await (deps.open ?? openCentralDeviceSession)(env, {
@@ -167,7 +196,7 @@ export async function resolveCentralSessionFromMcp(
   const authenticate = deps.authenticate ?? authenticateProductMcpClientRequest;
   const context = await centralSessionContext(request, env, deps.authorizeNativeClient, authenticate);
   if (!context.marker) return { ok: false as const, error: "central_session_marker_required" };
-  const identity = context.nativeClientProof ?? await authenticate(request, env);
+  const identity = context.verifiedClientProof ?? await authenticate(request, env);
   if (!identity.ok) return { ok: false as const, error: identity.error };
   try {
     const result = await (deps.resolve ?? resolveCentralDeviceSession)(env, {

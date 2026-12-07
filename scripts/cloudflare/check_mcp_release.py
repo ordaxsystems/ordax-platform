@@ -254,6 +254,13 @@ def validate(foundation:dict,config:dict)->bool:
     # in Worker vars, selects a device or grants computer execution.
     if vars.get("FORGE_NATIVE_DELEGATION_ENABLED") != "enabled":
         raise McpReleaseError("forge_native_rollout_flag_invalid")
+    # Generic Product MCP session admission is vendor-neutral: it admits any
+    # signed OAuth Product MCP client on its own client_id claims. It never
+    # pins an OAuth client ID in Worker vars, selects a device or grants
+    # computer execution; grants, Owner selection and Runtime confirmation
+    # still apply per client.
+    if vars.get("PRODUCT_GENERIC_MCP_SESSION_ENABLED") != "enabled":
+        raise McpReleaseError("generic_mcp_session_rollout_flag_invalid")
     if vars != {
         "PRODUCT_AUTH_ISSUER":issuer,
         "PRODUCT_AUTH_AUDIENCE":"authenticated",
@@ -264,6 +271,7 @@ def validate(foundation:dict,config:dict)->bool:
         "CENTRAL_OWNER_SELECTION_ENABLED":"enabled",
         "PRODUCT_DEVICE_WAKE_ENABLED":"enabled",
         "FORGE_NATIVE_DELEGATION_ENABLED":"enabled",
+        "PRODUCT_GENERIC_MCP_SESSION_ENABLED":"enabled",
     }:
         raise McpReleaseError("mcp_auth_vars_not_canonical")
     hyperdrive=foundation.get("live_evidence",{}).get("hyperdrive",{})

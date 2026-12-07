@@ -87,7 +87,9 @@ type Env = ProductAuthEnv & ProductPostgresEnv & ForgeSupabaseRpcEnv & {
   FORGE_NATIVE_DELEGATION_ENABLED?: string;
 };
 
-// ChatGPT keeps the only public MCP identity on mcp.ordax.com.br. The
+// Any signed OAuth Product MCP client is a public MCP identity on
+// mcp.ordax.com.br — admission is vendor-neutral, not tied to ChatGPT, Forge
+// or any other AI. The
 // workers.dev hostname is a separate, path-restricted network ingress for the
 // installed OrdaX MCP Runtime when the branded custom domain is unreachable
 // from a device network. It reuses the same Worker, OAuth checks, PostgreSQL

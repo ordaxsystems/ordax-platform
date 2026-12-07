@@ -129,6 +129,16 @@ class McpReleaseContract(unittest.TestCase):
             with self.subTest(forge_native_gate=invalid):
                 with self.assertRaisesRegex(McpReleaseError,"forge_native_rollout_flag_invalid"):
                     validate(self.foundation,c)
+        self.assertEqual(self.config["vars"]["PRODUCT_GENERIC_MCP_SESSION_ENABLED"],"enabled")
+        for invalid in (None,"disabled","true",""):
+            c=copy.deepcopy(self.config)
+            if invalid is None:
+                c["vars"].pop("PRODUCT_GENERIC_MCP_SESSION_ENABLED")
+            else:
+                c["vars"]["PRODUCT_GENERIC_MCP_SESSION_ENABLED"]=invalid
+            with self.subTest(generic_mcp_session_gate=invalid):
+                with self.assertRaisesRegex(McpReleaseError,"generic_mcp_session_rollout_flag_invalid"):
+                    validate(self.foundation,c)
         self.assertFalse(validate(self.foundation,self.config))
         for bad in (None, "", "not-a-uuid", "a"*512):
             c=copy.deepcopy(self.config)
