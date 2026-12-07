@@ -658,6 +658,17 @@ export function sanitizeTargets(payload: JsonObject): JsonObject {
       : [...new Set(grantGroups.flatMap(group => group.capabilities
           .map(item => item.capability)))].filter(name =>
             name !== "product.target.read" && !runtimeCapabilities.includes(name)).sort();
+    // Runtime identity from the device heartbeat already stored in
+    // ordax_device_presence: display metadata only, never authority.
+    // Values outside the presence contract stay null instead of leaking
+    // an unvalidated string.
+    const runtimeKind = typeof target.runtime_kind === "string"
+      && ["ordax-os", "desktop-agent", "mobile-client", "other"]
+        .includes(target.runtime_kind) ? target.runtime_kind : null;
+    const agentVersion = typeof target.agent_version === "string"
+      && target.agent_version.length >= 1 && target.agent_version.length <= 80
+      && target.agent_version.trim() === target.agent_version
+      ? boundedText(target.agent_version, 80) : null;
     const name = boundedText(target.device_name) ?? "ORDAX device";
     return [{
       device_id: typeof target.device_id === "string" ? target.device_id : "",
@@ -667,6 +678,8 @@ export function sanitizeTargets(payload: JsonObject): JsonObject {
       last_seen_at: timestamp(target.last_seen_at),
       device_kind: boundedText(target.device_kind),
       channel: boundedText(target.channel),
+      runtime_kind: runtimeKind,
+      agent_version: agentVersion,
       link_id: typeof target.link_id === "string" ? target.link_id : null,
       grant_groups: grantGroups,
       runtime_capabilities: runtimeCapabilities,

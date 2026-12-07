@@ -349,3 +349,52 @@ test("device-reported Runtime manifest distinguishes grants from executable acti
   assert.equal(target.runtime_capability_diagnostic.availability_is_not_authorization, true);
   assert.equal(result.client_device_routing.dispatch_authorized, false);
 });
+
+test("heartbeat runtime identity distinguishes targets and invalid identity stays null", async () => {
+  const result = (await listTargets([
+    {
+      device_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      device_name: "DevAgent",
+      device_kind: "desktop",
+      online: true,
+      runtime_kind: "desktop-agent",
+      agent_version: "1.31.0",
+      grant_groups: [],
+    },
+    {
+      device_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      device_name: "OrdaX Desktop",
+      device_kind: "desktop",
+      online: true,
+      runtime_kind: "ordax-os",
+      grant_groups: [],
+    },
+    {
+      device_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      device_name: "Rogue",
+      device_kind: "desktop",
+      online: true,
+      runtime_kind: "studio-x",
+      agent_version: "  ",
+      grant_groups: [],
+    },
+    {
+      device_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+      device_name: "Control",
+      device_kind: "desktop",
+      online: true,
+      runtime_kind: "desktop-agent",
+      agent_version: "1.0\u0001",
+      grant_groups: [],
+    },
+  ])).body.result.structuredContent;
+  const targets = result.targets;
+  assert.equal(targets[0].runtime_kind, "desktop-agent");
+  assert.equal(targets[0].agent_version, "1.31.0");
+  assert.equal(targets[1].runtime_kind, "ordax-os");
+  assert.equal(targets[1].agent_version, null);
+  assert.equal(targets[2].runtime_kind, null);
+  assert.equal(targets[2].agent_version, null);
+  assert.equal(targets[3].runtime_kind, "desktop-agent");
+  assert.equal(targets[3].agent_version, null);
+});
