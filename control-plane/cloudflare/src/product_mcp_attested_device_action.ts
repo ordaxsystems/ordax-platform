@@ -212,9 +212,15 @@ export function validAttestedDeviceActionArguments(action: string, value: unknow
       && (value.max_items === undefined || boundedInteger(value.max_items, 1, 1000));
   }
   if (action === "computer.screenshot") {
-    return keysOnly(value, ["mode", "include_preview"])
-      && (value.mode === undefined || value.mode === "desktop" || value.mode === "active_window")
-      && (value.include_preview === undefined || typeof value.include_preview === "boolean");
+    // Shape only: the Runtime owns the semantic rule that mode "window"
+    // requires a handle (window_handle_required) and decides minimized
+    // behaviour (window_minimized_not_capturable). The gateway must not
+    // enforce a second copy of that rule.
+    return keysOnly(value, ["mode", "include_preview", "handle", "expected_pid"])
+      && (value.mode === undefined || value.mode === "desktop" || value.mode === "active_window" || value.mode === "window")
+      && (value.include_preview === undefined || typeof value.include_preview === "boolean")
+      && (value.handle === undefined || (typeof value.handle === "string" && /^0x[0-9a-fA-F]{1,16}$/.test(value.handle)))
+      && (value.expected_pid === undefined || boundedInteger(value.expected_pid, 1, 4_294_967_295));
   }
   if (action === "computer.clipboard_read") {
     return keysOnly(value, ["max_bytes"])
