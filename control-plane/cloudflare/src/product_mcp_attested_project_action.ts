@@ -2,7 +2,7 @@ import { runtimeCapabilityAvailability } from "./product_runtime_capability_avai
 /**
  * Attested Product-MCP -> canonical native terminal/process enqueue boundary.
  *
- * This is intentionally separate from computer control. The ChatGPT model may
+ * This is intentionally separate from computer control. The model may
  * name a repository, but repository/project identity is resolved again by the
  * canonical PostgreSQL authority. Runtime receives a hidden project-scope
  * attestation and rebinds the local project by canonical Git origin, so a model

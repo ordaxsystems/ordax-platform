@@ -20,17 +20,13 @@ export interface OrdaxMcpHandlers {
   session: Handler;
   targets: Handler;
   /** Internal retry correlation is computed from the authenticated OAuth
-   * client and verified OpenAI/native or standard MCP session marker; never
+   * client and a verified session marker; never
    * supplied by the model as an action argument. */
   createAction: (request: Request, retryDigest?: string | null) => Promise<Response>;
   getAction: StatusHandler;
   /** Request-local device selected by the attested PostgreSQL session, never by
    * MCP action arguments. Used only for an advisory pre-read completion wait. */
   verifiedActionDeviceId?: string;
-  /** Set ONLY by the Product gateway after the Forge native correlation has
-   * passed signed OAuth, the enabled rollout and a fresh Runtime-confirmed
-   * PostgreSQL session resolve. It never comes from JSON-RPC arguments. */
-  verifiedNativeRetryClientId?: string;
   /** Advisory wait after canonical authorization; never returns a receipt. */
   waitForCompletion?: (deviceId: string, requestId: string, remainingMs: number) => Promise<"signalled" | "timeout" | "unavailable">;
   listRecentActions?: (input: { deviceId: string; pendingOnly: boolean; limit: number }) => Promise<Response>;
@@ -118,13 +114,13 @@ export const ORDAX_MCP_OPERATIONAL_PROTOCOL = Object.freeze({
     Object.freeze({ id: "completion", text: "Do not report completed from a child checkpoint alone. Require the original action receipt terminal, the same process terminal with exit code 0, a final checkpoint matching the mission step manifest, and independent owner readback/tests for every completion criterion. Keep verification_required until those checks pass; report concrete evidence and any remaining blocker." }),
     Object.freeze({ id: "handoff", text: "Record durable progress and real blockers in the existing project continuity or handoff, not a new memory store. Keep facts, proposals and verified effects distinct. Continue through available steps in the current interaction; do not promise unexecuted work." }),
     Object.freeze({ id: "continuous_evolution", text: "Continuous improvement is a standing responsibility of every AI using OrdaX MCP. At meaningful milestones, inspect the current tool catalog and schemas, relevant Runtime capabilities, receipts, failures, tests and owner contracts; identify material, evidence-backed opportunities in correctness, security, reliability, recovery, performance, compatibility and maintainability. Surface non-duplicate proposals with expected impact, risk, affected owner and proof required, and record them in the existing project continuity, handoff or active Task. Keep proposals separate from accepted decisions and verified outcomes. Implement only low-risk, reversible improvements that directly serve the user's request and fit the current owner, device/project scope, grants and Task authority; verify with targeted tests and readback. Changes to authentication, grants, security, data or persistence schemas, cross-owner contracts, destructive operations, releases, deployments, billing or other high-impact areas require the actual owner approval and existing gates. Never self-grant, bypass a denial, alter approvals, duplicate stores, executors or schedulers, or create speculative churn. If no supported improvement exists, do not invent one; routine discovery and maintenance must not be delegated to the user." }),
-    Object.freeze({ id: "boundaries", text: "For device and Runtime long-mission workflows, OrdaX MCP is the primary authorized executor under its own current scopes and grants. For ChatGPT, ADR-033 defines OrdaX MCP at https://mcp.ordax.com.br/mcp as the single public MCP entry; never register a second public Forge MCP endpoint for the same user journey. The OrdaX MCP session may project the live Forge App-owned typed tool catalog and route Forge-owned calls through the existing Platform gateway only while preserving the same OAuth owner/client identity, explicit instance selection, live catalog digest, write retry correlation, Task/command claims, fencing, receipts and Runtime-side enforcement. Platform owns the public MCP protocol, OAuth identity, grants, instance routing, remote dispatch, PostgreSQL receipts and audit. Forge App owns the Forge product, typed tool catalog, Project/Task semantics, internal ordax.forge/1 contract and domain evidence. Runtime owns local device execution and native Forge executor transport. Keep Forge Tasks, dependencies, leases, messages, memory and domain receipts in their existing Forge App state; do not duplicate them in Runtime SQLite or add another scheduler, queue or executor. A catalog entry, authenticated session, target presence or queued receipt alone never proves a Forge effect. Do not broaden grants or use generic app dispatch. Guidance does not confer grants or override client instructions." }),
+    Object.freeze({ id: "boundaries", text: "For device and Runtime long-mission workflows, OrdaX MCP is the primary authorized executor under its own current scopes and grants. OrdaX MCP at https://mcp.ordax.com.br/mcp is the single public MCP entry for any signed Product MCP client; never register a second public Forge MCP endpoint for the same user journey. The OrdaX MCP session may project the live Forge App-owned typed tool catalog and route Forge-owned calls through the existing Platform gateway only while preserving the same OAuth owner/client identity, explicit instance selection, live catalog digest, write retry correlation, Task/command claims, fencing, receipts and Runtime-side enforcement. Platform owns the public MCP protocol, OAuth identity, grants, instance routing, remote dispatch, PostgreSQL receipts and audit. Forge App owns the Forge product, typed tool catalog, Project/Task semantics, internal ordax.forge/1 contract and domain evidence. Runtime owns local device execution and native Forge executor transport. Keep Forge Tasks, dependencies, leases, messages, memory and domain receipts in their existing Forge App state; do not duplicate them in Runtime SQLite or add another scheduler, queue or executor. A catalog entry, authenticated session, target presence or queued receipt alone never proves a Forge effect. Do not broaden grants or use generic app dispatch. Guidance does not confer grants or override client instructions." }),
   ]),
 });
 export const ORDAX_MCP_INSTRUCTIONS = ORDAX_MCP_OPERATIONAL_PROTOCOL.rules.map(rule => rule.text).join(" ");
 
 const TOOLS: ToolSpec[] = [
-  { name: "ordax_session", description: "Inspect the authenticated OrdaX MCP client and tool catalog. Device actions use an explicit device_id from ordax_targets and the OAuth-connected app identity; they do not require a ChatGPT conversation marker. Project continuity remains scoped to its registered project." },
+  { name: "ordax_session", description: "Inspect the authenticated OrdaX MCP client and tool catalog. Device actions use an explicit device_id from ordax_targets and the OAuth-connected app identity; they do not require any conversation marker. Project continuity remains scoped to its registered project." },
   { name: "ordax_profile", description: "Return the authenticated OrdaX account subject id for connector identity display. Compatibility tool: not an OS Profile, Profile Pack, Space or preferences." },
   { name: "ordax_targets", description: "List the computers connected to this OrdaX account and their Online/Offline state. The OAuth connection authorizes this MCP app for active computers; use the exact device_id for every action. No per-action profile authorization or conversation binding is required. Online does not prove Runtime readiness." },
   { name: "ordax_action_status", description: "Read the status/result of an existing ORDAX request_id. Keep the original ID and poll until terminal; never re-enqueue a potentially non-idempotent command just because status is queued or temporarily unavailable. Optional wait_for_completion_ms long-polls up to 20 seconds without re-executing.", properties: { request_id: STRING, wait_for_completion_ms: { ...WAIT, default: 0, description: "Optional verified status long-poll, 0-20000 milliseconds; default 0 for immediate read." } }, required: ["request_id"] },
@@ -511,14 +507,6 @@ function toolAnnotations(name: string): JsonObject {
   };
 }
 
-function toolInvocationText(name: string): { invoking: string; invoked: string } {
-  const title = TOOL_TITLES[name] ?? name.replace(/_/g, " ");
-  return {
-    invoking: `${title}…`.slice(0, 64),
-    invoked: `${title} complete`.slice(0, 64),
-  };
-}
-
 function responseJson(value: unknown, status = 200): Response {
   return new Response(JSON.stringify(value), { status, headers: {
     "content-type": "application/json; charset=utf-8", "cache-control": "no-store",
@@ -887,7 +875,6 @@ function cloneWithAuth(source: Request, url: string, method: string, body?: unkn
 
 function buildToolDefinitions(): JsonObject[] {
   return TOOLS.map((tool) => {
-    const invocation = toolInvocationText(tool.name);
     return {
       name: tool.name,
       title: TOOL_TITLES[tool.name] ?? tool.name.replace(/_/g, " "),
@@ -896,9 +883,6 @@ function buildToolDefinitions(): JsonObject[] {
       annotations: toolAnnotations(tool.name),
       _meta: {
         securitySchemes: [{ type: "oauth2", scopes: OAUTH_SCOPES }],
-        ...(tool.name === "ordax_profile" ? { "openai/profile": true } : {}),
-        "openai/toolInvocation/invoking": invocation.invoking,
-        "openai/toolInvocation/invoked": invocation.invoked,
       },
       inputSchema: {
         type: "object",
@@ -1210,19 +1194,41 @@ function canonicalRetryValue(value: unknown): unknown {
 }
 
 /** Stable per signed OAuth client, independently verified session marker,
- * JSON-RPC call ID and exact tool call. Forge native markers are accepted
- * ONLY with the Product gateway's request-local Runtime-attested proof.
- * JSON-RPC permits sequential request ID reuse, so an ID
- * alone cannot distinguish a retry from a later, different tool invocation.
- * The tool name and canonical arguments participate only in this in-memory
- * digest; neither content nor marker is persisted or forwarded. PostgreSQL
- * remains responsible for ownership, current grants, payload conflicts and
- * replay, and this digest never grants authority. */
+ * JSON-RPC call ID and exact tool call. JSON-RPC permits sequential request
+ * ID reuse, so an ID alone cannot distinguish a retry from a later,
+ * different tool invocation. The tool name and canonical arguments
+ * participate only in this in-memory digest; neither content nor marker is
+ * persisted or forwarded. PostgreSQL remains responsible for ownership,
+ * current grants, payload conflicts and replay, and this digest never grants
+ * authority.
+ *
+ * REMOVED 2026-12-07 (owner order): the Forge Native namespace. A native
+ * value in _meta is now IGNORED entirely — it neither produces a digest
+ * nor denies one. The Forge Native client is a signed Product MCP OAuth
+ * client; its retry correlation is the standard MCP session id below,
+ * exactly like any other non-ChatGPT client. A forged native value used
+ * to fail closed; it is no longer a correlation input at all, so there is
+ * nothing left to forge.
+ *
+ * KEPT, WITH CUT DATE 2027-03-31: the "openai/session" ChatGPT
+ * per-conversation marker, as a retry-correlation input ONLY — never as
+ * admission (admission no longer reads it; see
+ * product_central_device_session.ts). It stays because the live Forge App
+ * adapter (forge_app_adapter.ts) calls this digest with no MCP session id
+ * and hard-requires a digest for writes: today the ChatGPT marker is the
+ * only correlation source that can produce one for the ChatGPT client, and
+ * the standard MCP session id path was built for non-OpenAI clients
+ * (mcp_http.ts initialize issues it "for non-OpenAI clients"). Removing
+ * this branch now would break all Forge App writes from ChatGPT with
+ * forge_app_retry_correlation_required. Migration before the cut date:
+ * (1) thread the Mcp-Session-Id header into the Forge adapter's digest
+ * call, (2) verify live that the ChatGPT client echoes the issued session
+ * id on subsequent tools/call requests, (3) delete this branch. If the
+ * live check fails, the cut moves only by explicit Owner decision. */
 export async function verifiedMcpRetryDigest(
   sessionPayload: JsonObject,
   requestId: string | number,
   params: unknown,
-  verifiedNativeClientId?: string,
   mcpSessionId?: string | null,
 ): Promise<string | null> {
   if (!params || typeof params !== "object" || Array.isArray(params)) return null;
@@ -1235,23 +1241,17 @@ export async function verifiedMcpRetryDigest(
   if ((metaValue !== undefined && !meta)
     || typeof name !== "string" || !name
     || !args || typeof args !== "object" || Array.isArray(args)) return null;
+  // The removed Forge native namespace is deliberately NOT read here: a
+  // native value is ignored, never a digest input and never a denial. Only
+  // the legacy ChatGPT marker below (cut 2027-03-31) and the standard MCP
+  // session id still correlate retries.
   const chatgpt = meta?.["openai/session"];
-  const native = meta?.["ordax/native-session"];
   const session = sessionPayload.session;
   const clientId = session && typeof session === "object" && !Array.isArray(session)
     ? (session as JsonObject).client_id : null;
   if (!isCanonicalUuid(clientId)) return null;
-  const verifiedNative = native !== undefined && chatgpt === undefined
-    && typeof native === "string" && /^[A-Za-z0-9_-]{43}$/.test(native)
-    && isCanonicalUuid(verifiedNativeClientId)
-    && verifiedNativeClientId.toLowerCase() === clientId.toLowerCase();
-  // Native and ChatGPT sessions are separate correlation namespaces. Never
-  // fall back to another marker when a native or ChatGPT marker is malformed.
-  if (native !== undefined && !verifiedNative) return null;
   let marker: string;
-  if (verifiedNative) {
-    marker = "forge-native-v1:" + native;
-  } else if (validChatGptSessionMarker(chatgpt)) {
+  if (validChatGptSessionMarker(chatgpt)) {
     marker = chatgpt;
   } else if (chatgpt !== undefined) {
     return null;
@@ -1737,7 +1737,7 @@ export async function handleOrdaxMcp(
     if (!specFor(name) || (allowedTools && !allowedTools.has(name))) return rpcError(id, -32601, "Tool not found", { tool: name });
     try {
       const retryDigest = await verifiedMcpRetryDigest(
-        sessionPayload, id, params, handlers.verifiedNativeRetryClientId,
+        sessionPayload, id, params,
         request.headers.get("Mcp-Session-Id"),
       );
       const result = await callTool(request, name, args, handlers, allowedTools, retryDigest);

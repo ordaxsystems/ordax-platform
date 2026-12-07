@@ -66,8 +66,9 @@ test("operational guidance is one versioned projection, without dispatch", async
   assert.match(ORDAX_MCP_INSTRUCTIONS, /Remote Desktop Commander/);
   assert.match(ORDAX_MCP_INSTRUCTIONS, /verification_required/);
   assert.match(ORDAX_MCP_INSTRUCTIONS, /primary authorized executor/);
-  assert.match(ORDAX_MCP_INSTRUCTIONS, /ADR-033 defines OrdaX MCP/);
-  assert.match(ORDAX_MCP_INSTRUCTIONS, /single public MCP entry/);
+  assert.match(ORDAX_MCP_INSTRUCTIONS, /single public MCP entry for any signed Product MCP client/);
+  assert.doesNotMatch(ORDAX_MCP_INSTRUCTIONS, /ADR-033 defines OrdaX MCP/);
+  assert.doesNotMatch(ORDAX_MCP_INSTRUCTIONS, /For ChatGPT, ADR-033/);
   assert.match(ORDAX_MCP_INSTRUCTIONS, /never register a second public Forge MCP endpoint/i);
   assert.match(ORDAX_MCP_INSTRUCTIONS, /live Forge App-owned typed tool catalog/);
   assert.match(ORDAX_MCP_INSTRUCTIONS, /Platform owns the public MCP protocol/);

@@ -249,11 +249,10 @@ def validate(foundation:dict,config:dict)->bool:
         raise McpReleaseError("owner_central_rollout_flags_incomplete")
     if vars.get("PRODUCT_DEVICE_WAKE_ENABLED") != "enabled":
         raise McpReleaseError("product_device_wake_rollout_incomplete")
-    # This gate permits only the PostgreSQL-consented Forge OAuth client to
-    # request the existing Owner challenge; it never pins an OAuth client ID
-    # in Worker vars, selects a device or grants computer execution.
-    if vars.get("FORGE_NATIVE_DELEGATION_ENABLED") != "enabled":
-        raise McpReleaseError("forge_native_rollout_flag_invalid")
+    # Forge native session delegation was removed 2026-12-07 (owner order):
+    # admission is generic-only now, so no native rollout flag exists to
+    # gate. The PostgreSQL Forge OAuth consent/instance authority that the
+    # Forge gateway itself uses (forge_mcp_store.ts) is untouched.
     # Generic Product MCP session admission is vendor-neutral: it admits any
     # signed OAuth Product MCP client on its own client_id claims. It never
     # pins an OAuth client ID in Worker vars, selects a device or grants
@@ -270,7 +269,6 @@ def validate(foundation:dict,config:dict)->bool:
         "CENTRAL_OWNER_TARGET_PREFLIGHT_ENABLED":"enabled",
         "CENTRAL_OWNER_SELECTION_ENABLED":"enabled",
         "PRODUCT_DEVICE_WAKE_ENABLED":"enabled",
-        "FORGE_NATIVE_DELEGATION_ENABLED":"enabled",
         "PRODUCT_GENERIC_MCP_SESSION_ENABLED":"enabled",
     }:
         raise McpReleaseError("mcp_auth_vars_not_canonical")

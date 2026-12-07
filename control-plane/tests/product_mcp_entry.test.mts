@@ -672,7 +672,7 @@ test("session reports the expanded canonical computer tool count", async () => {
   assert.ok(!names.includes("project_create"));
 });
 
-test("OrdaX MCP publishes continuous improvement guidance and the ADR-033 Forge App projection boundary", async () => {
+test("OrdaX MCP publishes continuous improvement guidance and the vendor-neutral Forge App projection boundary", async () => {
   const { handlers } = fakeHandlers();
   const gateway = createCanonicalProductMcpGateway(ENV, handlers);
   const session = await gateway(request("ordax_session"));
@@ -688,8 +688,8 @@ test("OrdaX MCP publishes continuous improvement guidance and the ADR-033 Forge 
   assert.match(evolution, /actual owner approval and existing gates/i);
   assert.match(evolution, /must not be delegated to the user/i);
   const boundaries = String(rules.get("boundaries") ?? "");
-  assert.match(boundaries, /ADR-033/);
-  assert.match(boundaries, /single public MCP entry/);
+  assert.doesNotMatch(boundaries, /ADR-033/);
+  assert.match(boundaries, /single public MCP entry for any signed Product MCP client/);
   assert.match(boundaries, /never register a second public Forge MCP endpoint/i);
   assert.match(boundaries, /live Forge App-owned typed tool catalog/);
   assert.match(boundaries, /Platform owns the public MCP protocol/);

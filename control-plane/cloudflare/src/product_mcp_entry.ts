@@ -83,9 +83,7 @@ import {
 import {createForgeAppAdapter} from "./forge_app_adapter.ts";
 import {forgeSupabaseRpcConfigured,type ForgeSupabaseRpcEnv} from "./forge_supabase_rpc.ts";
 
-type Env = ProductAuthEnv & ProductPostgresEnv & ForgeSupabaseRpcEnv & {
-  FORGE_NATIVE_DELEGATION_ENABLED?: string;
-};
+type Env = ProductAuthEnv & ProductPostgresEnv & ForgeSupabaseRpcEnv;
 
 // Any signed OAuth Product MCP client is a public MCP identity on
 // mcp.ordax.com.br — admission is vendor-neutral, not tied to ChatGPT, Forge
@@ -247,9 +245,6 @@ type McpRoutingHint = Readonly<{
   toolName: string;
   explicitNonNullSpace: boolean;
   explicitProject: boolean;
-  // Correlation intent only. Runtime attestation + signed native client are
-  // checked independently before this becomes retry-correlation authority.
-  nativeSessionRequested: boolean;
 }>;
 
 async function mcpRoutingHint(request: Request): Promise<McpRoutingHint | null> {
@@ -263,12 +258,9 @@ async function mcpRoutingHint(request: Request): Promise<McpRoutingHint | null> 
   const name = body.params.name;
   if (typeof name !== "string") return null;
   const args = body.params.arguments;
-  const meta = body.params._meta;
   return {
     toolName: name,
     explicitProject: !!args && typeof args === "object" && Object.hasOwn(args, "project"),
-    nativeSessionRequested: Boolean(meta && typeof meta === "object"
-      && !Array.isArray(meta) && Object.hasOwn(meta, "ordax/native-session")),
     // Device-scoped commands never inherit a model-supplied Space. Detect
     // that denial without creating an Owner challenge for an impossible call.
     // Project-scoped commands still resolve their Space via the canonical RPC.
@@ -356,7 +348,7 @@ export async function resolveOrBootstrapAttestedSession(
   if ((payload as Record<string, unknown>).status === "awaiting_owner") {
     const challengeId = (payload as Record<string, unknown>).challenge_id;
     // A challenge UUID is only an Owner-visible correlation reference, never
-    // an access grant or the private ChatGPT session marker/hash.
+    // an access grant or a private session marker/hash.
     return { ok: false as const, error: "central_session_owner_selection_required",
       ...(isCanonicalUuid(challengeId) ? { challenge_id: challengeId } : {}),
     };
@@ -541,7 +533,6 @@ export function createCanonicalProductMcpGateway(
       // Device-scoped operations rely on the authenticated OAuth client and
       // explicit device_id, never a conversation-specific session marker.
       let verifiedActionDeviceId: string | undefined;
-      let verifiedNativeRetryClientId: string | undefined;
       let handlers: OrdaxMcpHandlers = deniedHandlers;
       if (toolName === "ordax_action_list" && allowedTools.has(toolName)) {
         const historyRequest = request.clone();
@@ -605,7 +596,7 @@ export function createCanonicalProductMcpGateway(
           // OAuth connection is the app authorization boundary. The exact
           // device_id is supplied by the MCP tool from ordax_targets and is
           // revalidated against the account's active devices + live OAuth consent.
-          // No ChatGPT conversation marker or per-device confirmation is needed.
+          // No conversation marker or per-device confirmation is needed.
           try {
             const identity = await authenticate(request.clone(), env);
             if (identity.ok) {
@@ -633,9 +624,6 @@ export function createCanonicalProductMcpGateway(
                 deviceId: resolved.deviceId,
               });
               verifiedActionDeviceId = trusted.deviceId;
-              if (routingHint?.nativeSessionRequested
-                && env.FORGE_NATIVE_DELEGATION_ENABLED === "enabled")
-                verifiedNativeRetryClientId = trusted.clientId;
             } else {
               pending = resolved.error === "central_session_pending";
               if (CENTRAL_SESSION_REMEDIATION_ERRORS.has(resolved.error)) {
@@ -674,7 +662,6 @@ export function createCanonicalProductMcpGateway(
       const productHandlers: OrdaxMcpHandlers = {
         ...handlers,
         verifiedActionDeviceId,
-        verifiedNativeRetryClientId,
         waitForCompletion: (deviceId, requestId, remainingMs) =>
           waitProductActionCompletion(env, deviceId, requestId, remainingMs),
       };

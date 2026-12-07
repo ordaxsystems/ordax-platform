@@ -9,6 +9,17 @@
  * supply verifySession from an authenticated, authoritative implementation.
  *
  * Internal only. Never mount the "binding" parameter on a model-facing route.
+ *
+ * DORMANT + CUT DATE 2027-03-31: this module is NOT mounted on any public
+ * route and no production code writes a conversation binding (see
+ * docs/CENTRAL-DURABLE-CONVERSATION-AUTHORITY.md: production connects no
+ * host that provides independent attestation). Its only session identifier
+ * is the vendor "openai/session" marker, which admission stopped reading
+ * on 2026-12-07. By 2027-03-31 this module must either gain a
+ * vendor-neutral conversation identifier (the same standard MCP session id
+ * that retry correlation uses) or be deleted with its PostgreSQL
+ * bind/verify RPCs, its docs and its tests. Keeping it past the cut needs
+ * an explicit Owner decision.
  */
 import { authenticateProductMcpClientRequest, type ProductAuthEnv } from "./product_auth.ts";
 import {

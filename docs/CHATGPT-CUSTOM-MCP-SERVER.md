@@ -208,6 +208,16 @@ instância ficou offline ou porque outra anunciou presença.
   autorização OAuth, motor de recibos e política de Task, sem outro executor.
   Nem o catálogo nem o dispatcher habilitam ferramentas não publicadas pelo
   App. Escrita continua exigindo correlação de sessão ChatGPT atestada.
+
+> **Admissão de sessão (2026-12-07):** abrir uma sessão Central não exige
+> mais nenhum marcador do cliente — qualquer cliente OAuth Product MCP
+> assinado é admitido pelo próprio `client_id` (`product-mcp-v1:<client_id>`,
+> ver `control-plane/cloudflare/src/product_central_device_session.ts`).
+> Os namespaces legados `openai/session` e `ordax/native-session` foram
+> removidos da admissão; o marcador por conversa do ChatGPT permanece
+> apenas como correlação de retry (inclusive para a escrita via
+> `forge_tool_dispatch`) até 2027-03-31 — ver o corte datado em
+> `verifiedMcpRetryDigest` (`control-plane/cloudflare/src/mcp_http.ts`).
 - Como o gateway HTTP não mantém uma assinatura de notificações MCP aberta,
   não anuncia notificações tools/list_changed que não consegue entregar.
   **Refresh do catálogo no ChatGPT é uma ação do cliente** após a alteração

@@ -2,7 +2,7 @@ import { runtimeCapabilityAvailability } from "./product_runtime_capability_avai
 /**
  * Attested Product-MCP -> canonical project continuity action boundary.
  *
- * ChatGPT may name only a GitHub repository. The authoritative Space/project
+ * The model may name only a GitHub repository. The authoritative Space/project
  * identity is resolved server-side from the authenticated owner + attested
  * device + active project connection. The local Runtime slug is never an
  * authorization input.

@@ -278,7 +278,7 @@ test("MCP opening a waiting challenge cannot acquire Owner selection by model de
   });
 });
 
-test("a second GPT session sees Owner choice contention without challenge or dispatch",async()=>{
+test("a second request from the same client sees Owner choice contention without challenge or dispatch",async()=>{
   await withIssuer(async()=>{
     const jwt=await token();
     const request=new Request("https://mcp.ordax.com.br/mcp",{
@@ -316,7 +316,7 @@ test("a second GPT session sees Owner choice contention without challenge or dis
   assert.equal(resolved,1);
   assert.equal(opened,1);
   assert.equal(waited,0);
-  assert.equal("challenge_id" in recovery,false,"another GPT session's Owner ticket stays private");
+  assert.equal("challenge_id" in recovery,false,"another request's Owner ticket stays private");
 });
 
 test("awaiting Owner returns a bounded remediation immediately without polling/retrying",async()=>{

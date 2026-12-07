@@ -6,6 +6,7 @@ export const env = {
   PRODUCT_AUTH_ISSUER: issuer,
   PRODUCT_AUTH_AUDIENCE: "authenticated",
   PRODUCT_AUTH_JWKS_URL: issuer + "/.well-known/jwks.json",
+  PRODUCT_GENERIC_MCP_SESSION_ENABLED: "enabled",
 };
 export const owner = "11111111-1111-4111-8111-111111111111";
 export const otherOwner = "22222222-2222-4222-8222-222222222222";
