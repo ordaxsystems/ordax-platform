@@ -13,7 +13,7 @@
  */
 export { ProductDeviceWake } from "./product_device_wake.ts";
 import { waitProductActionCompletion } from "./product_device_wake.ts";
-import { handleOrdaxMcp, MAX_MCP_REQUEST_BYTES, validMcpToolCallEnvelope, type OrdaxMcpHandlers } from "./mcp_http.ts";
+import { handleOrdaxMcp, MAX_MCP_REQUEST_BYTES, validMcpToolCallEnvelope, type JsonObject, type OrdaxMcpHandlers } from "./mcp_http.ts";
 import { readBoundedJsonObject } from "./request_json.ts";
 import { isCanonicalUuid } from "./product_remote_grant_contract.ts";
 import { handleProductDevicePresence, PRODUCT_DEVICE_PRESENCE_PATH } from "./product_device_presence.ts";
@@ -665,38 +665,34 @@ export function createCanonicalProductMcpGateway(
         waitForCompletion: (deviceId, requestId, remainingMs) =>
           waitProductActionCompletion(env, deviceId, requestId, remainingMs),
       };
-      const rpcEnvelope = await readBoundedJsonObject(request.clone(), MAX_MCP_REQUEST_BYTES);
-      const productResponse = await handleOrdaxMcp(request.clone(), productHandlers, allowedTools, context);
-      if (rpcEnvelope?.method !== "tools/list" || !forgeSupabaseRpcConfigured(env)) return productResponse;
-      const productPayload = await productResponse.clone().json().catch(() => null) as any;
-      if (!productPayload || !Array.isArray(productPayload.result?.tools)) return productResponse;
-      const forgeResponse = await forgeAppAdapter(request.clone());
-      const forgePayload = await forgeResponse.clone().json().catch(() => null) as any;
-      if (!forgeResponse.ok || forgePayload?.jsonrpc !== "2.0"
-          || forgePayload.id !== productPayload.id
-          || !Array.isArray(forgePayload.result?.tools)) {
-        return respond({ jsonrpc: "2.0", id: productPayload.id ?? null,
-          error: { code: -32603, message: "MCP catalog source unavailable" } }, 503);
-      }
-      const combinedTools = [...productPayload.result.tools, ...forgePayload.result.tools];
-      const names = new Set<string>();
-      for (const tool of combinedTools) {
-        if (!tool || typeof tool.name !== "string" || names.has(tool.name)) {
-          return respond({ jsonrpc: "2.0", id: productPayload.id ?? null,
-            error: { code: -32603, message: "MCP tool catalog collision" } }, 503);
+      // One catalog rule: the Forge App projection is resolved once, after
+      // the session probe inside the dispatcher, and merged by the same code
+      // for tools/list and ordax_session. The dispatcher fails the catalog
+      // closed (same JSON-RPC error for both methods) when the projection
+      // source is unavailable or collides with a Product tool. Other tool
+      // calls never trigger the projection fetch.
+      const resolveProjectedTools = forgeSupabaseRpcConfigured(env)
+        ? async (): Promise<ReadonlyArray<JsonObject>> => {
+          const envelope = await readBoundedJsonObject(request.clone(), MAX_MCP_REQUEST_BYTES);
+          const id = envelope && typeof envelope === "object" && !Array.isArray(envelope)
+            && "id" in envelope ? (envelope as Record<string, unknown>).id : null;
+          const forgeRequest = new Request(new URL("/mcp", request.url).toString(), {
+            method: "POST",
+            headers: request.headers,
+            body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/list" }),
+          });
+          const forgeResponse = await forgeAppAdapter(forgeRequest);
+          const forgePayload = await forgeResponse.clone().json().catch(() => null) as {
+            jsonrpc?: unknown; id?: unknown; result?: { tools?: unknown };
+          } | null;
+          if (!forgeResponse.ok || forgePayload?.jsonrpc !== "2.0" || forgePayload.id !== id
+              || !Array.isArray(forgePayload.result?.tools)) {
+            throw new Error("MCP catalog source unavailable");
+          }
+          return forgePayload.result.tools as JsonObject[];
         }
-        names.add(tool.name);
-      }
-      const mergedHeaders = new Headers(productResponse.headers);
-      // The body changed; validators and encoded lengths from the original
-      // OrdaX-only response are no longer valid for the merged catalog.
-      for (const header of ["content-length", "content-encoding", "content-md5", "etag"]) {
-        mergedHeaders.delete(header);
-      }
-      return new Response(JSON.stringify({ ...productPayload,
-        result: { ...productPayload.result, tools: combinedTools } }), {
-        status: productResponse.status, headers: mergedHeaders,
-      });
+        : undefined;
+      return handleOrdaxMcp(request.clone(), productHandlers, allowedTools, context, resolveProjectedTools);
     }
     return respond({ ok: false, error: "not_found" }, 404);
   };

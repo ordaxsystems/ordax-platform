@@ -119,6 +119,45 @@ export const ORDAX_MCP_OPERATIONAL_PROTOCOL = Object.freeze({
 });
 export const ORDAX_MCP_INSTRUCTIONS = ORDAX_MCP_OPERATIONAL_PROTOCOL.rules.map(rule => rule.text).join(" ");
 
+/**
+ * MCP tool catalog: one definition inventory, one exposed view per surface.
+ *
+ * TOOLS is the definition inventory (110 specs). It is NOT the advertised
+ * catalog: each surface projects a subset through its allowlist, and
+ * tools/list and ordax_session both read the same projection, so the two
+ * views can never disagree. The direct Product MCP surface is
+ * PRODUCT_MCP_DIRECT_TOOLS (86 tools); the Central composition projects only
+ * PRODUCT_MCP_CORE_READ_TOOLS; relay/lab callers that pass no allowlist see
+ * the full inventory. A tool defined here may therefore not appear in a
+ * given client's tools/list — it is not in that surface's allowlist, not a
+ * missing definition. The 24 project/workspace/git/app-intelligence specs
+ * (project_inventory, project_text_*, projects_list, project_create,
+ * project_import, project_search, project_read_batch, project_health,
+ * project_preview_status, workspace_*, git_*, app_intelligence_*) are defined
+ * for allowlist-less surfaces (relay/central scoped handlers exercise e.g.
+ * workspace_text_read) and are intentionally not part of the direct surface;
+ * do not delete them as "dead" without retiring those surfaces first.
+ *
+ * Scope variants are NOT duplicates: computer_process_* / process_* and
+ * computer_terminal_exec / terminal_exec dispatch different capabilities
+ * (computer.process_* vs process.*, computer.terminal_exec vs
+ * terminal.exec) under different grants (device-native-* vs
+ * project-native-*) and different handlers (attested device vs attested
+ * project, projectRequired vs device-only). One canonical name per action
+ * already holds — no two specs share one action string — so there is no
+ * alias to remove. The Blender tools are the one dual-scope precedent:
+ * a single blender_* name with projectOptional, mapped at dispatch by
+ * deviceBlenderAction(). Unifying process/terminal the same way would merge
+ * the device/project grant models and is out of scope here.
+ *
+ * The Forge App projection (forge_* tools) follows the same rule: the
+ * gateway supplies it through resolveProjectedTools and both views merge it
+ * with mergedToolDefinitions. The adapter returns its 6 meta tools whenever
+ * the Forge RPC transport answers, plus live App-owned tools only when a
+ * Forge instance is bound to this OAuth client and its presence is fresh.
+ * A defined Forge tool that is not projected is therefore unbound/offline,
+ * never silently dropped.
+ */
 const TOOLS: ToolSpec[] = [
   { name: "ordax_session", description: "Inspect the authenticated OrdaX MCP client and tool catalog. Device actions use an explicit device_id from ordax_targets and the OAuth-connected app identity; they do not require any conversation marker. Project continuity remains scoped to its registered project." },
   { name: "ordax_profile", description: "Return the authenticated OrdaX account subject id for connector identity display. Compatibility tool: not an OS Profile, Profile Pack, Space or preferences." },
@@ -917,6 +956,83 @@ function toolDefinitions(allowedTools?: ReadonlySet<string>): JsonObject[] {
     !allowedTools || allowedTools.has(String(tool.name)));
 }
 
+/** Gateway-supplied projection (Forge App tools) for the exposed catalog.
+ * Resolved lazily, after the session probe, only for the two catalog-reading
+ * methods (tools/list and ordax_session). A rejection means the projection
+ * source is unavailable; the dispatcher fails the catalog closed. */
+export type ResolveProjectedMcpTools = () => Promise<ReadonlyArray<JsonObject>>;
+
+const PROJECTED_TOOL_NAME = /^forge_[a-z0-9_]{2,112}$/;
+
+/**
+ * The one catalog merge. The exposed catalog is the caller's allowlist
+ * projection of the TOOLS inventory plus the gateway-supplied projection.
+ * tools/list and ordax_session both read this merge, so the two views agree
+ * by construction. A projected name that is malformed, collides with a
+ * Product tool, or repeats inside the projection fails the catalog closed
+ * instead of advertising a partial or ambiguous inventory.
+ */
+export function mergedToolDefinitions(
+  allowedTools: ReadonlySet<string> | undefined,
+  projected: ReadonlyArray<JsonObject>,
+): JsonObject[] {
+  const definitions = toolDefinitions(allowedTools);
+  const names = new Set(definitions.map((tool) => String(tool.name)));
+  for (const tool of projected) {
+    const name = tool && typeof tool === "object" && !Array.isArray(tool)
+      ? String((tool as JsonObject).name ?? "") : "";
+    if (!PROJECTED_TOOL_NAME.test(name) || names.has(name)) {
+      throw new Error("MCP tool catalog collision");
+    }
+    names.add(name);
+  }
+  return [...definitions, ...projected];
+}
+
+export type ResolvedMcpCatalog = Readonly<{
+  definitions: JsonObject[];
+  /** Tools contributed by the gateway projection (0 when none was supplied). */
+  projectedCount: number;
+  state: "projected" | "not_configured";
+}>;
+
+function catalogUnavailable(id: unknown): Response {
+  return responseJson({ jsonrpc: "2.0", id, error: { code: -32603, message: "MCP catalog source unavailable" } }, 503);
+}
+
+function catalogCollision(id: unknown): Response {
+  return responseJson({ jsonrpc: "2.0", id, error: { code: -32603, message: "MCP tool catalog collision" } }, 503);
+}
+
+/**
+ * Resolve the single exposed catalog for a catalog-reading method. Without a
+ * gateway projection the catalog is the Product allowlist projection alone
+ * (state "not_configured"); with one, the merged catalog (state
+ * "projected"). A failed or colliding projection fails the catalog closed
+ * with the same JSON-RPC error for tools/list and ordax_session alike.
+ */
+async function resolveExposedCatalog(
+  id: unknown,
+  allowedTools: ReadonlySet<string> | undefined,
+  resolveProjectedTools?: ResolveProjectedMcpTools,
+): Promise<ResolvedMcpCatalog | Response> {
+  if (!resolveProjectedTools) {
+    return { definitions: toolDefinitions(allowedTools), projectedCount: 0, state: "not_configured" };
+  }
+  let projected: ReadonlyArray<JsonObject>;
+  try {
+    projected = await resolveProjectedTools();
+  } catch {
+    return catalogUnavailable(id);
+  }
+  try {
+    return { definitions: mergedToolDefinitions(allowedTools, projected),
+      projectedCount: projected.length, state: "projected" };
+  } catch {
+    return catalogCollision(id);
+  }
+}
+
 /**
  * Deterministic MCP catalog identity, computed from the canonical public tool
  * definitions (including security annotations, input schemas and descriptions).
@@ -1280,7 +1396,7 @@ export async function verifiedMcpRetryDigest(
   return Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2, "0")).join("");
 }
 
-async function callTool(source: Request, name: string, args: JsonObject, handlers: OrdaxMcpHandlers, allowedTools: ReadonlySet<string> | undefined, retryDigest: string | null): Promise<JsonObject> {
+async function callTool(source: Request, name: string, args: JsonObject, handlers: OrdaxMcpHandlers, allowedTools: ReadonlySet<string> | undefined, retryDigest: string | null, catalog?: ResolvedMcpCatalog): Promise<JsonObject> {
   if (name === "ordax_session") {
     const response = await handlers.session(cloneWithAuth(source, new URL("/v3/product/session", source.url).toString(), "GET"));
     const payload = await bodyJson(response);
@@ -1294,8 +1410,12 @@ async function callTool(source: Request, name: string, args: JsonObject, handler
       ? session as JsonObject : null;
     const signedClientId = authenticated && identity?.client_kind === "product-mcp"
       && isCanonicalUuid(identity.client_id) ? identity.client_id.toLowerCase() : null;
-    // Derived from the same filtered catalog as tools/list, never a second inventory.
-    const toolNames = toolDefinitions(allowedTools).map((tool) => String(tool.name));
+    // The same merged catalog as tools/list, never a second inventory. The
+    // projection state is reported explicitly so a missing forge_* tool is
+    // attributable (not configured vs projected), never a silent exception.
+    const exposed = catalog ?? { definitions: toolDefinitions(allowedTools), projectedCount: 0, state: "not_configured" as const };
+    const toolNames = exposed.definitions.map((tool) => String(tool.name));
+    const forgeProjection = { state: exposed.state, tool_count: exposed.projectedCount };
     return textToolResult(
       authenticated
         ? {
@@ -1306,6 +1426,7 @@ async function callTool(source: Request, name: string, args: JsonObject, handler
             mcp_tool_surface_revision: await currentMcpToolSurfaceRevision(),
             mcp_tool_count: toolNames.length,
             mcp_tool_names: toolNames,
+            forge_tool_projection: forgeProjection,
             operational_protocol: ORDAX_MCP_OPERATIONAL_PROTOCOL,
           }
         : {
@@ -1314,6 +1435,7 @@ async function callTool(source: Request, name: string, args: JsonObject, handler
             error: "authentication_required",
             mcp_tool_surface_revision: await currentMcpToolSurfaceRevision(),
             mcp_tool_count: toolNames.length,
+            forge_tool_projection: forgeProjection,
           },
       !authenticated,
     );
@@ -1677,6 +1799,10 @@ export async function handleOrdaxMcp(
   handlers: OrdaxMcpHandlers,
   allowedTools?: ReadonlySet<string>,
   context?: { waitUntil(promise: Promise<unknown>): void },
+  /** Gateway-supplied Forge App projection. Absent for callers without a
+   * Forge projection (relay/lab); tools/list and ordax_session still agree
+   * because both read the same resolved catalog. */
+  resolveProjectedTools?: ResolveProjectedMcpTools,
 ): Promise<Response> {
   if (request.method === "GET") return new Response(null, { status: 405, headers: { allow: "POST" } });
   if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "GET, POST" } });
@@ -1728,19 +1854,31 @@ export async function handleOrdaxMcp(
     response.headers.set("Mcp-Protocol-Version", "2025-06-18");
     return response;
   }
-  if (method === "tools/list") return rpcResult(id, { tools: toolDefinitions(allowedTools) });
+  if (method === "tools/list") {
+    const catalog = await resolveExposedCatalog(id, allowedTools, resolveProjectedTools);
+    if (catalog instanceof Response) return catalog;
+    return rpcResult(id, { tools: catalog.definitions });
+  }
   if (method === "tools/call") {
     if (!validMcpToolCallEnvelope(message)) return rpcError(id, -32602, "Invalid params");
     const params = message.params;
     const name = typeof params.name === "string" ? String(params.name) : "";
     const args = (params.arguments ?? {}) as JsonObject;
     if (!specFor(name) || (allowedTools && !allowedTools.has(name))) return rpcError(id, -32601, "Tool not found", { tool: name });
+    // Only the session tool reads the catalog. Other calls never pay for the
+    // Forge projection fetch and never fail on its unavailability.
+    let catalog: ResolvedMcpCatalog | undefined;
+    if (name === "ordax_session") {
+      const resolved = await resolveExposedCatalog(id, allowedTools, resolveProjectedTools);
+      if (resolved instanceof Response) return resolved;
+      catalog = resolved;
+    }
     try {
       const retryDigest = await verifiedMcpRetryDigest(
         sessionPayload, id, params,
         request.headers.get("Mcp-Session-Id"),
       );
-      const result = await callTool(request, name, args, handlers, allowedTools, retryDigest);
+      const result = await callTool(request, name, args, handlers, allowedTools, retryDigest, catalog);
       if (result.isError !== true && result.structuredContent?.ok !== false && handlers.recordUsage) {
         // Shadow-only accounting records actual successful tools, never an
         // Owner-selection prompt (ok:false with isError:false). A slow write
