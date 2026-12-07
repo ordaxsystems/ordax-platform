@@ -1057,6 +1057,101 @@ function currentMcpToolSurfaceRevision(): Promise<string> {
   return surfaceRevisionPromise ??= mcpCatalogRevision(toolDefinitions());
 }
 
+/** tools/list paging. The full catalog is ~132 KB with schemas, so a
+ * client that only needs names (or a page at a time) should not pay for all
+ * of it on every call. Pagination is opt-in and backward compatible: with no
+ * cursor, pageSize or summary param the response is exactly the current full
+ * catalog, with no nextCursor key. A summary entry carries only name, title
+ * and description — no inputSchema/outputSchema/annotations/_meta. */
+export const TOOLS_LIST_PAGE_SIZE = 25;
+export const TOOLS_LIST_MAX_PAGE_SIZE = 200;
+
+export type ToolsListCursor = { offset: number; summary: boolean; pageSize: number };
+
+export function encodeToolsListCursor(cursor: ToolsListCursor): string {
+  const bytes = new TextEncoder().encode(JSON.stringify({
+    o: cursor.offset, s: cursor.summary ? 1 : 0, p: cursor.pageSize,
+  }));
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+export function decodeToolsListCursor(value: unknown): ToolsListCursor | null {
+  if (typeof value !== "string" || !value || value.length > 256) return null;
+  if (!/^[A-Za-z0-9_-]+$/.test(value)) return null;
+  try {
+    const padded = value + "=".repeat((4 - (value.length % 4)) % 4);
+    const binary = atob(padded.replaceAll("-", "+").replaceAll("_", "/"));
+    const parsed = JSON.parse(new TextDecoder().decode(
+      Uint8Array.from(binary, (char) => char.charCodeAt(0)))) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const record = parsed as Record<string, unknown>;
+    const offset = record.o;
+    const summary = record.s;
+    const pageSize = record.p;
+    if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) return null;
+    if (summary !== 0 && summary !== 1) return null;
+    if (typeof pageSize !== "number" || !Number.isSafeInteger(pageSize)
+      || pageSize < 1 || pageSize > TOOLS_LIST_MAX_PAGE_SIZE) return null;
+    return { offset, summary: summary === 1, pageSize };
+  } catch {
+    return null;
+  }
+}
+
+export function summarizeToolDefinition(tool: JsonObject): JsonObject {
+  const summary: JsonObject = { name: tool.name };
+  if (typeof tool.title === "string" && tool.title) summary.title = tool.title;
+  summary.description = tool.description;
+  return summary;
+}
+
+/** One tools/list page. Returns null for invalid params (caller maps to
+ * -32602); never throws, never guesses a page for a malformed cursor. */
+export function listToolsPage(
+  definitions: readonly JsonObject[],
+  params: JsonObject,
+): { tools: JsonObject[]; nextCursor?: string } | null {
+  const keys = Object.keys(params);
+  if (keys.some((key) => key !== "cursor" && key !== "pageSize" && key !== "summary")) return null;
+  const hasCursor = Object.hasOwn(params, "cursor");
+  const hasPageSize = Object.hasOwn(params, "pageSize");
+  const hasSummary = Object.hasOwn(params, "summary");
+  if (!hasCursor && !hasPageSize && !hasSummary) return { tools: [...definitions] };
+  let cursor: ToolsListCursor | null = null;
+  if (hasCursor) {
+    cursor = decodeToolsListCursor(params.cursor);
+    if (!cursor) return null;
+  }
+  let pageSize = cursor?.pageSize ?? TOOLS_LIST_PAGE_SIZE;
+  if (hasPageSize) {
+    const size = params.pageSize;
+    if (typeof size !== "number" || !Number.isSafeInteger(size)
+      || size < 1 || size > TOOLS_LIST_MAX_PAGE_SIZE) return null;
+    pageSize = size;
+  }
+  let summary = cursor?.summary ?? false;
+  if (hasSummary) {
+    if (typeof params.summary !== "boolean") return null;
+    summary = params.summary;
+  }
+  // Summary without paging: the full catalog, slim entries when asked for,
+  // still one page. summary:false without paging is the current full list.
+  if (!hasCursor && !hasPageSize) {
+    return { tools: summary ? definitions.map(summarizeToolDefinition) : [...definitions] };
+  }
+  const offset = cursor?.offset ?? 0;
+  const page = definitions.slice(offset, offset + pageSize);
+  const projected = summary ? page.map(summarizeToolDefinition) : [...page];
+  const nextOffset = offset + page.length;
+  if (nextOffset >= definitions.length) return { tools: projected };
+  return {
+    tools: projected,
+    nextCursor: encodeToolsListCursor({ offset: nextOffset, summary, pageSize }),
+  };
+}
+
 const TOOL_SPEC_BY_NAME: ReadonlyMap<string, ToolSpec> = new Map(TOOLS.map(tool => [tool.name, tool] as const));
 function specFor(name: string): ToolSpec | undefined {
   return TOOL_SPEC_BY_NAME.get(name);
@@ -1285,8 +1380,55 @@ async function waitForAction(source: Request, requestId: string, timeoutMs: numb
       if (hint === "signalled") completionHintSeen = true;
     } catch { /* Advisory failure restores normal SQL-first recovery. */ }
   }
+  // Request-local poll authorization cache for this request_id. The enqueue
+  // in THIS incoming request already proved, via PostgreSQL, that this exact
+  // request_id belongs to this signed OAuth client and is queued; that fact
+  // is cached only for this waitForAction call (TTL = the caller's deadline,
+  // at most 20000 ms by the wire contract) and only to skip the one
+  // provably-redundant first SQL re-read of the state the enqueue just
+  // proved. It caches authorization, never a status: every projection
+  // returned below still comes from a fresh ordax_get_product_action_v1
+  // read, whose WHERE clause revalidates owner/client/request_id on every
+  // round, so a revoked grant is observed at most one poll interval late and
+  // a terminal state is never served from the cache. The cache is created
+  // only from the enqueue receipt in this same request — never from a
+  // request body, header or another request — and it never crosses an HTTP
+  // request boundary: no isolate/global token or permission cache exists, per
+  // product_auth.ts. A standalone status check (acceptedReceipt=false) has
+  // no enqueue proof in this request and must begin with SQL to authorize
+  // the ID, so it never uses the cache.
+  let pollAuthorization: {
+    requestId: string;
+    deviceId: string | undefined;
+    verifiedAtMs: number;
+    expiresAtMs: number;
+  } | null = acceptedReceipt && initiallyQueued
+    ? {
+        requestId,
+        deviceId: handlers.verifiedActionDeviceId,
+        verifiedAtMs: Date.now(),
+        expiresAtMs: deadline,
+      }
+    : null;
   const retryRead = boundedTransientActionStatusRetry(deadline);
   while (true) {
+    if (pollAuthorization && !completionHintSeen) {
+      // Consume the cache once: the enqueue just proved this request_id is
+      // queued, so re-reading it 0 ms later cannot return anything else.
+      // Start with the first poll delay instead of a redundant SQL read, then
+      // fall through to the fresh SQL read below — the caller still gets a
+      // projection read from PostgreSQL, never the cached queued state. If
+      // the deadline already passed during the hint wait, skip the sleep and
+      // read immediately so the caller still gets a fresh projection.
+      const remainingMs = Math.max(0, deadline - Date.now());
+      const expired = Date.now() >= pollAuthorization.expiresAtMs;
+      pollAuthorization = null;
+      if (!expired && remainingMs > 0) {
+        const delayMs = canonicalProductStatusPollDelayMs(remainingMs, pollRound);
+        pollRound++;
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+    }
     const statusResponse = await readActionStatusWithRecovery(source, requestId, handlers, retryRead, acceptedReceipt ? "worker_wait" : "client_wait");
     if (!statusResponse) return unreadable();
     if (!statusResponse.ok) {
@@ -1883,7 +2025,15 @@ export async function handleOrdaxMcp(
   if (method === "tools/list") {
     const catalog = await resolveExposedCatalog(id, allowedTools, resolveProjectedTools);
     if (catalog instanceof Response) return catalog;
-    return rpcResult(id, { tools: catalog.definitions });
+    const params = message.params;
+    if (params !== undefined && (typeof params !== "object" || Array.isArray(params))) {
+      return rpcError(id, -32602, "Invalid params");
+    }
+    // Paginate the resolved catalog (Product + Forge projection), so both
+    // views stay identical: same definitions, same order, same cursor.
+    const page = listToolsPage(catalog.definitions, (params ?? {}) as JsonObject);
+    if (!page) return rpcError(id, -32602, "Invalid params");
+    return rpcResult(id, page);
   }
   if (method === "tools/call") {
     if (!validMcpToolCallEnvelope(message)) return rpcError(id, -32602, "Invalid params");
