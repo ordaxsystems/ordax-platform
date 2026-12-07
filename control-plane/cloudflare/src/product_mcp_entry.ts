@@ -133,6 +133,7 @@ const ATTESTED_DEVICE_OBSERVE_TOOLS: ReadonlySet<string> = new Set([
   "computer_active_window",
   "computer_processes",
   "computer_screen_info",
+  "computer_system_metrics",
   "computer_windows",
 ]);
 const ATTESTED_DEVICE_INTERACTIVE_TOOLS: ReadonlySet<string> = new Set([
@@ -150,6 +151,7 @@ const ATTESTED_DEVICE_FILESYSTEM_READ_TOOLS: ReadonlySet<string> = new Set([
   "computer_file_stat",
   "computer_directory_list",
   "computer_text_read",
+  "computer_text_read_batch",
   "computer_search",
 ]);
 const ATTESTED_DEVICE_TEXT_EDIT_TOOLS: ReadonlySet<string> = new Set([
@@ -335,8 +337,16 @@ export async function resolveOrBootstrapAttestedSession(
     const failed: unknown = await opened.clone().json().catch(() => null);
     const code = failed && typeof failed === "object" && !Array.isArray(failed)
       ? (failed as Record<string, unknown>).error : null;
+    // A failed open never grants anything, but when the backend names the
+    // waiting Owner ticket, the client may show that challenge_id to the
+    // Owner for confirmation. A competing session's ticket carries no
+    // challenge_id by design and stays private (see the single-flight test).
+    const failedChallengeId = failed && typeof failed === "object" && !Array.isArray(failed)
+      ? (failed as Record<string, unknown>).challenge_id : null;
     return typeof code === "string" && CENTRAL_SESSION_REMEDIATION_ERRORS.has(code)
-      ? { ok: false as const, error: code }
+      ? { ok: false as const, error: code,
+          ...(isCanonicalUuid(failedChallengeId) ? { challenge_id: failedChallengeId } : {}),
+        }
       : result;
   }
   const payload: unknown = await opened.clone().json().catch(() => null);

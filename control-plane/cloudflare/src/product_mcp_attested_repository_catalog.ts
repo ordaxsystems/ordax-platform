@@ -71,7 +71,11 @@ function validCreateBody(body: Json): body is Json & { device_id: string } {
 
 function grantRequired(): Response {
   // The caller has authenticated; this denial is about the exact read grant.
+  // The required profile is information only: it never authorizes the call,
+  // and the canonical enqueue RPC rechecks the stored grant before dispatch.
   return json({ ok: false, error: "product_grant_not_resolved",
+    required_profile: "repository-catalog-read",
+    owner_action: "authorize_in_ordax_owner_permissions",
     action_dispatched: false }, 403);
 }
 

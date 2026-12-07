@@ -319,6 +319,47 @@ test("a second request from the same client sees Owner choice contention without
   assert.equal("challenge_id" in recovery,false,"another request's Owner ticket stays private");
 });
 
+test("failed Owner open that names the waiting ticket keeps its challenge_id for the tool error",async()=>{
+  let resolved=0,opened=0,waited=0;
+  const recovery=await resolveOrBootstrapAttestedSession(
+    new Request("https://mcp.ordax.com.br/mcp",{method:"POST"}),env,{
+      resolve:async()=>{
+        resolved++;
+        return {ok:false as const,error:"central_session_unbound"};
+      },
+      open:async()=>{
+        opened++;
+        return Response.json({ok:false,error:"central_session_owner_selection_required",
+          challenge_id:challenge},{status:409});
+      },
+      wait:async()=>{waited++;throw Error("a named Owner ticket must not be polled");},
+    });
+  assert.deepEqual(recovery,{ok:false,error:"central_session_owner_selection_required",
+    challenge_id:challenge});
+  assert.equal(resolved,1);
+  assert.equal(opened,1);
+  assert.equal(waited,0);
+});
+
+test("resolve that names the waiting Owner ticket keeps its challenge_id without opening",async()=>{
+  let resolved=0,opened=0,waited=0;
+  const recovery=await resolveOrBootstrapAttestedSession(
+    new Request("https://mcp.ordax.com.br/mcp",{method:"POST"}),env,{
+      resolve:async()=>{
+        resolved++;
+        return {ok:false as const,error:"central_session_owner_selection_required",
+          challenge_id:challenge};
+      },
+      open:async()=>{opened++;throw Error("a named ticket must not open a second challenge");},
+      wait:async()=>{waited++;throw Error("a named Owner ticket must not be polled");},
+    });
+  assert.deepEqual(recovery,{ok:false,error:"central_session_owner_selection_required",
+    challenge_id:challenge});
+  assert.equal(resolved,1);
+  assert.equal(opened,0);
+  assert.equal(waited,0);
+});
+
 test("awaiting Owner returns a bounded remediation immediately without polling/retrying",async()=>{
   let opened=0,waited=0,resolved=0;
   const req=new Request("https://mcp.ordax.com.br/mcp",{method:"POST"});

@@ -180,7 +180,14 @@ export async function resolveCentralSessionFromMcp(
       sessionSha256: await sha256(context.marker),
     });
     if (result.ok !== true || !isCanonicalUuid(result.device_id)) {
-      return { ok: false as const, error: result.error ?? "central_session_unbound" };
+      // A failed resolve never grants anything, but when the backend names
+      // the waiting Owner ticket, carry its challenge_id so the tool error
+      // can show it to the Owner for confirmation. The resolve RPC today
+      // only reports unbound/revoked, so this is a forward-compatible
+      // passthrough, not a new authority.
+      return { ok: false as const, error: result.error ?? "central_session_unbound",
+        ...(isCanonicalUuid(result.challenge_id) ? { challenge_id: result.challenge_id } : {}),
+      };
     }
     return {
       ok: true as const,

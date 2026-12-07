@@ -1,5 +1,6 @@
 import {
   OWNER_DEVICE_COMPUTER_GRANT_PROFILES,
+  COMPUTER_DEVICE_ACTIONS,
   DEVICE_BLENDER_ACTIONS,
   PROJECT_CONTINUITY_ACTIONS,
   REPOSITORY_CATALOG_DEVICE_ACTIONS,
@@ -246,6 +247,8 @@ const TOOLS: ToolSpec[] = [
   { name: "computer_file_stat", description: "Inspect a file or directory allowed by the local computer-access policy.", action: "computer.file_stat", properties: { device_id: DEVICE, space_id: SPACE, path: STRING, wait_for_completion_ms: WAIT }, required: ["device_id", "path"] },
   { name: "computer_directory_list", description: "List a directory tree allowed by the local computer-access policy.", action: "computer.directory_list", properties: { device_id: DEVICE, space_id: SPACE, path: STRING, max_depth: { type: "integer", minimum: 1, maximum: 12 }, max_entries: { type: "integer", minimum: 1, maximum: 5000 }, include_hidden: BOOLEAN, wait_for_completion_ms: WAIT }, required: ["device_id", "path"] },
   { name: "computer_text_read", description: "Read bounded UTF-8 text from an allowed computer path.", action: "computer.text_read", properties: { device_id: DEVICE, space_id: SPACE, path: STRING, start_line: { type: "integer", minimum: 1 }, end_line: { type: "integer", minimum: 1 }, wait_for_completion_ms: WAIT }, required: ["device_id", "path"] },
+  { name: "computer_text_read_batch", description: "Read several allowed computer text files in one bounded call. Same files, same read mode and same local access policy as computer_text_read; only the call count is batched.", action: "computer.text_read_batch", properties: { device_id: DEVICE, space_id: SPACE, paths: { type: "array", items: STRING, minItems: 1, maxItems: 16 }, max_total_bytes: { type: "integer", minimum: 65536, maximum: 786432 }, wait_for_completion_ms: WAIT }, required: ["device_id", "paths"] },
+  { name: "computer_system_metrics", description: "Read bounded CPU, memory and disk usage from the authorized computer. Read-only; requires the dedicated device-system-metrics-read grant and a Runtime that reports the computer.system_metrics capability.", action: "computer.system_metrics", properties: { device_id: DEVICE, space_id: SPACE, wait_for_completion_ms: WAIT }, required: ["device_id"] },
   { name: "computer_search", description: "Search names or bounded text content under an allowed computer root.", action: "computer.search", properties: { device_id: DEVICE, space_id: SPACE, root: STRING, query: STRING, mode: { type: "string", enum: ["name", "content", "both"] }, max_results: { type: "integer", minimum: 1, maximum: 500 }, max_depth: { type: "integer", minimum: 1, maximum: 12 }, include_hidden: BOOLEAN, wait_for_completion_ms: WAIT }, required: ["device_id", "root", "query"] },
   { name: "computer_processes", description: "List bounded system process metadata on the authorized computer.", action: "computer.processes", properties: { device_id: DEVICE, space_id: SPACE, query: STRING, max_items: { type: "integer", minimum: 1, maximum: 1000 }, wait_for_completion_ms: WAIT }, required: ["device_id"] },
   { name: "computer_terminate_process", description: "Terminate one non-critical process only when expected_name still matches the PID.", action: "computer.terminate_process", properties: { device_id: DEVICE, space_id: SPACE, pid: { type: "integer", minimum: 1 }, expected_name: STRING, force: BOOLEAN, tree: BOOLEAN, wait_for_completion_ms: WAIT }, required: ["device_id", "pid", "expected_name"] },
@@ -324,6 +327,8 @@ const READ_ONLY_TOOLS = new Set([
   "computer_file_stat",
   "computer_directory_list",
   "computer_text_read",
+  "computer_text_read_batch",
+  "computer_system_metrics",
   "computer_search",
   "computer_processes",
   "computer_process_status",
@@ -507,6 +512,8 @@ const TOOL_TITLES: Record<string, string> = {
   computer_file_stat: "Inspect computer path",
   computer_directory_list: "List computer directory",
   computer_text_read: "Read computer text",
+  computer_text_read_batch: "Read computer text files",
+  computer_system_metrics: "Inspect device system metrics",
   computer_search: "Search computer files",
   computer_processes: "List system processes",
   computer_terminate_process: "Terminate system process",
@@ -1076,6 +1083,19 @@ const OWNER_GRANT_HINT_BY_ACTION = new Map<string, OwnerGrantHint>([
   ...[...PROJECT_CONTINUITY_ACTIONS].map((action) =>
     [action, { profile: "project-continuity", surface: PROJECT_GRANT_SURFACE }] as const),
   ["ordax.intelligence.respond", { profile: "ordax-intelligence-consult", surface: APP_INTELLIGENCE_GRANT_SURFACE }],
+  ["ordax.surface.status", { profile: "ordax-surface-read", surface: COMPUTER_GRANT_SURFACE }],
+  ["ordax.surface.open", { profile: "ordax-surface-control", surface: COMPUTER_GRANT_SURFACE }],
+  ["forge.app_read", { profile: "forge-app-read", surface: COMPUTER_GRANT_SURFACE }],
+  ["computer.terminal_exec", { profile: "device-native-terminal", surface: COMPUTER_GRANT_SURFACE }],
+  ...[
+    "computer.process_start",
+    "computer.process_status",
+    "computer.process_list",
+    "computer.process_logs",
+    "computer.process_write_stdin",
+    "computer.process_stop",
+  ].map((action) => [action, { profile: "device-native-process", surface: COMPUTER_GRANT_SURFACE }] as const),
+  ["computer.system_metrics", { profile: "device-system-metrics-read", surface: COMPUTER_GRANT_SURFACE }],
   ["usb.list", { profile: "usb-media-read", surface: COMPUTER_GRANT_SURFACE }],
   ["usb.inspect", { profile: "usb-media-read", surface: COMPUTER_GRANT_SURFACE }],
   ...[
@@ -1113,7 +1133,13 @@ const OWNER_GRANT_HINT_BY_ACTION = new Map<string, OwnerGrantHint>([
 function authorizationHintForAction(action: string): JsonObject | null {
   const hint = OWNER_GRANT_HINT_BY_ACTION.get(action);
   if (!hint) return null;
-  const computerAlternative = action.startsWith("computer.")
+  // full-computer-control is only a real alternative when the capability is
+  // actually in that profile. Dedicated-profile capabilities (usb-media-read,
+  // device-system-metrics-read) are never folded into it by inference, and
+  // their preflight rejects a full-computer-control group outright.
+  const inFullComputerControl = COMPUTER_DEVICE_ACTIONS.has(action)
+    || DEVICE_BLENDER_ACTIONS.has(action);
+  const computerAlternative = action.startsWith("computer.") && inFullComputerControl
     ? {
         alternative_owner_profile: "full-computer-control",
         alternative_profile_requires_local_full_access: true,
