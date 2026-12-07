@@ -115,6 +115,15 @@ async function centralSessionContext(
   // _meta at all is required. This is correlation ONLY: the same PostgreSQL
   // session store, Owner central selection, Runtime confirmation and
   // per-action grants still apply, exactly as for the legacy namespaces.
+  // Per-client marker is intended: device binding and Owner selection are
+  // keyed per (owner, client_id) in the session store, so every session of
+  // the same client shares one Central session. A per-conversation marker
+  // (like the legacy conversation marker's) would split one client's device
+  // binding into many sessions with no consumer for them.
+  // The two legacy namespaces are live contracts with live consumers
+  // (the public MCP entry; the native app), not obsolete fallbacks being
+  // replaced — they stay, with no cut date in this change. Removing either
+  // one needs its own Owner decision and migration.
   // Rollout is explicitly flag-gated; missing config fails closed. A client
   // without a signed OAuth token, or whose clientKind is not "product-mcp",
   // is denied here, before any session is opened.

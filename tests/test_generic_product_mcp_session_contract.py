@@ -8,14 +8,6 @@ ROOT = Path(__file__).resolve().parents[1]
 SESSION = ROOT / "control-plane" / "cloudflare" / "src" / "product_central_device_session.ts"
 ENTRY = ROOT / "control-plane" / "cloudflare" / "src" / "product_mcp_entry.ts"
 WRANGLER = ROOT / "control-plane" / "cloudflare" / "wrangler.mcp.toml"
-CLIENT = (
-    Path.home()
-    / "workspace"
-    / "custom-connectors"
-    / "custom.ordax-mcp"
-    / "bin"
-    / "client.py"
-)
 
 
 def _generic_branch(ts: str) -> str:
@@ -96,22 +88,6 @@ class GenericProductMcpSessionContractTests(unittest.TestCase):
         release = (ROOT / "scripts" / "cloudflare" / "check_mcp_release.py").read_text(encoding="utf-8")
         self.assertIn('"PRODUCT_GENERIC_MCP_SESSION_ENABLED":"enabled"', release)
         self.assertIn("generic_mcp_session_rollout_flag_invalid", release)
-
-
-class GenericProductMcpClientContractTests(unittest.TestCase):
-    @unittest.skipUnless(
-        CLIENT.exists(),
-        "Muse connector checkout not present on this machine; "
-        "server-side contract tests above still apply",
-    )
-    def test_client_sends_no_vendor_session_namespace(self):
-        text = CLIENT.read_text(encoding="utf-8")
-        # The v1 per-AI namespace is gone: no nonce, no _meta marker.
-        self.assertNotIn('params["_meta"]', text)
-        self.assertNotIn('"ordax/product-session":', text)
-        self.assertNotIn("_PRODUCT_DIRECT_NONCE", text)
-        self.assertNotIn("secrets.token_urlsafe", text)
-        self.assertNotIn("ORDAX_PRODUCT_DIRECT_SESSION", text)
 
 
 if __name__ == "__main__":
