@@ -4,6 +4,7 @@ import {createHash} from "node:crypto";
 import {
   createForgeAppAdapter,ORDAX_MCP_HOSTNAME,FORGE_INSTANCE_REGISTER_PATH,
   FORGE_INSTANCE_CLAIM_PATH,FORGE_INSTANCE_REPORT_PATH,validForgeCatalog,
+  FORGE_REMOTE_CATALOG_MAX_TOOLS,
 } from "../cloudflare/src/forge_app_adapter.ts";
 
 const OWNER="11111111-1111-4111-8111-111111111111";
@@ -53,6 +54,11 @@ test("Forge catalog validator accepts the App-owned MCP projection and rejects d
   assert.equal(validForgeCatalog([{...CATALOG[0],name:"forge_instances_list"}]),false);
   assert.equal(validForgeCatalog([{...CATALOG[0],name:"forge_catalog_tools"}]),false);
   assert.equal(validForgeCatalog([{...CATALOG[0],name:"forge_tool_dispatch"}]),false);
+  assert.equal(FORGE_REMOTE_CATALOG_MAX_TOOLS,96);
+  const atBudget=Array.from({length:FORGE_REMOTE_CATALOG_MAX_TOOLS},(_,i)=>(
+    {...CATALOG[0],name:`forge_tool_${String(i).padStart(2,"0")}`}));
+  assert.equal(validForgeCatalog(atBudget),true);
+  assert.equal(validForgeCatalog([...atBudget,{...CATALOG[0],name:"forge_tool_overflow"}]),false);
 });
 
 

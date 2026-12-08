@@ -42,6 +42,11 @@ const DEFAULT_WAIT_MS=8000;
 const TERMINAL=new Set(["succeeded","failed","cancelled","expired"]);
 const TOOL_NAME=/^forge_[a-z0-9_]{2,112}$/;
 const HEX64=/^[0-9a-f]{64}$/;
+// Shared with the Forge product (FORGE_REMOTE_MCP_MAX_TOOLS in
+// forge-remote-gateway-client.mjs): the remote catalog budget rose from 64
+// to 96 when host_health and work_watch joined the Owner catalog (MCP P0).
+// Both sides must move together, or the gateway rejects the published catalog.
+export const FORGE_REMOTE_CATALOG_MAX_TOOLS=96;
 
 const CONNECTION_TOOL:ForgeTool=Object.freeze({
   name:"forge_connection_status",
@@ -134,7 +139,7 @@ function validCatalogTool(value:unknown):value is ForgeTool{
   return true;
 }
 export function validForgeCatalog(value:unknown):value is ForgeTool[]{
-  if(!Array.isArray(value)||value.length<1||value.length>64)return false;
+  if(!Array.isArray(value)||value.length<1||value.length>FORGE_REMOTE_CATALOG_MAX_TOOLS)return false;
   const names=new Set<string>();
   for(const tool of value){
     if(!validCatalogTool(tool)||names.has(tool.name)||META_NAMES.has(tool.name))return false;
