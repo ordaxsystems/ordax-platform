@@ -200,13 +200,13 @@ test("cleanup removes only the four reintroduced union overloads and keeps canon
 
     const grants=await db.query(`
       select
-        has_function_privilege('service_role',${"'" + "public.ordax_record_product_presence_v1(uuid,boolean,text,text,text,boolean,uuid,text,boolean,boolean,text,timestamptz)" + "'"},'EXECUTE') as presence_service,
-        has_function_privilege('ordax_edge_executor',${"'" + "public.ordax_record_product_heartbeat_v1(uuid,boolean,text,text,text,boolean,integer,uuid,text,boolean,boolean,text,timestamptz)" + "'"},'EXECUTE') as record_edge,
-        has_function_privilege('ordax_edge_executor',${"'" + "public.ordax_authenticated_product_heartbeat_v1(uuid,text,boolean,text,text,text,boolean,integer,uuid,text,boolean,boolean,text,timestamptz)" + "'"},'EXECUTE') as auth1_edge,
-        has_function_privilege('ordax_edge_executor',${"'" + "public.ordax_authenticated_product_heartbeat_v2(uuid,text,boolean,text,text,text,boolean,integer,text[],uuid,text,boolean,boolean,text,timestamptz)" + "'"},'EXECUTE') as auth2_edge,
-        has_function_privilege('anon',${"'" + "public.ordax_record_product_presence_v1(uuid,boolean,text,text,text,boolean,uuid,text,boolean,boolean,text,timestamptz)" + "'"},'EXECUTE') as anon_exec,
-        has_function_privilege('authenticated',${"'" + "public.ordax_record_product_presence_v1(uuid,boolean,text,text,text,boolean,uuid,text,boolean,boolean,text,timestamptz)" + "'"},'EXECUTE') as authenticated_exec,
-        has_function_privilege('service_role',${"'" + "public.ordax_record_product_heartbeat_v1(uuid,boolean,text,text,text,boolean,integer,uuid,text,boolean,boolean,text,timestamptz)" + "'"},'EXECUTE') as service_record_exec
+        has_function_privilege('service_role','public.ordax_record_product_presence_v1(uuid,boolean,text,text,text,boolean,uuid,text,boolean,boolean,text,timestamptz)','EXECUTE') as presence_service,
+        has_function_privilege('ordax_edge_executor','public.ordax_record_product_heartbeat_v1(uuid,boolean,text,text,text,boolean,integer,uuid,text,boolean,boolean,text,timestamptz)','EXECUTE') as record_edge,
+        has_function_privilege('ordax_edge_executor','public.ordax_authenticated_product_heartbeat_v1(uuid,text,boolean,text,text,text,boolean,integer,uuid,text,boolean,boolean,text,timestamptz)','EXECUTE') as auth1_edge,
+        has_function_privilege('ordax_edge_executor','public.ordax_authenticated_product_heartbeat_v2(uuid,text,boolean,text,text,text,boolean,integer,text[],uuid,text,boolean,boolean,text,timestamptz)','EXECUTE') as auth2_edge,
+        has_function_privilege('anon','public.ordax_record_product_presence_v1(uuid,boolean,text,text,text,boolean,uuid,text,boolean,boolean,text,timestamptz)','EXECUTE') as anon_exec,
+        has_function_privilege('authenticated','public.ordax_record_product_presence_v1(uuid,boolean,text,text,text,boolean,uuid,text,boolean,boolean,text,timestamptz)','EXECUTE') as authenticated_exec,
+        has_function_privilege('service_role','public.ordax_record_product_heartbeat_v1(uuid,boolean,text,text,text,boolean,integer,uuid,text,boolean,boolean,text,timestamptz)','EXECUTE') as service_record_exec
     `);
     assert.deepEqual(grants.rows[0],{
       presence_service:true,record_edge:true,auth1_edge:true,auth2_edge:true,
