@@ -36,7 +36,7 @@ function presence(body: Record<string, unknown> | null): Presence | null {
     || !(body.agent_version === null || (typeof body.agent_version === "string"
       && body.agent_version.length >= 1 && body.agent_version.length <= 80
       && body.agent_version.trim() === body.agent_version
-      && !/[\\x00-\\x1f\\x7f]/.test(body.agent_version)))
+      && !/[\x00-\x1f\x7f]/.test(body.agent_version)))
     || !(body.capability_digest === null || (typeof body.capability_digest === "string"
       && /^[0-9a-f]{64}$/.test(body.capability_digest)))) return null;
 
