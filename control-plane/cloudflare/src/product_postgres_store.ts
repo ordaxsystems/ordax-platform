@@ -513,14 +513,52 @@ export function productPostgresConfigured(env: ProductPostgresEnv): boolean {
  * This is the existing PostgreSQL authority, not a second health backend.
  * The returned diagnosis is public-safe; do not propagate pg exception text.
  */
+export const PRODUCT_HEARTBEAT_RPC_CONTRACT_QUERY = `
+select 1::int as alive,
+(
+  (select count(*)
+     from pg_catalog.pg_proc p
+     join pg_catalog.pg_namespace n on n.oid=p.pronamespace
+    where n.nspname='public'
+      and p.proname in (
+        'ordax_record_product_presence_v1',
+        'ordax_record_product_heartbeat_v1',
+        'ordax_authenticated_product_heartbeat_v1',
+        'ordax_authenticated_product_heartbeat_v2'
+      )) = 4
+  and pg_catalog.to_regprocedure('public.ordax_record_product_presence_v1(uuid,boolean,text,text,text,boolean,uuid,text,boolean,boolean,text,timestamptz)') is not null
+  and pg_catalog.to_regprocedure('public.ordax_record_product_heartbeat_v1(uuid,boolean,text,text,text,boolean,integer,uuid,text,boolean,boolean,text,timestamptz)') is not null
+  and pg_catalog.to_regprocedure('public.ordax_authenticated_product_heartbeat_v1(uuid,text,boolean,text,text,text,boolean,integer,uuid,text,boolean,boolean,text,timestamptz)') is not null
+  and pg_catalog.to_regprocedure('public.ordax_authenticated_product_heartbeat_v2(uuid,text,boolean,text,text,text,boolean,integer,text[],uuid,text,boolean,boolean,text,timestamptz)') is not null
+  and (select p.pronargdefaults=7 and p.prosecdef and 'search_path=""'=any(p.proconfig)
+         from pg_catalog.pg_proc p where p.oid=pg_catalog.to_regprocedure('public.ordax_record_product_presence_v1(uuid,boolean,text,text,text,boolean,uuid,text,boolean,boolean,text,timestamptz)'))
+  and (select p.pronargdefaults=6 and p.prosecdef and 'search_path=""'=any(p.proconfig)
+         from pg_catalog.pg_proc p where p.oid=pg_catalog.to_regprocedure('public.ordax_record_product_heartbeat_v1(uuid,boolean,text,text,text,boolean,integer,uuid,text,boolean,boolean,text,timestamptz)'))
+  and (select p.pronargdefaults=6 and p.prosecdef and 'search_path=""'=any(p.proconfig)
+         from pg_catalog.pg_proc p where p.oid=pg_catalog.to_regprocedure('public.ordax_authenticated_product_heartbeat_v1(uuid,text,boolean,text,text,text,boolean,integer,uuid,text,boolean,boolean,text,timestamptz)'))
+  and (select p.pronargdefaults=6 and p.prosecdef and 'search_path=""'=any(p.proconfig)
+         from pg_catalog.pg_proc p where p.oid=pg_catalog.pg_proc.oid and p.oid=pg_catalog.to_regprocedure('public.ordax_authenticated_product_heartbeat_v2(uuid,text,boolean,text,text,text,boolean,integer,text[],uuid,text,boolean,boolean,text,timestamptz)'))
+  and has_function_privilege('service_role','public.ordax_record_product_presence_v1(uuid,boolean,text,text,text,boolean,uuid,text,boolean,boolean,text,timestamptz)','EXECUTE')
+  and has_function_privilege('ordax_edge_executor','public.ordax_record_product_heartbeat_v1(uuid,boolean,text,text,text,boolean,integer,uuid,text,boolean,boolean,text,timestamptz)','EXECUTE')
+  and has_function_privilege('ordax_edge_executor','public.ordax_authenticated_product_heartbeat_v1(uuid,text,boolean,text,text,text,boolean,integer,uuid,text,boolean,boolean,text,timestamptz)','EXECUTE')
+  and has_function_privilege('ordax_edge_executor','public.ordax_authenticated_product_heartbeat_v2(uuid,text,boolean,text,text,text,boolean,integer,text[],uuid,text,boolean,boolean,text,timestamptz)','EXECUTE')
+  and not has_function_privilege('anon','public.ordax_record_product_presence_v1(uuid,boolean,text,text,text,boolean,uuid,text,boolean,boolean,text,timestamptz)','EXECUTE')
+  and not has_function_privilege('authenticated','public.ordax_record_product_presence_v1(uuid,boolean,text,text,text,boolean,uuid,text,boolean,boolean,text,timestamptz)','EXECUTE')
+  and not has_function_privilege('service_role','public.ordax_record_product_heartbeat_v1(uuid,boolean,text,text,text,boolean,integer,uuid,text,boolean,boolean,text,timestamptz)','EXECUTE')
+  and not has_function_privilege('service_role','public.ordax_authenticated_product_heartbeat_v1(uuid,text,boolean,text,text,text,boolean,integer,uuid,text,boolean,boolean,text,timestamptz)','EXECUTE')
+  and not has_function_privilege('service_role','public.ordax_authenticated_product_heartbeat_v2(uuid,text,boolean,text,text,text,boolean,integer,text[],uuid,text,boolean,boolean,text,timestamptz)','EXECUTE')
+) as heartbeat_rpc_contract_valid
+`;
+
 export type ProductPostgresReadiness = Readonly<{
   ok: boolean;
-  error: "product_postgres_unconfigured" | "product_postgres_unavailable" | null;
-  failure_stage?: "connect" | "query" | "decode";
+  error: "product_postgres_unconfigured" | "product_postgres_unavailable" |
+    "product_postgres_rpc_contract_invalid" | null;
+  failure_stage?: "connect" | "query" | "contract" | "decode";
 }>;
 type ReadinessClient = {
   connect(): Promise<void>;
-  query(sql: string): Promise<{ rows: Array<{ alive?: unknown }> }>;
+  query(sql: string): Promise<{ rows: Array<{ alive?: unknown; heartbeat_rpc_contract_valid?: unknown }> }>;
   end(): Promise<void>;
 };
 
@@ -532,15 +570,27 @@ export async function checkCanonicalProductPostgresReadiness(
   const connectionString = configuredConnectionString(env);
   if (!connectionString) return { ok: false, error: "product_postgres_unconfigured" };
   let client: ReadinessClient | null = null;
-  let phase: "connect" | "query" | "decode" = "connect";
+  let phase: "connect" | "query" | "contract" | "decode" = "connect";
   try {
     client = createClient(connectionString);
     await client.connect();
     phase = "query";
-    const result = await client.query("select 1::int as alive");
+    const result = await client.query(PRODUCT_HEARTBEAT_RPC_CONTRACT_QUERY);
     phase = "decode";
     if (result.rows.length !== 1 || result.rows[0]?.alive !== 1) {
       return { ok: false, error: "product_postgres_unavailable", failure_stage: phase };
+    }
+    phase = "contract";
+    if (result.rows[0]?.heartbeat_rpc_contract_valid !== true) {
+      console.error(JSON.stringify({
+        event: "product_postgres_rpc_contract_failure",
+        contract: "heartbeat-v1-superset",
+      }));
+      return {
+        ok: false,
+        error: "product_postgres_rpc_contract_invalid",
+        failure_stage: "contract",
+      };
     }
     return { ok: true, error: null };
   } catch (error) {
