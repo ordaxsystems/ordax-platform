@@ -1844,6 +1844,17 @@
         "path": "control-plane/supabase/migrations/20261208114046_product_heartbeat_rpc_overload_cleanup_v1.sql",
         "blob_sha": "a000a20c7f6a6f1eba3ac9f2b0c6a9a8536c2cc0"
       }
+    },
+    {
+      "name": "20261208130300_forge_mcp_catalog_cap_128_v1",
+      "applied_version": "20261208133235",
+      "state": "applied",
+      "ledger_source_relation": "exact",
+      "source": {
+        "repository": "ordaxsystems/ordax-platform",
+        "path": "control-plane/supabase/migrations/20261208130300_forge_mcp_catalog_cap_128_v1.sql",
+        "blob_sha": "e2687beab21272528df871747bf81f0da32a5f22"
+      }
     }
   ]
 }
