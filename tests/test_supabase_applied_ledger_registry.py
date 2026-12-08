@@ -89,7 +89,7 @@ class AppliedSupabaseLedgerRegistryTests(unittest.TestCase):
                 continue
             self.assertEqual(entry["state"], "applied")
             self.assertEqual(entry["ledger_source_relation"], "exact")
-            self.assertRegex(entry["applied_version"], r"^\\d{14}$")
+            self.assertRegex(entry["applied_version"], r"^\d{14}$")
             self.assertEqual(source_path.parent, archive_relative)
 
         archived_files = {path.name for path in ARCHIVE.glob("*.sql")}
