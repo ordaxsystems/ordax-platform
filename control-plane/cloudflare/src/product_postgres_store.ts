@@ -1,6 +1,7 @@
 import { openPostgresSession } from "./data_postgres_driver.ts";
 import { scheduleProductDeviceWake } from "./product_device_wake.ts";
 import { encodePostgresTextArrayLiteral, InvalidPostgresTextArrayError } from "./product_postgres_text_array.ts";
+import type { DesktopSessionAttestation } from "./product_desktop_session.ts";
 import {
   canonicalRemoteClient,
   canonicalRemoteGrantGroup,
@@ -29,6 +30,8 @@ export interface ProductPostgresEnv {
   MCP_USAGE_METER_MODE?: string;
   /** High-entropy Cloudflare secret; required for retry fingerprints. */
   MCP_USAGE_FINGERPRINT_KEY?: string;
+  /** Desktop login is observational unless explicitly enabled for device actions. */
+  PRODUCT_DESKTOP_LOGIN_REQUIRED?: string;
 }
 
 export type ProductMcpUsageRecording = Readonly<{
@@ -1280,6 +1283,9 @@ export async function recordProductHeartbeatAuthenticated(
     force: boolean;
     maxConcurrentJobs: number;
     actions?: readonly string[];
+    instanceId?: string | null;
+    catalogDigest?: string | null;
+    desktopSession?: DesktopSessionAttestation | null;
   },
 ): Promise<{ok: boolean; recorded?: boolean; error?: string}> {
   if (!Number.isInteger(input.maxConcurrentJobs)
@@ -1294,12 +1300,12 @@ export async function recordProductHeartbeatAuthenticated(
       p_capability_digest: input.capabilityDigest,
       p_force: input.force,
       p_max_concurrent_jobs: input.maxConcurrentJobs,
-      p_instance_id: null,
-      p_catalog_digest: null,
-      p_desktop_session_account_authenticated: null,
-      p_desktop_session_pin_unlocked: null,
-      p_desktop_session_subject_fingerprint: null,
-      p_desktop_session_attested_at: null,
+      p_instance_id: input.instanceId ?? null,
+      p_catalog_digest: input.catalogDigest ?? null,
+      p_desktop_session_account_authenticated: input.desktopSession?.accountAuthenticated ?? null,
+      p_desktop_session_pin_unlocked: input.desktopSession?.pinUnlocked ?? null,
+      p_desktop_session_subject_fingerprint: input.desktopSession?.subjectFingerprint ?? null,
+      p_desktop_session_attested_at: input.desktopSession?.attestedAt ?? null,
   };
   // A real registered Runtime may supply its canonical action set only at
   // startup or when the digest changes. Both RPCs retain ONE authenticated
@@ -1356,6 +1362,9 @@ export async function recordProductPresence(
     runtimeKind: "ordax-os" | "desktop-agent" | "mobile-client" | "other" | null;
     agentVersion: string | null;
     capabilityDigest: string | null;
+    instanceId?: string | null;
+    catalogDigest?: string | null;
+    desktopSession?: DesktopSessionAttestation | null;
     force?: boolean;
   },
 ): Promise<boolean> {
@@ -1366,12 +1375,12 @@ export async function recordProductPresence(
     p_agent_version: input.agentVersion,
     p_capability_digest: input.capabilityDigest,
     p_force: input.force ?? false,
-    p_instance_id: null,
-    p_catalog_digest: null,
-    p_desktop_session_account_authenticated: null,
-    p_desktop_session_pin_unlocked: null,
-    p_desktop_session_subject_fingerprint: null,
-    p_desktop_session_attested_at: null,
+    p_instance_id: input.instanceId ?? null,
+    p_catalog_digest: input.catalogDigest ?? null,
+    p_desktop_session_account_authenticated: input.desktopSession?.accountAuthenticated ?? null,
+    p_desktop_session_pin_unlocked: input.desktopSession?.pinUnlocked ?? null,
+    p_desktop_session_subject_fingerprint: input.desktopSession?.subjectFingerprint ?? null,
+    p_desktop_session_attested_at: input.desktopSession?.attestedAt ?? null,
   });
 }
 
