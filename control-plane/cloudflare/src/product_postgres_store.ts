@@ -430,25 +430,21 @@ const RPC_SPECS = {
   },
   ordax_record_product_heartbeat_v1: {
     keys: [
-      "p_device_id", "p_online", "p_runtime_kind", "p_agent_version",
-      "p_capability_digest", "p_force", "p_max_concurrent_jobs",
+      "p_device_id", "p_online", "p_runtime_kind", "p_agent_version", "p_capability_digest", "p_force", "p_max_concurrent_jobs", "p_instance_id", "p_catalog_digest",
     ],
-    casts: ["uuid", "boolean", "text", "text", "text", "boolean", "integer"],
+    casts: ["uuid", "boolean", "text", "text", "text", "boolean", "integer", "uuid", "text"],
   },
   ordax_authenticated_product_heartbeat_v1: {
     keys: [
-      "p_device_id", "p_token_sha256", "p_online", "p_runtime_kind",
-      "p_agent_version", "p_capability_digest", "p_force", "p_max_concurrent_jobs",
+      "p_device_id", "p_token_sha256", "p_online", "p_runtime_kind", "p_agent_version", "p_capability_digest", "p_force", "p_max_concurrent_jobs", "p_instance_id", "p_catalog_digest",
     ],
-    casts: ["uuid", "text", "boolean", "text", "text", "text", "boolean", "integer"],
+    casts: ["uuid", "text", "boolean", "text", "text", "text", "boolean", "integer", "uuid", "text"],
   },
   ordax_authenticated_product_heartbeat_v2: {
     keys: [
-      "p_device_id", "p_token_sha256", "p_online", "p_runtime_kind",
-      "p_agent_version", "p_capability_digest", "p_force", "p_max_concurrent_jobs",
-      "p_actions",
+      "p_device_id", "p_token_sha256", "p_online", "p_runtime_kind", "p_agent_version", "p_capability_digest", "p_force", "p_max_concurrent_jobs", "p_actions", "p_instance_id", "p_catalog_digest",
     ],
-    casts: ["uuid", "text", "boolean", "text", "text", "text", "boolean", "integer", "text[]"],
+    casts: ["uuid", "text", "boolean", "text", "text", "text", "boolean", "integer", "text[]", "uuid", "text"],
   },
   ordax_record_product_capacity_v1: {
     keys: ["p_device_id", "p_max_concurrent_jobs"],
@@ -456,14 +452,9 @@ const RPC_SPECS = {
   },
   ordax_record_product_presence_v1: {
     keys: [
-      "p_device_id",
-      "p_online",
-      "p_runtime_kind",
-      "p_agent_version",
-      "p_capability_digest",
-      "p_force",
+      "p_device_id", "p_online", "p_runtime_kind", "p_agent_version", "p_capability_digest", "p_force", "p_instance_id", "p_catalog_digest",
     ],
-    casts: ["uuid", "boolean", "text", "text", "text", "boolean"],
+    casts: ["uuid", "boolean", "text", "text", "text", "boolean", "uuid", "text"],
   },
   ordax_record_product_mcp_usage_v1: {
     keys: ["p_owner_user_id", "p_client_id", "p_tool_name", "p_request_fingerprint"],
@@ -1253,6 +1244,8 @@ export async function recordProductHeartbeatAuthenticated(
       p_capability_digest: input.capabilityDigest,
       p_force: input.force,
       p_max_concurrent_jobs: input.maxConcurrentJobs,
+      p_instance_id: null,
+      p_catalog_digest: null,
   };
   // A real registered Runtime may supply its canonical action set only at
   // startup or when the digest changes. Both RPCs retain ONE authenticated
@@ -1291,6 +1284,8 @@ export async function recordProductHeartbeat(
       p_capability_digest: input.capabilityDigest,
       p_force: input.force,
       p_max_concurrent_jobs: input.maxConcurrentJobs,
+      p_instance_id: null,
+      p_catalog_digest: null,
     },
   );
 }
@@ -1313,6 +1308,8 @@ export async function recordProductPresence(
     p_agent_version: input.agentVersion,
     p_capability_digest: input.capabilityDigest,
     p_force: input.force ?? false,
+    p_instance_id: null,
+    p_catalog_digest: null,
   });
 }
 

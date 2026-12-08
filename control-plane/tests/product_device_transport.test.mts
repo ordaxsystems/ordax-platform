@@ -277,6 +277,30 @@ test("Device heartbeat performs one authenticated atomic SQL RPC", () => {
 });
 
 
+test("heartbeat and presence select the explicit Desktop-instance RPC overloads", () => {
+  const store = fs.readFileSync(path.resolve(HERE,
+    "../cloudflare/src/product_postgres_store.ts"), "utf8");
+  const rpcNames = [
+    "ordax_record_product_heartbeat_v1",
+    "ordax_authenticated_product_heartbeat_v1",
+    "ordax_authenticated_product_heartbeat_v2",
+    "ordax_record_product_presence_v1",
+  ];
+  for (const name of rpcNames) {
+    const block = store.split("  " + name + ": {")[1]?.split("\n  },")[0];
+    assert.ok(block, name + " RPC spec must exist");
+    assert.match(block, /"p_instance_id", "p_catalog_digest"/);
+    const castsLine = block.split("\n").find(line => line.trim().startsWith("casts:"));
+    assert.ok(castsLine, name + " casts must exist");
+    assert.ok(castsLine.trim().endsWith('"uuid", "text"],'),
+      name + " must bind instance_id/catalog_digest as the final typed args");
+  }
+  const explicitNullPayloads = store.match(
+    /p_instance_id:\s*null,\s*p_catalog_digest:\s*null/g,
+  ) ?? [];
+  assert.equal(explicitNullPayloads.length, 3,
+    "legacy Runtime heartbeat calls must explicitly select the instance overload with null metadata");
+});
 test("heartbeat keeps one canonical digest and sends a bounded registry only on change", () => {
   const source = fs.readFileSync(SRC, "utf8");
   assert.equal(source.includes('body.capabilities_digest'), true);
