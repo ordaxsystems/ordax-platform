@@ -52,7 +52,10 @@ test("ordax_targets projects Desktop session and instance metadata from one pres
       create or replace function private.ordax_product_presence_online_v1(boolean,timestamptz,timestamptz)
         returns boolean language sql stable as $$ select coalesce($1,false) $$;
       create or replace function private.ordax_resolve_product_remote_grant_v1(uuid,uuid,uuid,uuid,text,text,text,text)
-        returns uuid language sql volatile as $$ select null::uuid $$;
+        returns uuid language sql volatile as $ select null::uuid $;
+      create function public.ordax_list_product_targets_v1(uuid,text,text)
+        returns jsonb language sql security definer set search_path = ''
+        as $ select '{}'::jsonb $;
     `);
 
     await db.exec(migration);
