@@ -277,30 +277,37 @@ test("Device heartbeat performs one authenticated atomic SQL RPC", () => {
 });
 
 
-test("heartbeat and presence select the explicit Desktop-instance RPC overloads", () => {
+test("all heartbeat SQL paths use one canonical superset signature", () => {
   const store = fs.readFileSync(path.resolve(HERE,
     "../cloudflare/src/product_postgres_store.ts"), "utf8");
   const rpcNames = [
+    "ordax_record_product_presence_v1",
     "ordax_record_product_heartbeat_v1",
     "ordax_authenticated_product_heartbeat_v1",
     "ordax_authenticated_product_heartbeat_v2",
-    "ordax_record_product_presence_v1",
+  ];
+  const metadataKeys = [
+    '"p_instance_id"', '"p_catalog_digest"',
+    '"p_desktop_session_account_authenticated"', '"p_desktop_session_pin_unlocked"',
+    '"p_desktop_session_subject_fingerprint"', '"p_desktop_session_attested_at"',
   ];
   for (const name of rpcNames) {
     const block = store.split("  " + name + ": {")[1]?.split("\n  },")[0];
     assert.ok(block, name + " RPC spec must exist");
-    assert.match(block, /"p_instance_id", "p_catalog_digest"/);
+    for (const key of metadataKeys) assert.ok(block.includes(key), name + " lacks " + key);
     const castsLine = block.split("\n").find(line => line.trim().startsWith("casts:"));
     assert.ok(castsLine, name + " casts must exist");
-    assert.ok(castsLine.trim().endsWith('"uuid", "text"],'),
-      name + " must bind instance_id/catalog_digest as the final typed args");
+    assert.ok(castsLine.trim().endsWith(
+      '"uuid", "text", "boolean", "boolean", "text", "timestamptz"],',
+    ), name + " must bind the full metadata superset in canonical type order");
   }
   const explicitNullPayloads = store.match(
-    /p_instance_id:\s*null,\s*p_catalog_digest:\s*null/g,
+    /p_instance_id:\s*null,\s*p_catalog_digest:\s*null,\s*p_desktop_session_account_authenticated:\s*null,\s*p_desktop_session_pin_unlocked:\s*null,\s*p_desktop_session_subject_fingerprint:\s*null,\s*p_desktop_session_attested_at:\s*null/g,
   ) ?? [];
   assert.equal(explicitNullPayloads.length, 3,
-    "legacy Runtime heartbeat calls must explicitly select the instance overload with null metadata");
+    "current Runtime calls must explicitly bind every optional metadata slot, not rely on PostgreSQL defaults");
 });
+
 test("heartbeat keeps one canonical digest and sends a bounded registry only on change", () => {
   const source = fs.readFileSync(SRC, "utf8");
   assert.equal(source.includes('body.capabilities_digest'), true);
