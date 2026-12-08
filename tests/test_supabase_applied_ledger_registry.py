@@ -71,16 +71,32 @@ class AppliedSupabaseLedgerRegistryTests(unittest.TestCase):
         self.assertTrue((ARCHIVE / "README.md").is_file())
         content = (ARCHIVE / "README.md").read_text(encoding="utf-8")
         self.assertIn("Never apply/replay", content)
-        archived_entries = {
-            Path(entry["source"]["path"]).name
+        archive_relative = Path("control-plane") / "supabase" / "applied-ledger"
+        archived_paths = [
+            Path(entry["source"]["path"])
             for entry in self.entries
-            if entry.get("recovered_from", {}).get("kind") == "supabase_applied_ledger_statement"
-        }
+            if Path(entry["source"]["path"]).parent == archive_relative
+        ]
+        archived_entries = {path.name for path in archived_paths}
+        self.assertEqual(
+            len(archived_paths),
+            len(archived_entries),
+            "each applied-ledger source must be registry-pinned exactly once",
+        )
+        for entry in self.entries:
+            source_path = Path(entry["source"]["path"])
+            if source_path.parent != archive_relative:
+                continue
+            self.assertEqual(entry["state"], "applied")
+            self.assertEqual(entry["ledger_source_relation"], "exact")
+            self.assertRegex(entry["applied_version"], r"^\\d{14}$")
+            self.assertEqual(source_path.parent, archive_relative)
+
         archived_files = {path.name for path in ARCHIVE.glob("*.sql")}
         self.assertEqual(
             archived_files,
             archived_entries,
-            "every recovered applied migration must be registry-pinned exactly once; no orphan archive files",
+            "every applied-ledger SQL file must be registry-pinned exactly once; no orphan archive files",
         )
 
 
