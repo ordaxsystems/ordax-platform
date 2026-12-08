@@ -1800,6 +1800,17 @@
         "path": "control-plane/supabase/migrations/20261208041000_forge_mcp_instances_prune_v1.sql",
         "blob_sha": "7c8d92acf0709b0fd45bad3834b66e47312ec1db"
       }
+    },
+    {
+      "name": "20261208100000_product_heartbeat_rpc_canonical_v1",
+      "applied_version": "20261208093042",
+      "state": "applied",
+      "ledger_source_relation": "exact",
+      "source": {
+        "repository": "ordaxsystems/ordax-platform",
+        "path": "control-plane/supabase/migrations/20261208100000_product_heartbeat_rpc_canonical_v1.sql",
+        "blob_sha": "03b7d0533fbc5dea5949f1aa12b225c01b65baa9"
+      }
     }
   ]
 }
