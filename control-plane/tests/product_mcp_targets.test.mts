@@ -398,3 +398,64 @@ test("heartbeat runtime identity distinguishes targets and invalid identity stay
   assert.equal(targets[3].runtime_kind, "desktop-agent");
   assert.equal(targets[3].agent_version, null);
 });
+
+test("target projection preserves only validated Desktop instance and login metadata", async () => {
+  const validId = "11111111-1111-4111-8111-111111111111";
+  const invalidId = "not-a-device";
+  const catalogDigest = "b".repeat(64);
+  const subjectFingerprint = "c".repeat(64);
+  const attestedAt = new Date().toISOString();
+  const result = (await listTargets([
+    {
+      device_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      device_name: "Desktop valid",
+      online: true,
+      runtime_kind: "desktop-agent",
+      instance_id: validId,
+      catalog_digest: catalogDigest,
+      desktop_session: {
+        account_authenticated: true,
+        pin_unlocked: false,
+        subject_fingerprint: subjectFingerprint,
+        attested_at: attestedAt,
+      },
+      grant_groups: [],
+    },
+    {
+      device_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      device_name: "Desktop invalid",
+      online: true,
+      instance_id: invalidId,
+      catalog_digest: "bad",
+      desktop_session: {
+        account_authenticated: "yes",
+        pin_unlocked: false,
+        subject_fingerprint: "email@example.invalid",
+        attested_at: "not-a-date",
+      },
+      grant_groups: [],
+    },
+  ])).body.result.structuredContent;
+
+  assert.deepEqual(
+    {
+      instance_id: result.targets[0].instance_id,
+      catalog_digest: result.targets[0].catalog_digest,
+      desktop_session: result.targets[0].desktop_session,
+    },
+    {
+      instance_id: validId,
+      catalog_digest: catalogDigest,
+      desktop_session: {
+        account_authenticated: true,
+        pin_unlocked: false,
+        subject_fingerprint: subjectFingerprint,
+        attested_at: attestedAt,
+      },
+    },
+  );
+  assert.equal(result.targets[1].instance_id, null);
+  assert.equal(result.targets[1].catalog_digest, null);
+  assert.equal(result.targets[1].desktop_session, null);
+});
+
