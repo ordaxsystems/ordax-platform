@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   canonicalDeviceHeartbeatDigest,
+  parseDesktopInstance,
   canonicalHeartbeatCapabilities,
   canonicalDeviceLeaseSeconds,
   canonicalDeviceActionProgress,
@@ -304,8 +305,16 @@ test("all heartbeat SQL paths use one canonical superset signature", () => {
   const explicitNullPayloads = store.match(
     /p_instance_id:\s*null,\s*p_catalog_digest:\s*null,\s*p_desktop_session_account_authenticated:\s*null,\s*p_desktop_session_pin_unlocked:\s*null,\s*p_desktop_session_subject_fingerprint:\s*null,\s*p_desktop_session_attested_at:\s*null/g,
   ) ?? [];
-  assert.equal(explicitNullPayloads.length, 3,
-    "current Runtime calls must explicitly bind every optional metadata slot, not rely on PostgreSQL defaults");
+  assert.equal(explicitNullPayloads.length, 2,
+    "non-authenticated internal paths must explicitly bind optional metadata as null");
+  const authenticated = store.split("export async function recordProductHeartbeatAuthenticated(")[1]
+    ?.split("\nexport async function recordProductHeartbeat(")[0];
+  assert.ok(authenticated);
+  assert.ok(authenticated.includes("instanceId?: string | null"));
+  assert.ok(authenticated.includes("catalogDigest?: string | null"));
+  assert.ok(authenticated.includes("desktopSession?: DesktopSessionAttestation | null"));
+  assert.ok(authenticated.includes("p_instance_id: input.instanceId ?? null"));
+  assert.ok(authenticated.includes("p_desktop_session_account_authenticated: input.desktopSession?.accountAuthenticated ?? null"));
 });
 
 test("heartbeat keeps one canonical digest and sends a bounded registry only on change", () => {
@@ -329,6 +338,37 @@ test("canonical heartbeat accepts only digest-based Native and desktop payloads"
     status: "busy", agent_version: "1.31.0", runtime_kind: "ordax-os",
     capabilities_digest: digest.toUpperCase(),
   }), digest);
+});
+
+test("Desktop heartbeat metadata allowlist and instance pair reject partial or malformed identity", () => {
+  const digest = "ab".repeat(32);
+  const instance = "11111111-1111-4111-8111-111111111111";
+  assert.deepEqual(parseDesktopInstance({}), { instanceId: null, catalogDigest: null });
+  assert.deepEqual(parseDesktopInstance({ instance_id: null, catalog_digest: null }), {
+    instanceId: null, catalogDigest: null,
+  });
+  assert.deepEqual(parseDesktopInstance({ instance_id: instance, catalog_digest: digest }), {
+    instanceId: instance, catalogDigest: digest,
+  });
+  assert.equal(parseDesktopInstance({ instance_id: instance }), null);
+  assert.equal(parseDesktopInstance({ catalog_digest: digest }), null);
+  assert.equal(parseDesktopInstance({ instance_id: "bad", catalog_digest: digest }), null);
+  assert.equal(parseDesktopInstance({ instance_id: instance, catalog_digest: "A".repeat(64) }), null);
+
+  const session = {
+    account_authenticated: true,
+    pin_unlocked: false,
+    subject_fingerprint: "c".repeat(64),
+    attested_at: new Date().toISOString(),
+  };
+  assert.equal(canonicalDeviceHeartbeatDigest({
+    status: "online", agent_version: "1.31.0", capabilities_digest: digest,
+    instance_id: instance, catalog_digest: digest, desktop_session: session,
+  }), digest);
+  assert.equal(canonicalDeviceHeartbeatDigest({
+    status: "online", agent_version: "1.31.0", capabilities_digest: digest,
+    desktop_session: session, unexpected_authority: true,
+  }), null);
 });
 
 test("unauthenticated capability arrays and forged authority fields fail closed", () => {
