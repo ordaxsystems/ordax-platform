@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  catalogAllowsProjectsList,
   catalogAllowsRepositoryCatalog,
+  createAttestedProjectsListHandler,
   createAttestedRepositoryCatalogHandler,
 } from "../cloudflare/src/product_mcp_attested_repository_catalog.ts";
 
@@ -216,4 +218,65 @@ test("second Owner device repository catalog respects its own read grant", async
   assert.equal((await response.json()).device_id, other);
   assert.equal(delivered.deviceId, other);
   assert.equal(delivered.capability, "workspace.repository_catalog");
+});
+
+test("projects list shares the repository catalog read preflight, not the catalog capability", () => {
+  const listCatalog = {
+    ok: true,
+    targets: [{
+      device_id: DEVICE,
+      grant_groups: [{
+        profile_key: "repository-catalog-read",
+        space_id: null,
+        project_id: null,
+        valid_until: null,
+        capabilities: [{ capability: "projects.list", access_mode: "read" }],
+      }],
+    }],
+  };
+  assert.equal(catalogAllowsProjectsList(listCatalog, DEVICE), true);
+  assert.equal(catalogAllowsProjectsList(catalog(), DEVICE), false);
+  assert.equal(catalogAllowsRepositoryCatalog(listCatalog, DEVICE), false);
+});
+
+function listRequest(deviceId = DEVICE) {
+  return new Request("https://mcp.example/v3/product/actions", {
+    method: "POST", headers: { authorization: "Bearer <redacted>", "content-type": "application/json" },
+    body: JSON.stringify({
+      device_id: deviceId, space_id: null,
+      action: "projects.list", project: null, arguments: {},
+    }),
+  });
+}
+
+test("projects list enqueues a read-only action for the attested device", async () => {
+  let observed: any = null;
+  const handler = createAttestedProjectsListHandler(ENV, TRUSTED, {
+    authenticate: identity,
+    listTargets: async () => ({
+      ok: true,
+      targets: [{
+        device_id: DEVICE,
+        grant_groups: [{
+          profile_key: "repository-catalog-read",
+          space_id: null,
+          project_id: null,
+          valid_until: null,
+          capabilities: [{ capability: "projects.list", access_mode: "read" }],
+        }],
+      }],
+    }),
+    enqueue: async (_env, input) => {
+      observed = input;
+      return { ok: true, replayed: false, request_id: REQUEST, effect_id: EFFECT, status: "queued" };
+    },
+    now: () => 1_700_000_000_000,
+    operationId: () => OPERATION,
+  });
+  const response = await handler(listRequest());
+  assert.equal(response.status, 202);
+  assert.equal(observed.capability, "projects.list");
+  assert.equal(observed.accessMode, "read");
+  assert.deepEqual(observed.payload, {});
+  assert.equal(observed.idempotencyKey, `mcp-read-${OPERATION}`);
 });

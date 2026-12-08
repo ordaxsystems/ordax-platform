@@ -30,6 +30,7 @@ import {
   OWNER_DEVICE_COMPUTER_GRANT_PROFILES,
   NATIVE_SURFACE_DEVICE_ACTIONS,
   NATIVE_INTELLIGENCE_DEVICE_ACTIONS,
+  APP_INTELLIGENCE_DEVICE_ACTIONS,
   DEVICE_BLENDER_ACTIONS,
   DEVICE_SYSTEM_METRICS_ACTIONS,
   USB_MEDIA_DEVICE_ACTIONS,
@@ -93,6 +94,7 @@ export const ATTESTED_MCP_DEVICE_ACTIONS: ReadonlySet<string> = new Set([
   "forge.app_read",
   ...NATIVE_SURFACE_DEVICE_ACTIONS,
   ...NATIVE_INTELLIGENCE_DEVICE_ACTIONS,
+  ...APP_INTELLIGENCE_DEVICE_ACTIONS,
   ...DEVICE_BLENDER_ACTIONS,
   ...OBSERVE_ACTIONS,
   ...INTERACTIVE_ACTIONS,
@@ -126,6 +128,7 @@ function requiredProfile(action: string): string | null {
   if (DEVICE_BLENDER_ACTIONS.has(action)) return "device-blender-control";
   if (USB_MEDIA_DEVICE_ACTIONS.has(action)) return "usb-media-read";
   if (DEVICE_SYSTEM_METRICS_ACTIONS.has(action)) return "device-system-metrics-read";
+  if (APP_INTELLIGENCE_DEVICE_ACTIONS.has(action)) return "app-intelligence-read";
   if (action === "forge.app_read") return "forge-app-read";
   if (action === "ordax.surface.status") return "ordax-surface-read";
   if (action === "ordax.surface.open") return "ordax-surface-control";
@@ -199,6 +202,9 @@ export function validAttestedDeviceActionArguments(action: string, value: unknow
     && (value.maxTokens === undefined || boundedInteger(value.maxTokens, 1, 2048));
   if (action === "ordax.surface.open") return keysOnly(value, ["appId"])
     && ["account", "settings", "system", "store"].includes(value.appId as string);
+  if (action === "intelligence.app_catalog") return keys.length === 0;
+  if (action === "intelligence.app_detail") return keysOnly(value, ["app_id"])
+    && boundedString(value.app_id, 4096);
 
   if (["computer.access_status", "computer.active_window", "computer.screen_info"].includes(action)) {
     return keys.length === 0;

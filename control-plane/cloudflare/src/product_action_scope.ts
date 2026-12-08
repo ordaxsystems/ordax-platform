@@ -49,6 +49,33 @@ export function deviceBlenderAction(projectAction: string): string | null {
   return PROJECT_BLENDER_ACTIONS.has(projectAction)
     ? projectAction.replace("blender.live_", "computer.blender_") : null;
 }
+/** Project/workspace file and Git actions exposed on the direct MCP surface
+ * (P0 #3). Reads and writes keep separate least-privilege profiles;
+ * git.command is execution, not a write, and keeps its own profile. */
+export const PROJECT_WORKSPACE_READ_ACTIONS = new Set<string>([
+  "project.inventory",
+  "project.text_read",
+  "project.text_read_batch",
+  "project.search_text",
+  "project.preview_status",
+  "agent.project_health",
+  "workspace.directory_list",
+  "workspace.file_stat",
+  "workspace.text_read",
+  "git.status",
+  "git.diff",
+]);
+export const PROJECT_WORKSPACE_WRITE_ACTIONS = new Set<string>([
+  "project.text_write",
+  "project.text_patch",
+  "workspace.text_write",
+  "workspace.text_patch",
+  "workspace.directory_create",
+  "workspace.path_move",
+  "workspace.path_remove",
+]);
+export const PROJECT_GIT_ACTIONS = new Set<string>(["git.command"]);
+
 /** Read-only image and metadata actions confined to an attested Project Artifacts root. */
 export const PROJECT_ARTIFACT_ACTIONS = new Set<string>(["artifacts.list", "artifact.preview"]);
 export const PROJECT_LOCAL_SERVICE_ACTIONS = new Set<string>(["artifact.local_service_preview"]);

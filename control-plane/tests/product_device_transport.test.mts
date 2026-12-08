@@ -547,3 +547,36 @@ test("Project binding transport is independently gated and accepts only opaque p
   assert.match(source, /body\.confirm !== "bind_local_project"/);
   assert.doesNotMatch(source, /local_project_path|workspace_path|repository_id.*project-binding-confirm/);
 });
+
+test("heartbeat digest accepts Desktop instance identity keys", () => {
+  const digest = "ab".repeat(32);
+  const instance = "11111111-1111-4111-8111-111111111111";
+  assert.equal(canonicalDeviceHeartbeatDigest({
+    status: "online", agent_version: "1.31.0", capabilities_digest: digest,
+    instance_id: instance, catalog_digest: digest,
+  }), digest);
+  assert.equal(canonicalDeviceHeartbeatDigest({
+    status: "online", capabilities_digest: digest,
+    instance_id: instance, catalog_digest: digest, forged: true,
+  }), null);
+});
+
+test("Desktop instance identity parses only as a complete, well-formed pair", () => {
+  const digest = "ab".repeat(32);
+  const instance = "11111111-1111-4111-8111-111111111111";
+  assert.deepEqual(parseDesktopInstance({}), { instanceId: null, catalogDigest: null });
+  assert.deepEqual(parseDesktopInstance({ instance_id: instance, catalog_digest: digest }),
+    { instanceId: instance, catalogDigest: digest });
+  // Canonical contract (#479): the catalog digest is strict lowercase hex;
+  // an uppercase digest is malformed, never normalized.
+  assert.equal(parseDesktopInstance({ instance_id: instance.toUpperCase(), catalog_digest: digest.toUpperCase() }), null);
+  for (const body of [
+    { instance_id: instance },
+    { catalog_digest: digest },
+    { instance_id: "not-a-uuid", catalog_digest: digest },
+    { instance_id: instance, catalog_digest: "zz" },
+    { instance_id: 5, catalog_digest: digest },
+  ]) {
+    assert.equal(parseDesktopInstance(body), null, JSON.stringify(body).slice(0, 120));
+  }
+});

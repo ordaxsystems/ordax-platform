@@ -331,8 +331,16 @@ test("MCP discovery advertises core, computer control and promoted safe computer
   assert.equal(response.status, 200);
   assert.deepEqual(json.result.tools.map((t: any) => t.name), [
     "ordax_session", "ordax_profile", "ordax_targets", "ordax_action_status", "ordax_action_list",
+    "app_intelligence_catalog", "app_intelligence_detail",
     "repository_catalog", "handoff_get", "handoff_create",
+    "project_inventory", "project_text_read", "project_text_write", "project_text_patch",
+    "projects_list", "project_create", "project_import", "project_search", "project_read_batch", "project_health",
     "project_briefing", "continuity_state", "continuity_update",
+    "project_preview_status",
+    "workspace_file_stat", "workspace_directory_list", "workspace_text_read",
+    "workspace_text_write", "workspace_text_patch",
+    "workspace_directory_create", "workspace_path_remove", "workspace_path_move",
+    "git_status", "git_diff", "git_command",
     "computer_terminal_exec", "terminal_exec",
     "computer_process_status", "computer_process_list", "computer_process_logs",
     "computer_process_start", "computer_process_write_stdin", "computer_process_stop",
@@ -485,17 +493,18 @@ test("browser tab tools are listed with project-scoped inputs, not device-scoped
   assert.equal(calls.getAction, 0);
 });
 
-test("unrelated unrestricted project tools remain unpublished", async () => {
+test("unknown tools fail with a catalog refresh hint", async () => {
   const { handlers, calls } = fakeHandlers();
   const run = createCanonicalProductMcpGateway(ENV, handlers);
-  for (const action of ["project_text_write", "workspace_directory_list"]) {
-    const response = await run(request(action, { device_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd" }));
-    assert.equal(response.status, 200);
-    const json = await response.json();
-    assert.equal(json.error.code, -32601);
-    assert.equal(calls.targets, 0);
-    assert.equal(calls.getAction, 0);
-  }
+  const response = await run(request("ordax_no_such_tool", { device_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd" }));
+  assert.equal(response.status, 200);
+  const json = await response.json();
+  assert.equal(json.error.code, -32601);
+  assert.equal(json.error.data.tool, "ordax_no_such_tool");
+  assert.equal(json.error.data.surface, "product-mcp-direct");
+  assert.match(json.error.data.hint, /refresh the MCP catalog/);
+  assert.equal(calls.targets, 0);
+  assert.equal(calls.getAction, 0);
 });
 
 test("explicit device Space is denied before Owner selection, without a job or challenge (#118)", async () => {
@@ -582,6 +591,50 @@ test("repository catalog uses OAuth app identity and explicit device without cen
       open:async()=>{opens++;throw new Error("repository catalog must not open a conversation binding");},
     });
   const response=await gateway(request("repository_catalog",{device_id:device},true));
+  const payload=await response.json() as any;
+  assert.equal(resolves,0);
+  assert.equal(opens,0);
+  assert.notEqual(payload.result?.structuredContent?.error,"central_session_marker_required");
+});
+test("projects list uses OAuth app identity and explicit device without central session",async()=>{
+  const owner="11111111-1111-4111-8111-111111111111";
+  const client="22222222-2222-4222-8222-222222222222";
+  const device="33333333-3333-4333-8333-333333333333";
+  let resolves=0,opens=0;
+  const gateway=createCanonicalProductMcpGateway(ENV,fakeHandlers().handlers,fetch,
+    PRODUCT_MCP_DIRECT_TOOLS,{
+      authenticate:async(candidate,candidateEnv)=>{
+        assert.equal(candidateEnv,ENV,"projects list authentication must receive the canonical Platform environment");
+        assert.equal(candidate.headers.get("authorization"),"Bearer <redacted>");
+        return {ok:true,ownerUserId:owner,clientId:client,
+          expiresAt:Math.floor(Date.now()/1000)+3600} as any;
+      },
+      resolve:async()=>{resolves++;return {ok:false,error:"central_session_marker_required"};},
+      open:async()=>{opens++;throw new Error("projects list must not open a conversation binding");},
+    });
+  const response=await gateway(request("projects_list",{device_id:device},true));
+  const payload=await response.json() as any;
+  assert.equal(resolves,0);
+  assert.equal(opens,0);
+  assert.notEqual(payload.result?.structuredContent?.error,"central_session_marker_required");
+});
+test("project create routes to the device-scoped admin handler without central session",async()=>{
+  const owner="11111111-1111-4111-8111-111111111111";
+  const client="22222222-2222-4222-8222-222222222222";
+  const device="33333333-3333-4333-8333-333333333333";
+  let resolves=0,opens=0;
+  const gateway=createCanonicalProductMcpGateway(ENV,fakeHandlers().handlers,fetch,
+    PRODUCT_MCP_DIRECT_TOOLS,{
+      authenticate:async(candidate,candidateEnv)=>{
+        assert.equal(candidateEnv,ENV,"project admin authentication must receive the canonical Platform environment");
+        assert.equal(candidate.headers.get("authorization"),"Bearer <redacted>");
+        return {ok:true,ownerUserId:owner,clientId:client,
+          expiresAt:Math.floor(Date.now()/1000)+3600} as any;
+      },
+      resolve:async()=>{resolves++;return {ok:false,error:"central_session_marker_required"};},
+      open:async()=>{opens++;throw new Error("project admin must not open a conversation binding");},
+    });
+  const response=await gateway(request("project_create",{device_id:device,slug:"demo"},true));
   const payload=await response.json() as any;
   assert.equal(resolves,0);
   assert.equal(opens,0);
@@ -676,7 +729,7 @@ test("session reports the expanded canonical computer tool count", async () => {
     "computer_transfer_commit", "computer_transfer_abort"]) {
     assert.ok(names.includes(tool), tool);
   }
-  assert.ok(!names.includes("project_create"));
+  assert.ok(names.includes("project_create"));
 });
 
 test("OrdaX MCP publishes continuous improvement guidance and the vendor-neutral Forge App projection boundary", async () => {
@@ -793,10 +846,12 @@ test("advertised MCP projection includes device terminal and supervised processe
     "blender_status", "blender_scene_snapshot", "blender_object_inspect",
     "blender_modeling_schema", "blender_start", "blender_transform",
     "blender_create_primitive", "blender_rig_create", "blender_apply_material", "blender_save",
+    "project_text_read", "workspace_directory_list", "git_status",
+    "app_intelligence_catalog", "projects_list", "project_create",
   ]) {
     assert.equal(names.has(name), true, name);
   }
-  assert.equal(names.has("project_create"), false);
+  assert.equal(names.has("project_create"), true);
   assert.equal(names.has("blender_run_script"), false);
   const rig = payload.result.tools.find((tool: { name: string }) => tool.name === "blender_rig_create");
   assert.equal(rig?.inputSchema.properties.project.pattern, "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$");

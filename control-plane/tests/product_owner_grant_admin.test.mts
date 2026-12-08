@@ -77,9 +77,20 @@ test("owner grant profiles are explicit and observation remains least privilege"
   assert.equal(productCapabilityAccessMode("browser.navigate"),"write");
   const workspace=OWNER_MCP_GRANT_PROFILES["project-workspace-read"];
   assert.equal(workspace.scope,"project");
-  assert.deepEqual(workspace.capabilities,[{
-    capability:"workspace.project_snapshot",accessMode:"read",
-  }]);
+  assert.deepEqual(workspace.capabilities,[
+    {capability:"agent.project_health",accessMode:"read"},
+    {capability:"git.diff",accessMode:"read"},
+    {capability:"git.status",accessMode:"read"},
+    {capability:"project.inventory",accessMode:"read"},
+    {capability:"project.preview_status",accessMode:"read"},
+    {capability:"project.search_text",accessMode:"read"},
+    {capability:"project.text_read",accessMode:"read"},
+    {capability:"project.text_read_batch",accessMode:"read"},
+    {capability:"workspace.directory_list",accessMode:"read"},
+    {capability:"workspace.file_stat",accessMode:"read"},
+    {capability:"workspace.project_snapshot",accessMode:"read"},
+    {capability:"workspace.text_read",accessMode:"read"},
+  ]);
   assert.equal(productCapabilityAccessMode("workspace.project_snapshot"),"read");
   assert.equal(workspace.capabilities.some(item=>item.accessMode==="write"),false);
   assert.equal(workspace.capabilities.some(item=>item.capability.startsWith("computer.")),false);

@@ -2074,7 +2074,7 @@ export async function handleOrdaxMcp(
     const params = message.params;
     const name = typeof params.name === "string" ? String(params.name) : "";
     const args = (params.arguments ?? {}) as JsonObject;
-    if (!specFor(name) || (allowedTools && !allowedTools.has(name))) return rpcError(id, -32601, "Tool not found", { tool: name });
+    if (!specFor(name) || (allowedTools && !allowedTools.has(name))) return rpcError(id, -32601, "Tool not found", { tool: name, surface: "product-mcp-direct", hint: "refresh the MCP catalog (tools/list) and verify the tool is granted for this client" });
     // Only the session tool reads the catalog. Other calls never pay for the
     // Forge projection fetch and never fail on its unavailability.
     let catalog: ResolvedMcpCatalog | undefined;

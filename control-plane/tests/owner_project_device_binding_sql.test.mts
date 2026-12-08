@@ -25,13 +25,14 @@ const artifactCeilingMigration = fs.readFileSync(
   "utf8",
 );
 
-const localServiceCeilingMigration = fs.readFileSync(
-  new URL("../supabase/migrations/20261124015000_project_local_service_read_capability_v1.sql", import.meta.url),
+const workspaceCeilingMigration = fs.readFileSync(
+  new URL("../supabase/migrations/20261208000100_project_workspace_capability_ceiling_v1.sql", import.meta.url),
   "utf8",
 );
 
 const EXPECTED_PROJECT_CAPABILITIES = [
   "agent.project_briefing",
+  "agent.project_health",
   "artifact.local_service_preview",
   "artifact.preview",
   "artifacts.list",
@@ -58,6 +59,9 @@ const EXPECTED_PROJECT_CAPABILITIES = [
   "browser.type",
   "continuity.get",
   "continuity.update",
+  "git.command",
+  "git.diff",
+  "git.status",
   "handoff.create",
   "handoff.get",
   "process.list",
@@ -66,8 +70,23 @@ const EXPECTED_PROJECT_CAPABILITIES = [
   "process.status",
   "process.stop",
   "process.write_stdin",
+  "project.inventory",
+  "project.preview_status",
+  "project.search_text",
+  "project.text_patch",
+  "project.text_read",
+  "project.text_read_batch",
+  "project.text_write",
   "terminal.exec",
+  "workspace.directory_create",
+  "workspace.directory_list",
+  "workspace.file_stat",
+  "workspace.path_move",
+  "workspace.path_remove",
   "workspace.project_snapshot",
+  "workspace.text_patch",
+  "workspace.text_read",
+  "workspace.text_write",
 ];
 
 test("Project binding capability ceiling exactly matches canonical project grant profiles", () => {
@@ -78,7 +97,7 @@ test("Project binding capability ceiling exactly matches canonical project grant
   )].sort();
   assert.deepEqual(canonical, EXPECTED_PROJECT_CAPABILITIES);
 
-  const match = localServiceCeilingMigration.match(
+  const match = workspaceCeilingMigration.match(
     /v_allowed_capabilities text\[\] := array\[([\s\S]*?)\]::text\[\];/,
   );
   assert.ok(match, "migration capability ceiling missing");
@@ -86,10 +105,10 @@ test("Project binding capability ceiling exactly matches canonical project grant
   assert.deepEqual(sqlCapabilities, canonical,
     "binding ceiling must not add or omit a canonical Project capability");
 
-  assert.doesNotMatch(localServiceCeilingMigration, /insert\s+into\s+public\.ordax_remote_capability_grants/i,
+  assert.doesNotMatch(workspaceCeilingMigration, /insert\s+into\s+public\.ordax_remote_capability_grants/i,
     "binding must never mint Product grants");
-  assert.match(localServiceCeilingMigration, /p_local_project_ref !~ '\^project-\[1-9\]\[0-9\]\*\$'/);
-  assert.doesNotMatch(localServiceCeilingMigration, /local_project_path|filesystem_path|workspace_path/i);
+  assert.match(workspaceCeilingMigration, /p_local_project_ref !~ '\^project-\[1-9\]\[0-9\]\*\$'/);
+  assert.doesNotMatch(workspaceCeilingMigration, /local_project_path|filesystem_path|workspace_path/i);
 });
 
 test("Owner request plus enrolled Device confirmation creates exactly one canonical binding and no grant", async () => {
@@ -209,7 +228,7 @@ test("Owner request plus enrolled Device confirmation creates exactly one canoni
     await db.exec(blenderCeilingMigration);
     await db.exec(browserCeilingMigration);
     await db.exec(artifactCeilingMigration);
-    await db.exec(localServiceCeilingMigration);
+    await db.exec(workspaceCeilingMigration);
 
     await db.query("insert into auth.users(id) values($1),($2)", [owner, other]);
     await db.query(

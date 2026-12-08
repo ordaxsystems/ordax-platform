@@ -1193,3 +1193,19 @@ test("Desktop session gate is fail-closed only when explicitly enabled", async (
   assert.equal(enqueued, 2);
 });
 
+test("app intelligence requires its dedicated read profile, never full-computer-control by inference", () => {
+  assert.equal(validAttestedDeviceActionArguments("intelligence.app_catalog", {}), true);
+  assert.equal(validAttestedDeviceActionArguments("intelligence.app_catalog", { extra: 1 }), false);
+  assert.equal(validAttestedDeviceActionArguments("intelligence.app_detail", { app_id: "ordax.surface" }), true);
+  assert.equal(validAttestedDeviceActionArguments("intelligence.app_detail", {}), false);
+  assert.equal(validAttestedDeviceActionArguments("intelligence.app_detail", { app_id: "" }), false);
+  for (const action of ["intelligence.app_catalog", "intelligence.app_detail"]) {
+    assert.equal(catalogAllowsAttestedDeviceAction(
+      catalog(grantGroup("app-intelligence-read", action, "read")), DEVICE, action), true);
+    assert.equal(catalogAllowsAttestedDeviceAction(
+      catalog(grantGroup("full-computer-control", action, "read")), DEVICE, action), true,
+      "full-computer-control is the explicit total-access grant (D1)");
+    assert.equal(catalogAllowsAttestedDeviceAction(
+      catalog(grantGroup("device-system-metrics-read", action, "read")), DEVICE, action), false);
+  }
+});

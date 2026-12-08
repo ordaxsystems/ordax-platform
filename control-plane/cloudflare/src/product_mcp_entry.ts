@@ -41,7 +41,8 @@ import {
 } from "./product_mcp_attested_device_action.ts";
 import { createAttestedProjectActionHandler } from "./product_mcp_attested_project_action.ts";
 import { createAttestedProjectContinuityHandler } from "./product_mcp_attested_project_continuity.ts";
-import { createAttestedRepositoryCatalogHandler } from "./product_mcp_attested_repository_catalog.ts";
+import { createAttestedProjectsListHandler, createAttestedRepositoryCatalogHandler } from "./product_mcp_attested_repository_catalog.ts";
+import { createAttestedProjectAdminHandler } from "./product_mcp_attested_project_admin.ts";
 import {
   handleProductDeviceSetup,
   PRODUCT_DEVICE_SETUP_PATH,
@@ -184,12 +185,17 @@ const ATTESTED_DEVICE_NATIVE_EXECUTION_TOOLS: ReadonlySet<string> = new Set([
   "computer_process_write_stdin",
   "computer_process_stop",
 ]);
+const ATTESTED_DEVICE_INTELLIGENCE_TOOLS: ReadonlySet<string> = new Set([
+  "app_intelligence_catalog",
+  "app_intelligence_detail",
+]);
 const ATTESTED_DEVICE_ACTION_TOOLS: ReadonlySet<string> = new Set([
   "ordax_intelligence_respond",
   "ordax_surface_status",
   "ordax_surface_open",
   "forge_status",
   "forge_host_restart",
+  ...ATTESTED_DEVICE_INTELLIGENCE_TOOLS,
   ...ATTESTED_DEVICE_OBSERVE_TOOLS,
   ...ATTESTED_DEVICE_INTERACTIVE_TOOLS,
   ...ATTESTED_DEVICE_FILESYSTEM_READ_TOOLS,
@@ -214,7 +220,16 @@ const ATTESTED_PROJECT_BLENDER_TOOLS: ReadonlySet<string> = new Set([
   "blender_create_primitive", "blender_rig_create", "blender_apply_material",
   "blender_save",
 ]);
-const ATTESTED_REPOSITORY_CATALOG_TOOLS: ReadonlySet<string> = new Set(["repository_catalog"]);
+const ATTESTED_REPOSITORY_CATALOG_TOOLS: ReadonlySet<string> = new Set(["repository_catalog", "projects_list"]);
+const ATTESTED_PROJECT_WORKSPACE_TOOLS: ReadonlySet<string> = new Set([
+  "project_inventory", "project_text_read", "project_text_write", "project_text_patch",
+  "project_search", "project_read_batch", "project_health", "project_preview_status",
+  "workspace_file_stat", "workspace_directory_list", "workspace_text_read",
+  "workspace_text_write", "workspace_text_patch", "workspace_directory_create",
+  "workspace_path_remove", "workspace_path_move",
+  "git_status", "git_diff", "git_command",
+]);
+const ATTESTED_PROJECT_ADMIN_TOOLS: ReadonlySet<string> = new Set(["project_create", "project_import"]);
 const ATTESTED_PROJECT_CONTINUITY_TOOLS: ReadonlySet<string> = new Set([
   "project_briefing", "continuity_state", "continuity_update", "handoff_create", "handoff_get",
 ]);
@@ -229,6 +244,8 @@ export const PRODUCT_MCP_DIRECT_TOOLS: ReadonlySet<string> = new Set([
   ...ATTESTED_PROJECT_ARTIFACT_TOOLS,
   ...ATTESTED_PROJECT_BLENDER_TOOLS,
   ...ATTESTED_PROJECT_BROWSER_TOOLS,
+  ...ATTESTED_PROJECT_WORKSPACE_TOOLS,
+  ...ATTESTED_PROJECT_ADMIN_TOOLS,
   ...ATTESTED_SPECIAL_TOOLS,
 ]);
 type ReadHandlers = Pick<OrdaxMcpHandlers, "session" | "targets" | "getAction" | "recordUsage" | "usageFingerprintKey">;
@@ -580,6 +597,8 @@ export function createCanonicalProductMcpGateway(
         };
       }      if (toolName && allowedTools.has(toolName)
         && (ATTESTED_DEVICE_ACTION_TOOLS.has(toolName)
+          || ATTESTED_REPOSITORY_CATALOG_TOOLS.has(toolName)
+          || ATTESTED_PROJECT_ADMIN_TOOLS.has(toolName)
           || (ATTESTED_PROJECT_BLENDER_TOOLS.has(toolName) && !routingHint?.explicitProject))
         && routingHint?.explicitNonNullSpace) {
         // The canonical device handler accepts space_id=null only. Reject
@@ -596,13 +615,16 @@ export function createCanonicalProductMcpGateway(
         && (ATTESTED_DEVICE_ACTION_TOOLS.has(toolName) || ATTESTED_PROJECT_NATIVE_TOOLS.has(toolName)
           || ATTESTED_PROJECT_ARTIFACT_TOOLS.has(toolName)
           || ATTESTED_PROJECT_BLENDER_TOOLS.has(toolName) || ATTESTED_PROJECT_BROWSER_TOOLS.has(toolName)
+          || ATTESTED_PROJECT_WORKSPACE_TOOLS.has(toolName)
+          || ATTESTED_PROJECT_ADMIN_TOOLS.has(toolName)
           || ATTESTED_SPECIAL_TOOLS.has(toolName))) {
         let trusted: AttestedMcpDevice | null = null;
         let pending = false;
         let trustFailure: string | null = null;
         let ownerChallengeId: string | null = null;
         const deviceScopedTool = ATTESTED_DEVICE_ACTION_TOOLS.has(toolName)
-          || ATTESTED_REPOSITORY_CATALOG_TOOLS.has(toolName);
+          || ATTESTED_REPOSITORY_CATALOG_TOOLS.has(toolName)
+          || ATTESTED_PROJECT_ADMIN_TOOLS.has(toolName);
         if (deviceScopedTool) {
           // OAuth connection is the app authorization boundary. The exact
           // device_id is supplied by the MCP tool from ordax_targets and is
@@ -661,13 +683,18 @@ export function createCanonicalProductMcpGateway(
                 }, trustFailure === "central_session_unavailable" ? 503 : 409)
               : (ATTESTED_PROJECT_NATIVE_TOOLS.has(toolName) || ATTESTED_PROJECT_ARTIFACT_TOOLS.has(toolName)
                 || (ATTESTED_PROJECT_BLENDER_TOOLS.has(toolName) && routingHint?.explicitProject)
-                || ATTESTED_PROJECT_BROWSER_TOOLS.has(toolName))
+                || ATTESTED_PROJECT_BROWSER_TOOLS.has(toolName)
+                || ATTESTED_PROJECT_WORKSPACE_TOOLS.has(toolName))
               ? createAttestedProjectActionHandler(env, trusted, wakeDependencies)
               : ATTESTED_PROJECT_CONTINUITY_TOOLS.has(toolName)
                 ? createAttestedProjectContinuityHandler(env, trusted, wakeDependencies)
-                : ATTESTED_REPOSITORY_CATALOG_TOOLS.has(toolName)
-                  ? createAttestedRepositoryCatalogHandler(env, trusted, wakeDependencies)
-                  : createAttestedDeviceActionHandler(env, trusted, wakeDependencies),
+                : ATTESTED_PROJECT_ADMIN_TOOLS.has(toolName)
+                  ? createAttestedProjectAdminHandler(env, trusted, wakeDependencies)
+                  : ATTESTED_REPOSITORY_CATALOG_TOOLS.has(toolName)
+                    ? toolName === "projects_list"
+                      ? createAttestedProjectsListHandler(env, trusted, wakeDependencies)
+                      : createAttestedRepositoryCatalogHandler(env, trusted, wakeDependencies)
+                    : createAttestedDeviceActionHandler(env, trusted, wakeDependencies),
         };
       }
       const productHandlers: OrdaxMcpHandlers = {

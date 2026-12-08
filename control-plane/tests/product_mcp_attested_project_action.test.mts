@@ -470,3 +470,71 @@ test("different granted Owner device resolves its own project scope", async () =
   assert.equal(delivery.spaceId, SPACE);
   assert.equal(delivery.projectId, PROJECT);
 });
+
+test("project workspace schemas are explicit, strict and bounded", () => {
+  const sha = "a".repeat(64);
+  const valid: Array<[string, Record<string, unknown>]> = [
+    ["project.inventory", {}],
+    ["project.inventory", { max_depth: 12, max_entries: 10000 }],
+    ["project.text_read", { path: "/a/b.txt" }],
+    ["project.text_read_batch", { paths: ["/a.txt"], max_total_bytes: 65536 }],
+    ["project.search_text", { query: "needle", max_results: 100, max_files: 5000, case_sensitive: true }],
+    ["project.preview_status", {}],
+    ["agent.project_health", {}],
+    ["workspace.directory_list", {}],
+    ["workspace.directory_list", { path: "/x", max_depth: 12, max_entries: 5000, include_hidden: true }],
+    ["workspace.file_stat", {}],
+    ["workspace.text_read", { path: "/a.txt", start_line: 1, end_line: 10 }],
+    ["git.status", {}],
+    ["git.diff", {}],
+    ["git.diff", { paths: ["/a.txt"] }],
+    ["project.text_write", { path: "/a.txt", content: "x", expected_sha256: sha }],
+    ["project.text_write", { path: "/a.txt", content: "x", create: true }],
+    ["project.text_patch", { path: "/a.txt", expected_sha256: sha, replacements: [{ old: "a", new: "b" }] }],
+    ["workspace.text_write", { path: "/a.txt", content: "x", create: true }],
+    ["workspace.text_patch", { path: "/a.txt", expected_sha256: sha, replacements: [{ old: "a", new: "b", expected_count: 3 }] }],
+    ["workspace.directory_create", { path: "/new", parents: true }],
+    ["workspace.path_move", { source: "/a", destination: "/b" }],
+    ["workspace.path_remove", { path: "/a", recursive: true }],
+    ["git.command", { args: ["status"], timeout_seconds: 30 }],
+  ];
+  for (const [action, args] of valid) {
+    assert.equal(validAttestedProjectActionArguments(action, args), true, action);
+  }
+  const invalid: Array<[string, Record<string, unknown>]> = [
+    ["project.inventory", { max_depth: 13 }],
+    ["project.text_read", {}],
+    ["project.text_read", { path: "" }],
+    ["project.text_read_batch", { paths: [] }],
+    ["project.text_read_batch", { paths: Array.from({ length: 17 }, () => "/a") }],
+    ["project.search_text", { query: "" }],
+    ["project.search_text", { query: "x", max_results: 101 }],
+    ["project.preview_status", { extra: 1 }],
+    ["workspace.text_read", { path: "/a", start_line: 5, end_line: 2 }],
+    ["git.diff", { paths: Array.from({ length: 51 }, () => "/a") }],
+    ["project.text_write", { path: "/a", content: "x" }],
+    ["project.text_write", { path: "/a", content: "x", expected_sha256: "zz" }],
+    ["project.text_patch", { path: "/a", expected_sha256: sha, replacements: [] }],
+    ["project.text_patch", { path: "/a", expected_sha256: sha, replacements: [{ old: "a", new: "b", unexpected: 1 }] }],
+    ["workspace.path_move", { source: "/a", destination: "/a" }],
+    ["git.command", { args: [] }],
+    ["git.command", { args: ["status"], timeout_seconds: 1801 }],
+    ["terminal.exec", { argv: "not-an-array" }],
+  ];
+  for (const [action, args] of invalid) {
+    assert.equal(validAttestedProjectActionArguments(action, args), false, action);
+  }
+});
+
+test("project workspace profiles keep read, write and git execution separate", () => {
+  const read = catalog(grantGroup("project.text_read", "read", { profile: "project-workspace-read" }));
+  assert.equal(catalogAllowsAttestedProjectAction(read, DEVICE, SCOPE, "project.text_read"), true);
+  assert.equal(catalogAllowsAttestedProjectAction(read, DEVICE, SCOPE, "project.text_write"), false);
+  assert.equal(catalogAllowsAttestedProjectAction(read, DEVICE, SCOPE, "git.command"), false);
+  const write = catalog(grantGroup("project.text_write", "write", { profile: "project-workspace-write" }));
+  assert.equal(catalogAllowsAttestedProjectAction(write, DEVICE, SCOPE, "project.text_write"), true);
+  assert.equal(catalogAllowsAttestedProjectAction(write, DEVICE, SCOPE, "project.text_read"), false);
+  const git = catalog(grantGroup("git.command", "write", { profile: "project-git" }));
+  assert.equal(catalogAllowsAttestedProjectAction(git, DEVICE, SCOPE, "git.command"), true);
+  assert.equal(catalogAllowsAttestedProjectAction(git, DEVICE, SCOPE, "project.text_write"), false);
+});
