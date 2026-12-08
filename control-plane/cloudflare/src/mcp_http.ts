@@ -1511,17 +1511,19 @@ function canonicalRetryValue(value: unknown): unknown {
  * per-conversation marker, as a retry-correlation input ONLY — never as
  * admission (admission no longer reads it; see
  * product_central_device_session.ts). It stays because the live Forge App
- * adapter (forge_app_adapter.ts) calls this digest with no MCP session id
- * and hard-requires a digest for writes: today the ChatGPT marker is the
- * only correlation source that can produce one for the ChatGPT client, and
+ * adapter (forge_app_adapter.ts) now threads the Mcp-Session-Id header
+ * into its digest call (migration step (1), done in
+ * feat/forge-retry-correlation-session-id), but the live echo check for
+ * ChatGPT (step (2)) is still pending, so today the ChatGPT marker is the
+ * only correlation source proven to produce one for the ChatGPT client, and
  * the standard MCP session id path was built for non-OpenAI clients
  * (mcp_http.ts initialize issues it "for non-OpenAI clients"). Removing
  * this branch now would break all Forge App writes from ChatGPT with
  * forge_app_retry_correlation_required. Migration before the cut date:
- * (1) thread the Mcp-Session-Id header into the Forge adapter's digest
- * call, (2) verify live that the ChatGPT client echoes the issued session
- * id on subsequent tools/call requests, (3) delete this branch. If the
- * live check fails, the cut moves only by explicit Owner decision. */
+ * (1) DONE — thread the Mcp-Session-Id header into the Forge adapter's
+ * digest call, (2) verify live that the ChatGPT client echoes the issued
+ * session id on subsequent tools/call requests, (3) delete this branch.
+ * If the live check fails, the cut moves only by explicit Owner decision. */
 export async function verifiedMcpRetryDigest(
   sessionPayload: JsonObject,
   requestId: string | number,
