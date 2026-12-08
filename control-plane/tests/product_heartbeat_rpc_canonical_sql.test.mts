@@ -194,11 +194,12 @@ test("one canonical superset signature replaces every ambiguous heartbeat overlo
     const device="55555555-5555-4555-8555-555555555555";
     const instance="66666666-6666-4666-8666-666666666666";
     const catalog="dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+    const freshAttestation=(await db.query("select clock_timestamp()::text as now")).rows[0].now;
     const full=await db.query(
       "select public.ordax_authenticated_product_heartbeat_v2("+
       "$1::uuid,$2::text,true,'desktop-agent','1.31.0',$3::text,true,8,$4::text[],"+
       "$5::uuid,$6::text,true,true,$7::text,$8::timestamptz) as result",
-      [device,TOKEN,CAPABILITY_DIGEST,["agent.status"],instance,catalog,SESSION_FINGERPRINT,"2026-12-08T12:00:00Z"],
+      [device,TOKEN,CAPABILITY_DIGEST,["agent.status"],instance,catalog,SESSION_FINGERPRINT,freshAttestation],
     );
     assert.deepEqual((full.rows[0] as any).result,{ok:true,recorded:true});
     const saved=await db.query(
