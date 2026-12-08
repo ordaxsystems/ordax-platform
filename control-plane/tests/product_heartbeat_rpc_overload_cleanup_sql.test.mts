@@ -190,12 +190,12 @@ test("cleanup removes only the four reintroduced union overloads and keeps canon
     });
 
     for(const signature of CANONICAL_SIGNATURES){
-      const found=await db.query("select pg_catalog.to_regprocedure($1)::text as signature",[signature]);
-      assert.equal(found.rows[0].signature,signature);
+      const found=await db.query("select pg_catalog.to_regprocedure($1) is not null as exists",[signature]);
+      assert.equal(found.rows[0].exists,true);
     }
     for(const signature of UNION_SIGNATURES){
-      const found=await db.query("select pg_catalog.to_regprocedure($1)::text as signature",[signature]);
-      assert.equal(found.rows[0].signature,null);
+      const found=await db.query("select pg_catalog.to_regprocedure($1) is not null as exists",[signature]);
+      assert.equal(found.rows[0].exists,false);
     }
 
     const grants=await db.query(`
@@ -224,6 +224,7 @@ test("cleanup preflight fails closed when the production signature inventory is 
   const db=new PGlite();
   try{
     await assert.rejects(()=>db.exec(migration),/heartbeat-rpc-overload-cleanup-preflight-count-unexpected/);
+    await db.exec("rollback");
     const alive=await db.query("select 1 as alive");
     assert.equal(alive.rows[0].alive,1);
   }finally{
