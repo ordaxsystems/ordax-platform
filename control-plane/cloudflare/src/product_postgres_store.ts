@@ -447,9 +447,9 @@ const RPC_SPECS = {
       "p_agent_version", "p_capability_digest", "p_force", "p_max_concurrent_jobs",
       "p_desktop_session_account_authenticated", "p_desktop_session_pin_unlocked",
       "p_desktop_session_subject_fingerprint", "p_desktop_session_attested_at",
+      "p_instance_id", "p_catalog_digest",
     ],
-    casts: ["uuid", "text", "boolean", "text", "text", "text", "boolean", "integer",
-      "boolean", "boolean", "text", "timestamptz"],
+    casts: ["uuid", "text", "boolean", "text", "text", "text", "boolean", "integer", "boolean", "boolean", "text", "timestamptz", "uuid", "text"],
   },
   ordax_authenticated_product_heartbeat_v2: {
     keys: [
@@ -458,9 +458,9 @@ const RPC_SPECS = {
       "p_actions",
       "p_desktop_session_account_authenticated", "p_desktop_session_pin_unlocked",
       "p_desktop_session_subject_fingerprint", "p_desktop_session_attested_at",
+      "p_instance_id", "p_catalog_digest",
     ],
-    casts: ["uuid", "text", "boolean", "text", "text", "text", "boolean", "integer", "text[]",
-      "boolean", "boolean", "text", "timestamptz"],
+    casts: ["uuid", "text", "boolean", "text", "text", "text", "boolean", "integer", "text[]", "boolean", "boolean", "text", "timestamptz", "uuid", "text"],
   },
   ordax_record_product_capacity_v1: {
     keys: ["p_device_id", "p_max_concurrent_jobs"],
@@ -478,9 +478,9 @@ const RPC_SPECS = {
       "p_desktop_session_pin_unlocked",
       "p_desktop_session_subject_fingerprint",
       "p_desktop_session_attested_at",
+      "p_instance_id", "p_catalog_digest",
     ],
-    casts: ["uuid", "boolean", "text", "text", "text", "boolean",
-      "boolean", "boolean", "text", "timestamptz"],
+    casts: ["uuid", "boolean", "text", "text", "text", "boolean", "boolean", "boolean", "text", "timestamptz", "uuid", "text"],
   },
   ordax_record_product_mcp_usage_v1: {
     keys: ["p_owner_user_id", "p_client_id", "p_tool_name", "p_request_fingerprint"],
@@ -1275,6 +1275,8 @@ export async function recordProductHeartbeatAuthenticated(
       p_desktop_session_pin_unlocked: input.desktopSession?.pinUnlocked ?? null,
       p_desktop_session_subject_fingerprint: input.desktopSession?.subjectFingerprint ?? null,
       p_desktop_session_attested_at: input.desktopSession?.attestedAt ?? null,
+      p_instance_id: null,
+      p_catalog_digest: null,
   };
   // A real registered Runtime may supply its canonical action set only at
   // startup or when the digest changes. Both RPCs retain ONE authenticated
@@ -1342,6 +1344,8 @@ export async function recordProductPresence(
     p_desktop_session_pin_unlocked: input.desktopSession?.pinUnlocked ?? null,
     p_desktop_session_subject_fingerprint: input.desktopSession?.subjectFingerprint ?? null,
     p_desktop_session_attested_at: input.desktopSession?.attestedAt ?? null,
+    p_instance_id: null,
+    p_catalog_digest: null,
   });
 }
 
