@@ -189,6 +189,7 @@ const ATTESTED_DEVICE_ACTION_TOOLS: ReadonlySet<string> = new Set([
   "ordax_surface_status",
   "ordax_surface_open",
   "forge_status",
+  "forge_host_restart",
   ...ATTESTED_DEVICE_OBSERVE_TOOLS,
   ...ATTESTED_DEVICE_INTERACTIVE_TOOLS,
   ...ATTESTED_DEVICE_FILESYSTEM_READ_TOOLS,

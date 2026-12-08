@@ -119,6 +119,7 @@ This document is reviewer-facing evidence for the OpenAI plugin submission. The 
 | `blender_save` | false | true | false | Can overwrite, patch, move, remove, save, or otherwise modify existing project/Blender state, so it is treated as potentially destructive. |
 
 | `forge_status` | true | false | false | Reads status from the verified OrdaX Forge private service under a dedicated device read grant; sends no provider messages and accepts no commands or arbitrary paths. |
+| `forge_host_restart` | false | true | false | Restarts only the verified OrdaX Forge Host for one edition on the authorized device, through the edition launcher; requires the dedicated forge-host-control grant and does not contact arbitrary external destinations. |
 
 ## Classification policy
 

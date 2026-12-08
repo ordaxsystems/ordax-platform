@@ -73,6 +73,10 @@ export const OWNER_MCP_GRANT_PROFILES: Readonly<Record<string, OwnerGrantProfile
   "repository-catalog-read": profile("device", REPOSITORY_CATALOG_DEVICE_ACTIONS),
   "project-continuity": profile("project", PROJECT_CONTINUITY_ACTIONS),
   "forge-app-read": profile("device", ["forge.app_read"]),
+  // Restarting the Forge Host stops a live process and relaunches it.
+  // Dedicated least-privilege profile, like forge-app-read: never folded
+  // into full-computer-control by inference. The Owner grants it explicitly.
+  "forge-host-control": profile("device", ["forge.host_restart"]),
   // Project snapshots are a separate least-privilege Product grant. Runtime
   // still requires a live resource binding before it can read any local root.
   "project-workspace-read": profile("project", ["workspace.project_snapshot"]),
