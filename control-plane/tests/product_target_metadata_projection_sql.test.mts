@@ -58,7 +58,12 @@ test("ordax_targets projects Desktop session and instance metadata from one pres
         as $ select '{}'::jsonb $;
     `);
 
-    await db.exec(migration);
+    const functionStart = migration.indexOf(
+      "create or replace function public.ordax_list_product_targets_v1(",
+    );
+    const functionEnd = migration.indexOf("$function$;", functionStart);
+    assert.ok(functionStart >= 0 && functionEnd > functionStart);
+    await db.exec(migration.slice(functionStart, functionEnd + "$function$;".length));
     await db.query("insert into auth.oauth_clients values($1,null)", [client]);
     await db.query("insert into auth.oauth_consents values($1,$2,null)", [client, owner]);
     await db.query(
