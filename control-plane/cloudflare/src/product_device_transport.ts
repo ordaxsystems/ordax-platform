@@ -248,12 +248,12 @@ export function parseDesktopInstance(body: Json): {
   if (noInstance && noCatalog) return { instanceId: null, catalogDigest: null };
   if (noInstance || noCatalog
       || typeof instanceId !== "string" || !isCanonicalUuid(instanceId)
-      || typeof catalogDigest !== "string" || !HEX64.test(catalogDigest.toLowerCase())) {
+      || typeof catalogDigest !== "string" || !HEX64.test(catalogDigest)) {
     return null;
   }
   return {
     instanceId: instanceId.toLowerCase(),
-    catalogDigest: catalogDigest.toLowerCase(),
+    catalogDigest,
   };
 }
 
