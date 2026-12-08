@@ -40,7 +40,11 @@ test("canonical device presence hashes the credential, then writes exactly the a
   assert.deepEqual(await response.json(), { ok: true, device_id: DEVICE, changed: true });
   assert.deepEqual(calls, [
     { operation: "authenticate", input: { deviceId: DEVICE, tokenSha256: createHash("sha256").update(TOKEN).digest("hex") } },
-    { operation: "record", input: { deviceId: DEVICE, online: true, runtimeKind: "desktop-agent", agentVersion: "1.30.1", capabilityDigest: "a".repeat(64), force: false } },
+    { operation: "record", input: {
+      deviceId: DEVICE, online: true, runtimeKind: "desktop-agent",
+      agentVersion: "1.30.1", capabilityDigest: "a".repeat(64),
+      instanceId: null, catalogDigest: null, desktopSession: null, force: false,
+    } },
   ]);
   assert.equal(JSON.stringify(calls).includes(TOKEN), false);
 });
@@ -57,8 +61,44 @@ test("all canonical runtime kinds and explicit offline/null metadata snapshots a
     const { calls, dependencies } = fixture();
     const response = await handleProductDevicePresence(request({ online: false, runtime_kind: runtimeKind, agent_version: null, capability_digest: null }), {}, dependencies);
     assert.equal(response.status, 200);
-    assert.deepEqual(calls[1].input, { deviceId: DEVICE, online: false, runtimeKind, agentVersion: null, capabilityDigest: null, force: false });
+    assert.deepEqual(calls[1].input, {
+      deviceId: DEVICE, online: false, runtimeKind, agentVersion: null,
+      capabilityDigest: null, instanceId: null, catalogDigest: null,
+      desktopSession: null, force: false,
+    });
   }
+});
+
+test("canonical Desktop session and instance metadata pass through together", async () => {
+  const { calls, dependencies } = fixture();
+  const instance = "11111111-1111-4111-8111-111111111111";
+  const catalog = "b".repeat(64);
+  const fingerprint = "c".repeat(64);
+  const attestedAt = new Date().toISOString();
+  const body = {
+    ...SNAPSHOT,
+    instance_id: instance,
+    catalog_digest: catalog,
+    desktop_session: {
+      account_authenticated: true,
+      pin_unlocked: true,
+      subject_fingerprint: fingerprint,
+      attested_at: attestedAt,
+    },
+  };
+  const response = await handleProductDevicePresence(request(body), {}, dependencies);
+  assert.equal(response.status, 200);
+  assert.deepEqual(calls[1].input, {
+    deviceId: DEVICE, online: true, runtimeKind: "desktop-agent",
+    agentVersion: "1.30.1", capabilityDigest: "a".repeat(64),
+    instanceId: instance, catalogDigest: catalog,
+    desktopSession: {
+      accountAuthenticated: true, pinUnlocked: true,
+      subjectFingerprint: fingerprint, attestedAt,
+    },
+    force: false,
+  });
+  assert.equal(JSON.stringify(calls).includes(TOKEN), false);
 });
 
 test("another, unknown or revoked credential never updates presence", async () => {
@@ -119,6 +159,12 @@ test("malformed snapshots and caller authority fields are rejected without datab
     { ...SNAPSHOT, agent_version: "1.0\u007f" }, { ...SNAPSHOT, agent_version: false },
     { ...SNAPSHOT, capability_digest: "A".repeat(64) }, { ...SNAPSHOT, capability_digest: [] },
     { ...SNAPSHOT, capability_digest: "a".repeat(63) },
+    { ...SNAPSHOT, desktop_session: { account_authenticated: "true" } },
+    { ...SNAPSHOT, desktop_session: { account_authenticated: true, pin_unlocked: false, subject_fingerprint: "a".repeat(64), attested_at: "not-a-date", extra: true } },
+    { ...SNAPSHOT, instance_id: "11111111-1111-4111-8111-111111111111" },
+    { ...SNAPSHOT, catalog_digest: "b".repeat(64) },
+    { ...SNAPSHOT, instance_id: "bad", catalog_digest: "b".repeat(64) },
+    { ...SNAPSHOT, instance_id: "11111111-1111-4111-8111-111111111111", catalog_digest: "B".repeat(64) },
     ...["device_id", "owner_user_id", "client_id", "grant", "force", "last_seen_at", "capabilities", "token"].map(key => ({ ...SNAPSHOT, [key]: "spoof" })),
   ];
   for (const key of Object.keys(SNAPSHOT)) {
