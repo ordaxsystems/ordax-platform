@@ -37,6 +37,7 @@ import {
 import { validAttestedBlenderActionArguments } from "./product_mcp_attested_project_action.ts";
 import { productCapabilityAccessMode } from "./product_owner_grant_profiles.ts";
 import { isCanonicalUuid } from "./product_remote_grant_contract.ts";
+import { canonicalDesktopSession, desktopSessionFresh } from "./product_desktop_session.ts";
 import { readBoundedJsonObject } from "./request_json.ts";
 import { validMissionProcessListQuery } from "./product_mcp_mission_list_query.ts";
 
@@ -545,6 +546,32 @@ export function catalogAllowsAttestedDeviceAction(
   return allowed;
 }
 
+/**
+ * A fresh authenticated Desktop login is an optional additional device-action
+ * prerequisite. This is evaluated from the same canonical target snapshot
+ * already read for grant authorization; it never creates a grant.
+ */
+export function desktopSessionAllowsDeviceAction(
+  catalog: unknown,
+  trustedDeviceId: string,
+  nowMs: number,
+): boolean {
+  if (!isRecord(catalog) || catalog.ok !== true || !Array.isArray(catalog.targets)
+    || !isCanonicalUuid(trustedDeviceId)) return false;
+  let matched: Json | null = null;
+  for (const rawTarget of catalog.targets) {
+    if (!isRecord(rawTarget) || !isCanonicalUuid(rawTarget.device_id)) continue;
+    if (rawTarget.device_id.toLowerCase() !== trustedDeviceId.toLowerCase()) continue;
+    if (matched !== null) return false;
+    matched = rawTarget;
+  }
+  if (!matched) return false;
+  const attestation = canonicalDesktopSession(matched.desktop_session);
+  return attestation !== null
+    && attestation.accountAuthenticated
+    && desktopSessionFresh(attestation, nowMs);
+}
+
 /** Build the only createAction handler exposed by the attested device MCP surface. */
 export function createAttestedDeviceActionHandler(
   env: Env,
@@ -590,6 +617,17 @@ export function createAttestedDeviceActionHandler(
       });
       if (!catalogAllowsAttestedDeviceAction(catalog, targetDeviceId, body.action)) {
         return grantRequired(body.action);
+      }
+      // Explicitly opt-in. Unknown, malformed, logged-out or stale Desktop
+      // state never counts as an authenticated session when this flag is on.
+      if (env.PRODUCT_DESKTOP_LOGIN_REQUIRED === "enabled"
+          && !desktopSessionAllowsDeviceAction(catalog, targetDeviceId, now())) {
+        return json({
+          ok: false,
+          error: "product_mcp_desktop_session_required",
+          action_dispatched: false,
+          owner_action: "sign_in_on_ordax_desktop",
+        }, 403);
       }
       if (runtimeCapabilityAvailability(catalog, targetDeviceId, body.action) === "unavailable") {
         return json({ ok: false, error: "product_runtime_capability_unavailable",

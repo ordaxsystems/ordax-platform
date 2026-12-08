@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   catalogAllowsAttestedDeviceAction,
+  desktopSessionAllowsDeviceAction,
   createAttestedDeviceActionHandler,
   validAttestedDeviceActionArguments,
 } from "../cloudflare/src/product_mcp_attested_device_action.ts";
@@ -1108,3 +1109,87 @@ test("device system metrics require their dedicated read profile, never full-com
   assert.equal(catalogAllowsAttestedDeviceAction(
     catalog(grantGroup("device-system-metrics-read", action, "read")), DEVICE, action), true);
 });
+
+test("Desktop session gate is fail-closed only when explicitly enabled", async () => {
+  const action = "computer.system_metrics";
+  const now = Date.now();
+  const freshSession = {
+    account_authenticated: true,
+    pin_unlocked: false,
+    subject_fingerprint: "c".repeat(64),
+    attested_at: new Date(now - 30_000).toISOString(),
+  };
+  const targetCatalog = (desktop_session?: unknown) => ({
+    ok: true,
+    targets: [{
+      device_id: DEVICE,
+      grant_groups: [grantGroup("device-system-metrics-read", action, "read")],
+      ...(desktop_session === undefined ? {} : { desktop_session }),
+    }],
+  });
+
+  assert.equal(desktopSessionAllowsDeviceAction(targetCatalog(freshSession), DEVICE, now), true);
+  assert.equal(desktopSessionAllowsDeviceAction(targetCatalog(), DEVICE, now), false);
+  assert.equal(desktopSessionAllowsDeviceAction(targetCatalog({
+    ...freshSession, account_authenticated: false,
+  }), DEVICE, now), false);
+  assert.equal(desktopSessionAllowsDeviceAction(targetCatalog({
+    ...freshSession, attested_at: new Date(now - 11 * 60_000).toISOString(),
+  }), DEVICE, now), false);
+  assert.equal(desktopSessionAllowsDeviceAction({
+    ok: true,
+    targets: [
+      { device_id: DEVICE, desktop_session: freshSession },
+      { device_id: DEVICE, desktop_session: freshSession },
+    ],
+  }, DEVICE, now), false);
+
+  let enqueued = 0;
+  const enabledEnv = { PRODUCT_DESKTOP_LOGIN_REQUIRED: "enabled" };
+  const enabled = createAttestedDeviceActionHandler(enabledEnv as any, TRUSTED, {
+    authenticate: identity,
+    listTargets: async () => targetCatalog(freshSession),
+    enqueue: async () => {
+      enqueued++;
+      return { ok: true, replayed: false, request_id: REQUEST, effect_id: EFFECT, status: "queued" };
+    },
+  });
+  const allowed = await enabled(actionRequest(action, {}));
+  assert.equal(allowed.status, 202);
+  assert.equal(enqueued, 1);
+
+  for (const session of [
+    undefined,
+    { ...freshSession, account_authenticated: false },
+    { ...freshSession, attested_at: new Date(now - 11 * 60_000).toISOString() },
+    { ...freshSession, extra: "not-canonical" },
+  ]) {
+    const denied = createAttestedDeviceActionHandler(enabledEnv as any, TRUSTED, {
+      authenticate: identity,
+      listTargets: async () => targetCatalog(session),
+      enqueue: async () => { throw Error("Desktop session gate must block before enqueue"); },
+    });
+    const response = await denied(actionRequest(action, {}));
+    assert.equal(response.status, 403);
+    assert.deepEqual(await response.json(), {
+      ok: false,
+      error: "product_mcp_desktop_session_required",
+      action_dispatched: false,
+      owner_action: "sign_in_on_ordax_desktop",
+    });
+  }
+
+  // The flag is deliberately off by default; older Desktop/Runtime agents
+  // remain operational until an operator explicitly enables the policy.
+  const observationOnly = createAttestedDeviceActionHandler(ENV, TRUSTED, {
+    authenticate: identity,
+    listTargets: async () => targetCatalog(),
+    enqueue: async () => {
+      enqueued++;
+      return { ok: true, replayed: false, request_id: REQUEST, effect_id: EFFECT, status: "queued" };
+    },
+  });
+  assert.equal((await observationOnly(actionRequest(action, {}))).status, 202);
+  assert.equal(enqueued, 2);
+});
+

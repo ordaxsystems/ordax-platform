@@ -1,5 +1,6 @@
 import { readBoundedJsonObject } from "./request_json.ts";
 import { isCanonicalUuid } from "./product_remote_grant_contract.ts";
+import { canonicalDesktopSession, type DesktopSessionAttestation } from "./product_desktop_session.ts";
 import {
   authenticateProductDevice,
   recordProductPresence,
@@ -10,12 +11,14 @@ import {
 export const PRODUCT_DEVICE_PRESENCE_PATH = "/v3/product/device/presence";
 
 type Presence = Pick<Parameters<typeof recordProductPresence>[1],
-  "online" | "runtimeKind" | "agentVersion" | "capabilityDigest">;
+  "online" | "runtimeKind" | "agentVersion" | "capabilityDigest"
+  | "instanceId" | "catalogDigest" | "desktopSession">;
 type Dependencies = {
   authenticate?: typeof authenticateProductDevice;
   record?: typeof recordProductPresence;
 };
-const FIELDS = new Set(["online", "runtime_kind", "agent_version", "capability_digest"]);
+const REQUIRED_FIELDS = new Set(["online", "runtime_kind", "agent_version", "capability_digest"]);
+const OPTIONAL_FIELDS = new Set(["desktop_session", "instance_id", "catalog_digest"]);
 const RUNTIME_KINDS = new Set(["ordax-os", "desktop-agent", "mobile-client", "other"]);
 
 function json(value: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -25,8 +28,9 @@ function json(value: unknown, status = 200, headers: Record<string, string> = {}
 }
 
 function presence(body: Record<string, unknown> | null): Presence | null {
-  if (!body || Object.keys(body).length !== FIELDS.size
-    || Object.keys(body).some(key => !FIELDS.has(key))
+  if (!body
+    || Object.keys(body).some(key => !REQUIRED_FIELDS.has(key) && !OPTIONAL_FIELDS.has(key))
+    || ![...REQUIRED_FIELDS].every(key => Object.hasOwn(body, key))
     || typeof body.online !== "boolean"
     || !(body.runtime_kind === null || RUNTIME_KINDS.has(body.runtime_kind as string))
     || !(body.agent_version === null || (typeof body.agent_version === "string"
@@ -35,11 +39,27 @@ function presence(body: Record<string, unknown> | null): Presence | null {
       && !/[\x00-\x1f\x7f]/.test(body.agent_version)))
     || !(body.capability_digest === null || (typeof body.capability_digest === "string"
       && /^[0-9a-f]{64}$/.test(body.capability_digest)))) return null;
+
+  const hasInstance = body.instance_id !== undefined && body.instance_id !== null;
+  const hasCatalog = body.catalog_digest !== undefined && body.catalog_digest !== null;
+  if (hasInstance !== hasCatalog) return null;
+  if (hasInstance && (typeof body.instance_id !== "string"
+      || !isCanonicalUuid(body.instance_id)
+      || typeof body.catalog_digest !== "string"
+      || !/^[0-9a-f]{64}$/.test(body.catalog_digest))) return null;
+
+  const desktopSession = canonicalDesktopSession(body.desktop_session);
+  if (body.desktop_session !== undefined && body.desktop_session !== null
+      && desktopSession === null) return null;
+
   return {
     online: body.online,
     runtimeKind: body.runtime_kind as Presence["runtimeKind"],
     agentVersion: body.agent_version as string | null,
     capabilityDigest: body.capability_digest as string | null,
+    instanceId: hasInstance ? (body.instance_id as string).toLowerCase() : null,
+    catalogDigest: hasCatalog ? (body.catalog_digest as string).toLowerCase() : null,
+    desktopSession: desktopSession as DesktopSessionAttestation | null,
   };
 }
 

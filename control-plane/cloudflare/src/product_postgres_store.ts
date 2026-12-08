@@ -1,6 +1,7 @@
 import { openPostgresSession } from "./data_postgres_driver.ts";
 import { scheduleProductDeviceWake } from "./product_device_wake.ts";
 import { encodePostgresTextArrayLiteral, InvalidPostgresTextArrayError } from "./product_postgres_text_array.ts";
+import type { DesktopSessionAttestation } from "./product_desktop_session.ts";
 import {
   canonicalRemoteClient,
   canonicalRemoteGrantGroup,
@@ -29,6 +30,8 @@ export interface ProductPostgresEnv {
   MCP_USAGE_METER_MODE?: string;
   /** High-entropy Cloudflare secret; required for retry fingerprints. */
   MCP_USAGE_FINGERPRINT_KEY?: string;
+  /** Desktop login is observational unless explicitly enabled for device actions. */
+  PRODUCT_DESKTOP_LOGIN_REQUIRED?: string;
 }
 
 export type ProductMcpUsageRecording = Readonly<{
@@ -430,21 +433,21 @@ const RPC_SPECS = {
   },
   ordax_record_product_heartbeat_v1: {
     keys: [
-      "p_device_id", "p_online", "p_runtime_kind", "p_agent_version", "p_capability_digest", "p_force", "p_max_concurrent_jobs", "p_instance_id", "p_catalog_digest",
+      "p_device_id", "p_online", "p_runtime_kind", "p_agent_version", "p_capability_digest", "p_force", "p_max_concurrent_jobs", "p_instance_id", "p_catalog_digest", "p_desktop_session_account_authenticated", "p_desktop_session_pin_unlocked", "p_desktop_session_subject_fingerprint", "p_desktop_session_attested_at",
     ],
-    casts: ["uuid", "boolean", "text", "text", "text", "boolean", "integer", "uuid", "text"],
+    casts: ["uuid", "boolean", "text", "text", "text", "boolean", "integer", "uuid", "text", "boolean", "boolean", "text", "timestamptz"],
   },
   ordax_authenticated_product_heartbeat_v1: {
     keys: [
-      "p_device_id", "p_token_sha256", "p_online", "p_runtime_kind", "p_agent_version", "p_capability_digest", "p_force", "p_max_concurrent_jobs", "p_instance_id", "p_catalog_digest",
+      "p_device_id", "p_token_sha256", "p_online", "p_runtime_kind", "p_agent_version", "p_capability_digest", "p_force", "p_max_concurrent_jobs", "p_instance_id", "p_catalog_digest", "p_desktop_session_account_authenticated", "p_desktop_session_pin_unlocked", "p_desktop_session_subject_fingerprint", "p_desktop_session_attested_at",
     ],
-    casts: ["uuid", "text", "boolean", "text", "text", "text", "boolean", "integer", "uuid", "text"],
+    casts: ["uuid", "text", "boolean", "text", "text", "text", "boolean", "integer", "uuid", "text", "boolean", "boolean", "text", "timestamptz"],
   },
   ordax_authenticated_product_heartbeat_v2: {
     keys: [
-      "p_device_id", "p_token_sha256", "p_online", "p_runtime_kind", "p_agent_version", "p_capability_digest", "p_force", "p_max_concurrent_jobs", "p_actions", "p_instance_id", "p_catalog_digest",
+      "p_device_id", "p_token_sha256", "p_online", "p_runtime_kind", "p_agent_version", "p_capability_digest", "p_force", "p_max_concurrent_jobs", "p_actions", "p_instance_id", "p_catalog_digest", "p_desktop_session_account_authenticated", "p_desktop_session_pin_unlocked", "p_desktop_session_subject_fingerprint", "p_desktop_session_attested_at",
     ],
-    casts: ["uuid", "text", "boolean", "text", "text", "text", "boolean", "integer", "text[]", "uuid", "text"],
+    casts: ["uuid", "text", "boolean", "text", "text", "text", "boolean", "integer", "text[]", "uuid", "text", "boolean", "boolean", "text", "timestamptz"],
   },
   ordax_record_product_capacity_v1: {
     keys: ["p_device_id", "p_max_concurrent_jobs"],
@@ -452,9 +455,9 @@ const RPC_SPECS = {
   },
   ordax_record_product_presence_v1: {
     keys: [
-      "p_device_id", "p_online", "p_runtime_kind", "p_agent_version", "p_capability_digest", "p_force", "p_instance_id", "p_catalog_digest",
+      "p_device_id", "p_online", "p_runtime_kind", "p_agent_version", "p_capability_digest", "p_force", "p_instance_id", "p_catalog_digest", "p_desktop_session_account_authenticated", "p_desktop_session_pin_unlocked", "p_desktop_session_subject_fingerprint", "p_desktop_session_attested_at",
     ],
-    casts: ["uuid", "boolean", "text", "text", "text", "boolean", "uuid", "text"],
+    casts: ["uuid", "boolean", "text", "text", "text", "boolean", "uuid", "text", "boolean", "boolean", "text", "timestamptz"],
   },
   ordax_record_product_mcp_usage_v1: {
     keys: ["p_owner_user_id", "p_client_id", "p_tool_name", "p_request_fingerprint"],
@@ -513,14 +516,52 @@ export function productPostgresConfigured(env: ProductPostgresEnv): boolean {
  * This is the existing PostgreSQL authority, not a second health backend.
  * The returned diagnosis is public-safe; do not propagate pg exception text.
  */
+export const PRODUCT_HEARTBEAT_RPC_CONTRACT_QUERY = `
+select 1::int as alive,
+(
+  (select count(*)
+     from pg_catalog.pg_proc p
+     join pg_catalog.pg_namespace n on n.oid=p.pronamespace
+    where n.nspname='public'
+      and p.proname in (
+        'ordax_record_product_presence_v1',
+        'ordax_record_product_heartbeat_v1',
+        'ordax_authenticated_product_heartbeat_v1',
+        'ordax_authenticated_product_heartbeat_v2'
+      )) = 4
+  and pg_catalog.to_regprocedure('public.ordax_record_product_presence_v1(uuid,boolean,text,text,text,boolean,uuid,text,boolean,boolean,text,timestamptz)') is not null
+  and pg_catalog.to_regprocedure('public.ordax_record_product_heartbeat_v1(uuid,boolean,text,text,text,boolean,integer,uuid,text,boolean,boolean,text,timestamptz)') is not null
+  and pg_catalog.to_regprocedure('public.ordax_authenticated_product_heartbeat_v1(uuid,text,boolean,text,text,text,boolean,integer,uuid,text,boolean,boolean,text,timestamptz)') is not null
+  and pg_catalog.to_regprocedure('public.ordax_authenticated_product_heartbeat_v2(uuid,text,boolean,text,text,text,boolean,integer,text[],uuid,text,boolean,boolean,text,timestamptz)') is not null
+  and (select p.pronargdefaults=7 and p.prosecdef and 'search_path=""'=any(p.proconfig)
+         from pg_catalog.pg_proc p where p.oid=pg_catalog.to_regprocedure('public.ordax_record_product_presence_v1(uuid,boolean,text,text,text,boolean,uuid,text,boolean,boolean,text,timestamptz)'))
+  and (select p.pronargdefaults=6 and p.prosecdef and 'search_path=""'=any(p.proconfig)
+         from pg_catalog.pg_proc p where p.oid=pg_catalog.to_regprocedure('public.ordax_record_product_heartbeat_v1(uuid,boolean,text,text,text,boolean,integer,uuid,text,boolean,boolean,text,timestamptz)'))
+  and (select p.pronargdefaults=6 and p.prosecdef and 'search_path=""'=any(p.proconfig)
+         from pg_catalog.pg_proc p where p.oid=pg_catalog.to_regprocedure('public.ordax_authenticated_product_heartbeat_v1(uuid,text,boolean,text,text,text,boolean,integer,uuid,text,boolean,boolean,text,timestamptz)'))
+  and (select p.pronargdefaults=6 and p.prosecdef and 'search_path=""'=any(p.proconfig)
+         from pg_catalog.pg_proc p where p.oid=pg_catalog.to_regprocedure('public.ordax_authenticated_product_heartbeat_v2(uuid,text,boolean,text,text,text,boolean,integer,text[],uuid,text,boolean,boolean,text,timestamptz)'))
+  and has_function_privilege('service_role','public.ordax_record_product_presence_v1(uuid,boolean,text,text,text,boolean,uuid,text,boolean,boolean,text,timestamptz)','EXECUTE')
+  and has_function_privilege('ordax_edge_executor','public.ordax_record_product_heartbeat_v1(uuid,boolean,text,text,text,boolean,integer,uuid,text,boolean,boolean,text,timestamptz)','EXECUTE')
+  and has_function_privilege('ordax_edge_executor','public.ordax_authenticated_product_heartbeat_v1(uuid,text,boolean,text,text,text,boolean,integer,uuid,text,boolean,boolean,text,timestamptz)','EXECUTE')
+  and has_function_privilege('ordax_edge_executor','public.ordax_authenticated_product_heartbeat_v2(uuid,text,boolean,text,text,text,boolean,integer,text[],uuid,text,boolean,boolean,text,timestamptz)','EXECUTE')
+  and not has_function_privilege('anon','public.ordax_record_product_presence_v1(uuid,boolean,text,text,text,boolean,uuid,text,boolean,boolean,text,timestamptz)','EXECUTE')
+  and not has_function_privilege('authenticated','public.ordax_record_product_presence_v1(uuid,boolean,text,text,text,boolean,uuid,text,boolean,boolean,text,timestamptz)','EXECUTE')
+  and not has_function_privilege('service_role','public.ordax_record_product_heartbeat_v1(uuid,boolean,text,text,text,boolean,integer,uuid,text,boolean,boolean,text,timestamptz)','EXECUTE')
+  and not has_function_privilege('service_role','public.ordax_authenticated_product_heartbeat_v1(uuid,text,boolean,text,text,text,boolean,integer,uuid,text,boolean,boolean,text,timestamptz)','EXECUTE')
+  and not has_function_privilege('service_role','public.ordax_authenticated_product_heartbeat_v2(uuid,text,boolean,text,text,text,boolean,integer,text[],uuid,text,boolean,boolean,text,timestamptz)','EXECUTE')
+) as heartbeat_rpc_contract_valid
+`;
+
 export type ProductPostgresReadiness = Readonly<{
   ok: boolean;
-  error: "product_postgres_unconfigured" | "product_postgres_unavailable" | null;
-  failure_stage?: "connect" | "query" | "decode";
+  error: "product_postgres_unconfigured" | "product_postgres_unavailable" |
+    "product_postgres_rpc_contract_invalid" | null;
+  failure_stage?: "connect" | "query" | "contract" | "decode";
 }>;
 type ReadinessClient = {
   connect(): Promise<void>;
-  query(sql: string): Promise<{ rows: Array<{ alive?: unknown }> }>;
+  query(sql: string): Promise<{ rows: Array<{ alive?: unknown; heartbeat_rpc_contract_valid?: unknown }> }>;
   end(): Promise<void>;
 };
 
@@ -532,15 +573,27 @@ export async function checkCanonicalProductPostgresReadiness(
   const connectionString = configuredConnectionString(env);
   if (!connectionString) return { ok: false, error: "product_postgres_unconfigured" };
   let client: ReadinessClient | null = null;
-  let phase: "connect" | "query" | "decode" = "connect";
+  let phase: "connect" | "query" | "contract" | "decode" = "connect";
   try {
     client = createClient(connectionString);
     await client.connect();
     phase = "query";
-    const result = await client.query("select 1::int as alive");
+    const result = await client.query(PRODUCT_HEARTBEAT_RPC_CONTRACT_QUERY);
     phase = "decode";
     if (result.rows.length !== 1 || result.rows[0]?.alive !== 1) {
       return { ok: false, error: "product_postgres_unavailable", failure_stage: phase };
+    }
+    phase = "contract";
+    if (result.rows[0]?.heartbeat_rpc_contract_valid !== true) {
+      console.error(JSON.stringify({
+        event: "product_postgres_rpc_contract_failure",
+        contract: "heartbeat-v1-superset",
+      }));
+      return {
+        ok: false,
+        error: "product_postgres_rpc_contract_invalid",
+        failure_stage: "contract",
+      };
     }
     return { ok: true, error: null };
   } catch (error) {
@@ -1230,6 +1283,9 @@ export async function recordProductHeartbeatAuthenticated(
     force: boolean;
     maxConcurrentJobs: number;
     actions?: readonly string[];
+    instanceId?: string | null;
+    catalogDigest?: string | null;
+    desktopSession?: DesktopSessionAttestation | null;
   },
 ): Promise<{ok: boolean; recorded?: boolean; error?: string}> {
   if (!Number.isInteger(input.maxConcurrentJobs)
@@ -1244,8 +1300,12 @@ export async function recordProductHeartbeatAuthenticated(
       p_capability_digest: input.capabilityDigest,
       p_force: input.force,
       p_max_concurrent_jobs: input.maxConcurrentJobs,
-      p_instance_id: null,
-      p_catalog_digest: null,
+      p_instance_id: input.instanceId ?? null,
+      p_catalog_digest: input.catalogDigest ?? null,
+      p_desktop_session_account_authenticated: input.desktopSession?.accountAuthenticated ?? null,
+      p_desktop_session_pin_unlocked: input.desktopSession?.pinUnlocked ?? null,
+      p_desktop_session_subject_fingerprint: input.desktopSession?.subjectFingerprint ?? null,
+      p_desktop_session_attested_at: input.desktopSession?.attestedAt ?? null,
   };
   // A real registered Runtime may supply its canonical action set only at
   // startup or when the digest changes. Both RPCs retain ONE authenticated
@@ -1286,6 +1346,10 @@ export async function recordProductHeartbeat(
       p_max_concurrent_jobs: input.maxConcurrentJobs,
       p_instance_id: null,
       p_catalog_digest: null,
+      p_desktop_session_account_authenticated: null,
+      p_desktop_session_pin_unlocked: null,
+      p_desktop_session_subject_fingerprint: null,
+      p_desktop_session_attested_at: null,
     },
   );
 }
@@ -1298,6 +1362,9 @@ export async function recordProductPresence(
     runtimeKind: "ordax-os" | "desktop-agent" | "mobile-client" | "other" | null;
     agentVersion: string | null;
     capabilityDigest: string | null;
+    instanceId?: string | null;
+    catalogDigest?: string | null;
+    desktopSession?: DesktopSessionAttestation | null;
     force?: boolean;
   },
 ): Promise<boolean> {
@@ -1308,8 +1375,12 @@ export async function recordProductPresence(
     p_agent_version: input.agentVersion,
     p_capability_digest: input.capabilityDigest,
     p_force: input.force ?? false,
-    p_instance_id: null,
-    p_catalog_digest: null,
+    p_instance_id: input.instanceId ?? null,
+    p_catalog_digest: input.catalogDigest ?? null,
+    p_desktop_session_account_authenticated: input.desktopSession?.accountAuthenticated ?? null,
+    p_desktop_session_pin_unlocked: input.desktopSession?.pinUnlocked ?? null,
+    p_desktop_session_subject_fingerprint: input.desktopSession?.subjectFingerprint ?? null,
+    p_desktop_session_attested_at: input.desktopSession?.attestedAt ?? null,
   });
 }
 

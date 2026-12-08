@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   canonicalDeviceHeartbeatDigest,
+  parseDesktopInstance,
   canonicalHeartbeatCapabilities,
   canonicalDeviceLeaseSeconds,
   canonicalDeviceActionProgress,
@@ -277,30 +278,45 @@ test("Device heartbeat performs one authenticated atomic SQL RPC", () => {
 });
 
 
-test("heartbeat and presence select the explicit Desktop-instance RPC overloads", () => {
+test("all heartbeat SQL paths use one canonical superset signature", () => {
   const store = fs.readFileSync(path.resolve(HERE,
     "../cloudflare/src/product_postgres_store.ts"), "utf8");
   const rpcNames = [
+    "ordax_record_product_presence_v1",
     "ordax_record_product_heartbeat_v1",
     "ordax_authenticated_product_heartbeat_v1",
     "ordax_authenticated_product_heartbeat_v2",
-    "ordax_record_product_presence_v1",
+  ];
+  const metadataKeys = [
+    '"p_instance_id"', '"p_catalog_digest"',
+    '"p_desktop_session_account_authenticated"', '"p_desktop_session_pin_unlocked"',
+    '"p_desktop_session_subject_fingerprint"', '"p_desktop_session_attested_at"',
   ];
   for (const name of rpcNames) {
     const block = store.split("  " + name + ": {")[1]?.split("\n  },")[0];
     assert.ok(block, name + " RPC spec must exist");
-    assert.match(block, /"p_instance_id", "p_catalog_digest"/);
+    for (const key of metadataKeys) assert.ok(block.includes(key), name + " lacks " + key);
     const castsLine = block.split("\n").find(line => line.trim().startsWith("casts:"));
     assert.ok(castsLine, name + " casts must exist");
-    assert.ok(castsLine.trim().endsWith('"uuid", "text"],'),
-      name + " must bind instance_id/catalog_digest as the final typed args");
+    assert.ok(castsLine.trim().endsWith(
+      '"uuid", "text", "boolean", "boolean", "text", "timestamptz"],',
+    ), name + " must bind the full metadata superset in canonical type order");
   }
   const explicitNullPayloads = store.match(
-    /p_instance_id:\s*null,\s*p_catalog_digest:\s*null/g,
+    /p_instance_id:\s*null,\s*p_catalog_digest:\s*null,\s*p_desktop_session_account_authenticated:\s*null,\s*p_desktop_session_pin_unlocked:\s*null,\s*p_desktop_session_subject_fingerprint:\s*null,\s*p_desktop_session_attested_at:\s*null/g,
   ) ?? [];
-  assert.equal(explicitNullPayloads.length, 3,
-    "legacy Runtime heartbeat calls must explicitly select the instance overload with null metadata");
+  assert.equal(explicitNullPayloads.length, 1,
+    "non-authenticated internal paths must explicitly bind optional metadata as null");
+  const authenticated = store.split("export async function recordProductHeartbeatAuthenticated(")[1]
+    ?.split("\nexport async function recordProductHeartbeat(")[0];
+  assert.ok(authenticated);
+  assert.ok(authenticated.includes("instanceId?: string | null"));
+  assert.ok(authenticated.includes("catalogDigest?: string | null"));
+  assert.ok(authenticated.includes("desktopSession?: DesktopSessionAttestation | null"));
+  assert.ok(authenticated.includes("p_instance_id: input.instanceId ?? null"));
+  assert.ok(authenticated.includes("p_desktop_session_account_authenticated: input.desktopSession?.accountAuthenticated ?? null"));
 });
+
 test("heartbeat keeps one canonical digest and sends a bounded registry only on change", () => {
   const source = fs.readFileSync(SRC, "utf8");
   assert.equal(source.includes('body.capabilities_digest'), true);
@@ -322,6 +338,37 @@ test("canonical heartbeat accepts only digest-based Native and desktop payloads"
     status: "busy", agent_version: "1.31.0", runtime_kind: "ordax-os",
     capabilities_digest: digest.toUpperCase(),
   }), digest);
+});
+
+test("Desktop heartbeat metadata allowlist and instance pair reject partial or malformed identity", () => {
+  const digest = "ab".repeat(32);
+  const instance = "11111111-1111-4111-8111-111111111111";
+  assert.deepEqual(parseDesktopInstance({}), { instanceId: null, catalogDigest: null });
+  assert.deepEqual(parseDesktopInstance({ instance_id: null, catalog_digest: null }), {
+    instanceId: null, catalogDigest: null,
+  });
+  assert.deepEqual(parseDesktopInstance({ instance_id: instance, catalog_digest: digest }), {
+    instanceId: instance, catalogDigest: digest,
+  });
+  assert.equal(parseDesktopInstance({ instance_id: instance }), null);
+  assert.equal(parseDesktopInstance({ catalog_digest: digest }), null);
+  assert.equal(parseDesktopInstance({ instance_id: "bad", catalog_digest: digest }), null);
+  assert.equal(parseDesktopInstance({ instance_id: instance, catalog_digest: "A".repeat(64) }), null);
+
+  const session = {
+    account_authenticated: true,
+    pin_unlocked: false,
+    subject_fingerprint: "c".repeat(64),
+    attested_at: new Date().toISOString(),
+  };
+  assert.equal(canonicalDeviceHeartbeatDigest({
+    status: "online", agent_version: "1.31.0", capabilities_digest: digest,
+    instance_id: instance, catalog_digest: digest, desktop_session: session,
+  }), digest);
+  assert.equal(canonicalDeviceHeartbeatDigest({
+    status: "online", agent_version: "1.31.0", capabilities_digest: digest,
+    desktop_session: session, unexpected_authority: true,
+  }), null);
 });
 
 test("unauthenticated capability arrays and forged authority fields fail closed", () => {

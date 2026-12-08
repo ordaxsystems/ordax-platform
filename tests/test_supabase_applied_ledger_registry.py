@@ -37,7 +37,7 @@ class AppliedSupabaseLedgerRegistryTests(unittest.TestCase):
 
     def test_recovered_sql_is_immutable_and_byte_exact_to_canonical_ledger(self):
         recovered = [entry for entry in self.entries if "recovered_from" in entry]
-        self.assertEqual(len(recovered), 17)
+        self.assertGreaterEqual(len(recovered), 24)
         for entry in recovered:
             with self.subTest(name=entry["name"]):
                 source = entry["source"]
@@ -71,10 +71,16 @@ class AppliedSupabaseLedgerRegistryTests(unittest.TestCase):
         self.assertTrue((ARCHIVE / "README.md").is_file())
         content = (ARCHIVE / "README.md").read_text(encoding="utf-8")
         self.assertIn("Never apply/replay", content)
+        archived_entries = {
+            Path(entry["source"]["path"]).name
+            for entry in self.entries
+            if entry.get("recovered_from", {}).get("kind") == "supabase_applied_ledger_statement"
+        }
+        archived_files = {path.name for path in ARCHIVE.glob("*.sql")}
         self.assertEqual(
-            len(tuple(ARCHIVE.glob("*.sql"))),
-            16,
-            "applied history must not silently grow outside the canonical registry",
+            archived_files,
+            archived_entries,
+            "every recovered applied migration must be registry-pinned exactly once; no orphan archive files",
         )
 
 
