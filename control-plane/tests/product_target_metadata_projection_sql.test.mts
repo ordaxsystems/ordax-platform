@@ -48,14 +48,14 @@ test("ordax_targets projects Desktop session and instance metadata from one pres
         desktop_session_attested_at timestamptz
       );
       create or replace function private.ordax_trusted_actor_auth_eligible_v1(uuid)
-        returns boolean language sql stable as $$ select true $$;
+        returns boolean language sql stable as 'select true';
       create or replace function private.ordax_product_presence_online_v1(boolean,timestamptz,timestamptz)
-        returns boolean language sql stable as $$ select coalesce($1,false) $$;
+        returns boolean language sql stable as 'select true';
       create or replace function private.ordax_resolve_product_remote_grant_v1(uuid,uuid,uuid,uuid,text,text,text,text)
-        returns uuid language sql volatile as $ select null::uuid $;
+        returns uuid language sql volatile as 'select null::uuid';
       create function public.ordax_list_product_targets_v1(uuid,text,text)
         returns jsonb language sql security definer set search_path = ''
-        as $ select '{}'::jsonb $;
+        as 'select null::jsonb';
     `);
 
     const functionStart = migration.indexOf(
