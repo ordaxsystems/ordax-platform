@@ -400,11 +400,20 @@ export function validAttestedDeviceActionArguments(action: string, value: unknow
     return keysOnly(value, ["handle"]) && boundedString(value.handle, 128);
   }
   if (action === "computer.click") {
-    return keysOnly(value, ["x", "y", "button", "clicks"])
-      && boundedInteger(value.x, -1_000_000, 1_000_000)
-      && boundedInteger(value.y, -1_000_000, 1_000_000)
+    // Shape-only at the gateway: which target each mode requires (x/y for
+    // foreground, handle + expected_pid + exactly one target for
+    // background) stays in the Runtime, mirroring computer.screenshot.
+    return keysOnly(value, ["x", "y", "button", "clicks", "mode", "handle",
+      "expected_pid", "control_text", "control_name"])
+      && (value.x === undefined || boundedInteger(value.x, -1_000_000, 1_000_000))
+      && (value.y === undefined || boundedInteger(value.y, -1_000_000, 1_000_000))
       && validButton(value.button)
-      && (value.clicks === undefined || boundedInteger(value.clicks, 1, 3));
+      && (value.clicks === undefined || boundedInteger(value.clicks, 1, 3))
+      && (value.mode === undefined || value.mode === "foreground" || value.mode === "background")
+      && (value.handle === undefined || (typeof value.handle === "string" && /^0x[0-9a-fA-F]{1,16}$/.test(value.handle)))
+      && (value.expected_pid === undefined || boundedInteger(value.expected_pid, 1, 4_294_967_295))
+      && (value.control_text === undefined || (boundedString(value.control_text, 128) && !/[\x00-\x1f\uD800-\uDFFF]/u.test(value.control_text)))
+      && (value.control_name === undefined || (boundedString(value.control_name, 128) && !/[\x00-\x1f\uD800-\uDFFF]/u.test(value.control_name)));
   }
   if (action === "computer.mouse_move") {
     return keysOnly(value, ["x", "y", "duration_ms"])

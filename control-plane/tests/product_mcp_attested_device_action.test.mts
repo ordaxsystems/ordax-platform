@@ -204,6 +204,41 @@ test("attested device argument allowlist covers observation, interactive and pro
   assert.equal(validAttestedDeviceActionArguments("computer.screenshot", { mode: "window", handle: "0x5F01DC", extra: 1 }), false);
   assert.equal(validAttestedDeviceActionArguments("computer.focus_window", { handle: "0x1234" }), true);
   assert.equal(validAttestedDeviceActionArguments("computer.click", { x: 20, y: 30, button: "left", clicks: 2 }), true);
+  // Shape-only at the gateway: a background click without a handle still
+  // passes validation; the Runtime rejects it with
+  // background_target_handle_required, and rejects two targets with
+  // background_click_target_ambiguous.
+  assert.equal(validAttestedDeviceActionArguments("computer.click", {
+    mode: "background", handle: "0x5F01DC", expected_pid: 15172, control_name: "OK",
+  }), true);
+  assert.equal(validAttestedDeviceActionArguments("computer.click", {
+    mode: "background", handle: "0x5F01DC", expected_pid: 15172, x: 10, y: 20,
+  }), true);
+  assert.equal(validAttestedDeviceActionArguments("computer.click", {
+    mode: "background", handle: "0x5F01DC", expected_pid: 15172, control_text: "OK",
+  }), true);
+  assert.equal(validAttestedDeviceActionArguments("computer.click", { mode: "background" }), true);
+  assert.equal(validAttestedDeviceActionArguments("computer.click", {
+    mode: "background", handle: "1234", expected_pid: 15172, control_name: "OK",
+  }), false);
+  assert.equal(validAttestedDeviceActionArguments("computer.click", {
+    mode: "background", handle: "0x5F01DC", expected_pid: 0, control_name: "OK",
+  }), false);
+  assert.equal(validAttestedDeviceActionArguments("computer.click", {
+    mode: "background", handle: "0x5F01DC", expected_pid: 15172, control_name: "",
+  }), false);
+  assert.equal(validAttestedDeviceActionArguments("computer.click", {
+    mode: "background", handle: "0x5F01DC", expected_pid: 15172, control_name: "A".repeat(129),
+  }), false);
+  assert.equal(validAttestedDeviceActionArguments("computer.click", {
+    mode: "background", handle: "0x5F01DC", expected_pid: 15172, control_name: "O\nK",
+  }), false);
+  assert.equal(validAttestedDeviceActionArguments("computer.click", {
+    mode: "sideways", handle: "0x5F01DC", expected_pid: 15172, control_name: "OK",
+  }), false);
+  assert.equal(validAttestedDeviceActionArguments("computer.click", {
+    mode: "background", handle: "0x5F01DC", expected_pid: 15172, control_name: "OK", extra: 1,
+  }), false);
   assert.equal(validAttestedDeviceActionArguments("computer.mouse_move", { x: -10, y: 40, duration_ms: 250 }), true);
   assert.equal(validAttestedDeviceActionArguments("computer.drag", {
     from_x: 1, from_y: 2, to_x: 3, to_y: 4, duration_ms: 100,
