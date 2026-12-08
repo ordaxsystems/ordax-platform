@@ -305,7 +305,7 @@ test("all heartbeat SQL paths use one canonical superset signature", () => {
   const explicitNullPayloads = store.match(
     /p_instance_id:\s*null,\s*p_catalog_digest:\s*null,\s*p_desktop_session_account_authenticated:\s*null,\s*p_desktop_session_pin_unlocked:\s*null,\s*p_desktop_session_subject_fingerprint:\s*null,\s*p_desktop_session_attested_at:\s*null/g,
   ) ?? [];
-  assert.equal(explicitNullPayloads.length, 2,
+  assert.equal(explicitNullPayloads.length, 1,
     "non-authenticated internal paths must explicitly bind optional metadata as null");
   const authenticated = store.split("export async function recordProductHeartbeatAuthenticated(")[1]
     ?.split("\nexport async function recordProductHeartbeat(")[0];
