@@ -1822,6 +1822,28 @@
         "path": "control-plane/supabase/migrations/20261208110000_product_target_metadata_projection_v1.sql",
         "blob_sha": "5b1bb72407a55289c60845a222df87588e355938"
       }
+    },
+    {
+      "name": "20261208103000_product_heartbeat_session_instance_union_v1",
+      "applied_version": "20261208104522",
+      "state": "applied",
+      "ledger_source_relation": "exact",
+      "source": {
+        "repository": "ordaxsystems/ordax-platform",
+        "path": "control-plane/supabase/applied-ledger/20261208103000_product_heartbeat_session_instance_union_v1.sql",
+        "blob_sha": "feecefd364c64f0242fe9177bebb28ef43a71449"
+      }
+    },
+    {
+      "name": "20261208114046_product_heartbeat_rpc_overload_cleanup_v1",
+      "applied_version": "20261208114554",
+      "state": "applied",
+      "ledger_source_relation": "exact",
+      "source": {
+        "repository": "ordaxsystems/ordax-platform",
+        "path": "control-plane/supabase/migrations/20261208114046_product_heartbeat_rpc_overload_cleanup_v1.sql",
+        "blob_sha": "a000a20c7f6a6f1eba3ac9f2b0c6a9a8536c2cc0"
+      }
     }
   ]
 }
