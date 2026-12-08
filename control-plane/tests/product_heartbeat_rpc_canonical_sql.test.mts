@@ -135,7 +135,15 @@ test("one canonical superset signature replaces every ambiguous heartbeat overlo
     `);
     assert.equal(after.rows.length,4);
     assert.deepEqual(after.rows.map((x:any)=>x.overloads),[1,1,1,1]);
-    assert.deepEqual(after.rows.map((x:any)=>x.defaults),[7,6,6,6]);
+    assert.deepEqual(
+      Object.fromEntries(after.rows.map((x:any)=>[x.proname,x.defaults])),
+      {
+        ordax_authenticated_product_heartbeat_v1:6,
+        ordax_authenticated_product_heartbeat_v2:6,
+        ordax_record_product_heartbeat_v1:6,
+        ordax_record_product_presence_v1:7,
+      },
+    );
 
     const check=await db.query(`
       select
