@@ -555,8 +555,14 @@ export function createForgeAppAdapter(env:Env,deps:Dependencies={}){
       return rpcError(id,-32602,"Invalid Forge tool arguments");
 
     const mode=accessMode(tool);
+    // Standard MCP session id from the request header is the retry
+    // correlation for every non-ChatGPT client (Muse, Forge Native, ...).
+    // It is correlation only: OAuth + grants remain the authorization
+    // source. The legacy openai/session marker in _meta is still accepted
+    // by verifiedMcpRetryDigest until its 2027-03-31 cut date.
     const digest=await verifiedMcpRetryDigest(
       {session:{client_id:identity.clientId}},id as string|number,message.params,
+      request.headers.get("Mcp-Session-Id"),
     );
     if(mode==="write"&&digest===null)
       return rpcResult(id,toolResult({ok:false,error:"forge_app_retry_correlation_required"},true));

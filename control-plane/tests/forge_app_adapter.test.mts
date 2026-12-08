@@ -26,9 +26,9 @@ const env:any={
   FORGE_NATIVE_OAUTH_CLIENT_ID:FORGE_NATIVE_CLIENT,
 };
 
-function request(body:unknown,path="/mcp"){
+function request(body:unknown,path="/mcp",extraHeaders:Record<string,string>={}){
   return new Request("https://"+ORDAX_MCP_HOSTNAME+path,{
-    method:"POST",headers:{authorization:"Bearer test","content-type":"application/json"},
+    method:"POST",headers:{authorization:"Bearer test","content-type":"application/json",...extraHeaders},
     body:JSON.stringify(body),
   });
 }
@@ -812,4 +812,60 @@ test("Forge stable dispatch retains authentic GPT retry correlation for WRITE an
   assert.equal(rows[1].idempotencyKey,rows[0].idempotencyKey,
     "same authenticated GPT retry must use identical gateway idempotency key");
   assert.equal(enqueued,2,"the SQL ledger remains final replay arbiter");
+});
+
+test("Forge stable dispatch accepts a standard MCP session id as retry correlation for WRITE",async()=>{
+  const WRITE_TOOL={
+    name:"forge_work_create",description:"Create one scoped Task only with a verified session.",
+    inputSchema:{type:"object",properties:{projectId:{type:"string"}},
+      required:["projectId"],additionalProperties:false},
+    annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false},
+  };
+  let enqueued=0;
+  const rows:any[]=[];
+  const gateway=createForgeAppAdapter(env,{
+    authenticateMcp:mcpIdentity as any,
+    resolve:async()=>({...resolution(),catalog:[...CATALOG,WRITE_TOOL]}),
+    enqueue:async(_env,record:any)=>{
+      enqueued++;rows.push(record);
+      return {ok:true,request_id:REQUEST,effect_id:EFFECT,status:"queued"};
+    },
+    getAction:async()=>({ok:true,request_id:REQUEST,effect_id:EFFECT,
+      status:"succeeded",result:{status:"succeeded",result:{taskId:"task_1"}}}),
+  });
+  const wrapperArgs={tool_name:"forge_work_create",arguments:{projectId:"acheguese"}};
+  const sessionHeaders={"Mcp-Session-Id":"11111111-2222-4333-8444-555555555555"};
+  // No _meta marker and no session header: still rejected, nothing enqueued.
+  const missing=await gateway(request({jsonrpc:"2.0",id:507,method:"tools/call",
+    params:{name:"forge_tool_dispatch",arguments:wrapperArgs}}));
+  assert.equal((await missing.json() as any).result.structuredContent.error,
+    "forge_app_retry_correlation_required");
+  assert.equal(enqueued,0);
+  // Standard MCP session id header, no _meta at all: the write goes through.
+  const correlated={jsonrpc:"2.0",id:507,method:"tools/call",
+    params:{name:"forge_tool_dispatch",arguments:wrapperArgs}};
+  const result=await gateway(request(correlated,"/mcp",sessionHeaders));
+  assert.equal((await result.json() as any).result.structuredContent.status,"succeeded");
+  assert.equal(enqueued,1);
+  assert.equal(rows[0].toolName,"forge_work_create");
+  assert.equal(rows[0].accessMode,"write");
+  assert.match(rows[0].idempotencyKey,/^forge:write:[0-9a-f]{64}$/);
+  const repeat=await gateway(request(correlated,"/mcp",sessionHeaders));
+  assert.equal((await repeat.json() as any).result.structuredContent.status,"succeeded");
+  assert.equal(rows[1].idempotencyKey,rows[0].idempotencyKey,
+    "same MCP session retry must use identical gateway idempotency key");
+  assert.equal(enqueued,2,"the SQL ledger remains final replay arbiter");
+  // A different MCP session id is a different correlation: new digest.
+  const other=await gateway(request(correlated,"/mcp",
+    {"Mcp-Session-Id":"99999999-8888-4777-8666-555555555555"}));
+  assert.equal((await other.json() as any).result.structuredContent.status,"succeeded");
+  assert.notEqual(rows[2].idempotencyKey,rows[0].idempotencyKey,
+    "different MCP session must not share a retry digest");
+  assert.equal(enqueued,3);
+  // Direct (non-dispatch) write call with the session header also passes.
+  const direct=await gateway(request({jsonrpc:"2.0",id:508,method:"tools/call",
+    params:{name:"forge_work_create",arguments:{projectId:"acheguese"}}},
+    "/mcp",sessionHeaders));
+  assert.equal((await direct.json() as any).result.structuredContent.status,"succeeded");
+  assert.equal(enqueued,4);
 });
