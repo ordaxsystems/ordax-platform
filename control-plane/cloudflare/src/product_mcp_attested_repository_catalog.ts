@@ -37,6 +37,7 @@ type Dependencies = Readonly<{
 }>;
 
 const ACTION = "workspace.repository_catalog";
+const PROJECTS_LIST_ACTION = "projects.list";
 const PROFILE = "full-computer-control";
 const QUEUE_TTL_MS = 2 * 60 * 1000;
 const ACTIVE_STATUSES = new Set(["queued", "leased", "running", "succeeded", "failed", "cancelled", "expired"]);
@@ -59,9 +60,9 @@ function validTrusted(value: AttestedMcpDevice | null): value is AttestedMcpDevi
     && /^[A-Za-z0-9][A-Za-z0-9._:-]{7,159}$/.test(value!.clientId);
 }
 
-function validCreateBody(body: Json): body is Json & { device_id: string } {
+function validCreateBody(body: Json, action: string): body is Json & { device_id: string } {
   if (Object.keys(body).sort().join(",") !== "action,arguments,device_id,project,space_id") return false;
-  return body.action === ACTION
+  return body.action === action
     && isRecord(body.arguments)
     && Object.keys(body.arguments).length === 0
     && isCanonicalUuid(body.device_id)
@@ -69,17 +70,28 @@ function validCreateBody(body: Json): body is Json & { device_id: string } {
     && body.space_id === null;
 }
 
-function grantRequired(): Response {
+function grantRequired(requiredProfile: string): Response {
   // The caller has authenticated; this denial is about the exact read grant.
   // The required profile is information only: it never authorizes the call,
   // and the canonical enqueue RPC rechecks the stored grant before dispatch.
   return json({ ok: false, error: "product_grant_not_resolved",
-    required_profile: "repository-catalog-read",
+    required_profile: requiredProfile,
     owner_action: "authorize_in_ordax_owner_permissions",
     action_dispatched: false }, 403);
 }
 
-export function catalogAllowsRepositoryCatalog(catalog: unknown, trustedDeviceId: string): boolean {
+/**
+ * Device-scoped read preflight shared by the repository catalog and the
+ * project list (P0 #3): the exact read capability must be in a device grant
+ * group (repository-catalog-read, full-computer-control or the persistent
+ * mcp-connected-app grant) or the OAuth client must be connected. The
+ * enqueue RPC remains the final authority.
+ */
+export function catalogAllowsDeviceRead(
+  catalog: unknown,
+  trustedDeviceId: string,
+  action: string,
+): boolean {
   if (!isRecord(catalog) || catalog.ok !== true || !Array.isArray(catalog.targets)
     || catalog.targets.length < 1 || catalog.targets.length > 128 || !isCanonicalUuid(trustedDeviceId)) return false;
 
@@ -112,15 +124,25 @@ export function catalogAllowsRepositoryCatalog(catalog: unknown, trustedDeviceId
         || (rawCapability.access_mode !== "read" && rawCapability.access_mode !== "write")
         || seen.has(rawCapability.capability)) return false;
       seen.add(rawCapability.capability);
-      if (rawCapability.capability === ACTION && rawCapability.access_mode === "read") return true;
+      if (rawCapability.capability === action && rawCapability.access_mode === "read") return true;
     }
   }
   return false;
 }
 
-export function createAttestedRepositoryCatalogHandler(
+export function catalogAllowsRepositoryCatalog(catalog: unknown, trustedDeviceId: string): boolean {
+  return catalogAllowsDeviceRead(catalog, trustedDeviceId, ACTION);
+}
+
+export function catalogAllowsProjectsList(catalog: unknown, trustedDeviceId: string): boolean {
+  return catalogAllowsDeviceRead(catalog, trustedDeviceId, PROJECTS_LIST_ACTION);
+}
+
+function createAttestedDeviceReadHandler(
   env: Env,
   trusted: AttestedMcpDevice | null,
+  action: string,
+  invalidError: string,
   deps: Dependencies = {},
 ) {
   const authenticate = deps.authenticate ?? authenticateProductMcpClientRequest;
@@ -132,7 +154,7 @@ export function createAttestedRepositoryCatalogHandler(
   return async function createAction(request: Request, retryDigest?: string | null): Promise<Response> {
     if (request.method !== "POST") return json({ ok: false, error: "method_not_allowed" }, 405);
     if (!validTrusted(trusted)) return json({ ok: false, error: "trusted_operation_required" }, 403);
-    // Repository catalog is read-only. It always uses a fresh operation ID
+    // Device reads are read-only. They always use a fresh operation ID
     // and never replays a read receipt, so client retry metadata is optional.
 
     const identity = await authenticate(request, env);
@@ -143,8 +165,8 @@ export function createAttestedRepositoryCatalogHandler(
     }
 
     const body = await readBoundedJsonObject(request, 16 * 1024);
-    if (!body || !validCreateBody(body)) {
-      return json({ ok: false, error: "product_repository_catalog_action_invalid" }, 400);
+    if (!body || !validCreateBody(body, action)) {
+      return json({ ok: false, error: invalidError }, 400);
     }
     const targetDeviceId = body.device_id.toLowerCase();
 
@@ -154,14 +176,14 @@ export function createAttestedRepositoryCatalogHandler(
         clientKind: identity.clientKind,
         clientId: identity.clientId,
       });
-      if (!catalogAllowsRepositoryCatalog(catalog, targetDeviceId)) return grantRequired();
-      if (runtimeCapabilityAvailability(catalog, targetDeviceId, ACTION) === "unavailable") {
+      if (!catalogAllowsDeviceRead(catalog, targetDeviceId, action)) return grantRequired("repository-catalog-read");
+      if (runtimeCapabilityAvailability(catalog, targetDeviceId, action) === "unavailable") {
         return json({ ok: false, error: "product_runtime_capability_unavailable",
           action_dispatched: false, owner_action: "choose_device_with_runtime_capability_or_update_runtime" }, 409);
       }
 
-      const accessMode = productCapabilityAccessMode(ACTION);
-      // Repository catalog is a read: every invocation must observe a fresh
+      const accessMode = productCapabilityAccessMode(action);
+      // A device read: every invocation must observe a fresh
       // Runtime snapshot, even when the MCP client reuses a JSON-RPC request ID.
       // Only write effects may reuse the signed retry digest for at-most-once
       // delivery. Replaying a read receipt would hide new repository state.
@@ -176,7 +198,7 @@ export function createAttestedRepositoryCatalogHandler(
         deviceId: targetDeviceId,
         clientKind: identity.clientKind,
         clientId: identity.clientId,
-        capability: ACTION,
+        capability: action,
         accessMode,
         payload: {},
         idempotencyKey: `mcp-${accessMode}-${opId}`,
@@ -186,7 +208,7 @@ export function createAttestedRepositoryCatalogHandler(
 
       if (result.ok === false) {
         if (result.error === "product_grant_not_resolved" || result.error === "product_owner_auth_ineligible") {
-          return grantRequired();
+          return grantRequired("repository-catalog-read");
         }
         if (result.error === "idempotency_conflict") return json({ ok: false, error: "idempotency_conflict" }, 409);
         return json({ ok: false, error: "product_action_unavailable" }, 503);
@@ -209,9 +231,25 @@ export function createAttestedRepositoryCatalogHandler(
     } catch (error) {
       if (error instanceof ProductPostgresError
         && (error.code === "product_grant_not_resolved" || error.code === "product_owner_auth_ineligible")) {
-        return grantRequired();
+        return grantRequired("repository-catalog-read");
       }
       return json({ ok: false, error: "product_action_unavailable" }, 503);
     }
   };
+}
+
+export function createAttestedRepositoryCatalogHandler(
+  env: Env,
+  trusted: AttestedMcpDevice | null,
+  deps: Dependencies = {},
+) {
+  return createAttestedDeviceReadHandler(env, trusted, ACTION, "product_repository_catalog_action_invalid", deps);
+}
+
+export function createAttestedProjectsListHandler(
+  env: Env,
+  trusted: AttestedMcpDevice | null,
+  deps: Dependencies = {},
+) {
+  return createAttestedDeviceReadHandler(env, trusted, PROJECTS_LIST_ACTION, "product_projects_list_action_invalid", deps);
 }

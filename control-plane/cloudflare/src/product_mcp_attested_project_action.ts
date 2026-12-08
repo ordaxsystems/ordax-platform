@@ -25,7 +25,7 @@ import {
   resolveOwnerProjectScope,
 } from "./product_owner_project_scope.ts";
 import { productCapabilityAccessMode } from "./product_owner_grant_profiles.ts";
-import { PROJECT_ARTIFACT_ACTIONS, PROJECT_LOCAL_SERVICE_ACTIONS, PROJECT_BLENDER_ACTIONS, PROJECT_BROWSER_ACTIONS } from "./product_action_scope.ts";
+import { PROJECT_ARTIFACT_ACTIONS, PROJECT_LOCAL_SERVICE_ACTIONS, PROJECT_BLENDER_ACTIONS, PROJECT_BROWSER_ACTIONS, PROJECT_WORKSPACE_READ_ACTIONS, PROJECT_WORKSPACE_WRITE_ACTIONS, PROJECT_GIT_ACTIONS } from "./product_action_scope.ts";
 import { isCanonicalUuid } from "./product_remote_grant_contract.ts";
 import { readBoundedJsonObject } from "./request_json.ts";
 import { validMissionProcessListQuery } from "./product_mcp_mission_list_query.ts";
@@ -57,6 +57,9 @@ const PROCESS_PROFILE = "project-native-process";
 const PROJECT_NATIVE_ACTIONS = new Set(["terminal.exec", "process.start", "process.status",
   "process.list", "process.logs", "process.write_stdin", "process.stop"]);
 function profileForAction(action: string): string | null {
+  if (PROJECT_WORKSPACE_READ_ACTIONS.has(action)) return "project-workspace-read";
+  if (PROJECT_WORKSPACE_WRITE_ACTIONS.has(action)) return "project-workspace-write";
+  if (PROJECT_GIT_ACTIONS.has(action)) return "project-git";
   if (PROJECT_BLENDER_ACTIONS.has(action)) return "project-blender-control";
   if (PROJECT_BROWSER_ACTIONS.has(action)) return "project-browser-automation";
   if (PROJECT_ARTIFACT_ACTIONS.has(action)) return "project-artifact-read";
@@ -325,7 +328,121 @@ function validLocalServicePreviewArgs(value: unknown): value is Json {
     && (value.max_bytes === undefined || boundedInteger(value.max_bytes, 4096, 262144));
 }
 
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+/** Project/workspace file and Git argument allowlist (P0 #3). Bounds mirror
+ * the device validator (computer.text_* and path_*) and the tool specs in TOOLS:
+ * paths <= 4096, content <= 32768, replacements 1-100. The Runtime rechecks
+ * existence, SHA and allowed roots on every call. */
+export function validProjectWorkspaceArgs(action: string, value: unknown): value is Json {
+  if (!PROJECT_WORKSPACE_READ_ACTIONS.has(action)
+    && !PROJECT_WORKSPACE_WRITE_ACTIONS.has(action)
+    && !PROJECT_GIT_ACTIONS.has(action)) return false;
+  if (!isRecord(value)) return false;
+  if (action === "project.inventory") {
+    return keysOnly(value, ["max_depth", "max_entries"])
+      && (value.max_depth === undefined || boundedInteger(value.max_depth, 1, 12))
+      && (value.max_entries === undefined || boundedInteger(value.max_entries, 1, 10000));
+  }
+  if (action === "project.text_read") {
+    return keysOnly(value, ["path"]) && boundedString(value.path, 4096);
+  }
+  if (action === "workspace.file_stat") {
+    // path is optional in the tool spec: omitted means the project root.
+    return keysOnly(value, ["path"])
+      && (value.path === undefined || boundedString(value.path, 4096));
+  }
+  if (action === "project.text_read_batch") {
+    return keysOnly(value, ["paths", "max_total_bytes"])
+      && Array.isArray(value.paths) && value.paths.length >= 1 && value.paths.length <= 16
+      && value.paths.every((item: unknown) => boundedString(item, 4096))
+      && (value.max_total_bytes === undefined || boundedInteger(value.max_total_bytes, 65536, 786432));
+  }
+  if (action === "project.search_text") {
+    return keysOnly(value, ["query", "max_results", "max_files", "case_sensitive"])
+      && boundedString(value.query, 4096)
+      && (value.max_results === undefined || boundedInteger(value.max_results, 1, 100))
+      && (value.max_files === undefined || boundedInteger(value.max_files, 50, 5000))
+      && (value.case_sensitive === undefined || typeof value.case_sensitive === "boolean");
+  }
+  if (action === "project.preview_status" || action === "agent.project_health" || action === "git.status") {
+    return Object.keys(value).length === 0;
+  }
+  if (action === "workspace.directory_list") {
+    // path is optional in the tool spec: omitted means the project root.
+    return keysOnly(value, ["path", "max_depth", "max_entries", "include_hidden"])
+      && (value.path === undefined || boundedString(value.path, 4096))
+      && (value.max_depth === undefined || boundedInteger(value.max_depth, 1, 12))
+      && (value.max_entries === undefined || boundedInteger(value.max_entries, 1, 5000))
+      && (value.include_hidden === undefined || typeof value.include_hidden === "boolean");
+  }
+  if (action === "workspace.text_read") {
+    return keysOnly(value, ["path", "start_line", "end_line"])
+      && boundedString(value.path, 4096)
+      && (value.start_line === undefined || boundedInteger(value.start_line, 1, 10_000_000))
+      && (value.end_line === undefined || boundedInteger(value.end_line, 1, 10_000_000))
+      && (value.start_line === undefined || value.end_line === undefined || Number(value.end_line) >= Number(value.start_line));
+  }
+  if (action === "git.diff") {
+    return keysOnly(value, ["paths"])
+      && (value.paths === undefined || (Array.isArray(value.paths) && value.paths.length <= 50
+        && value.paths.every((item: unknown) => boundedString(item, 4096))));
+  }
+  if (action === "project.text_write" || action === "workspace.text_write") {
+    const hash = typeof value.expected_sha256 === "string" && SHA256_HEX.test(value.expected_sha256);
+    const create = value.create === true;
+    return keysOnly(value, ["path", "content", "expected_sha256", "create"])
+      && boundedString(value.path, 4096)
+      && typeof value.content === "string" && value.content.length <= 32768
+      && !value.content.includes(String.fromCharCode(0))
+      && (value.create === undefined || typeof value.create === "boolean")
+      && (hash || (create && (value.expected_sha256 === undefined || value.expected_sha256 === "")));
+  }
+  if (action === "project.text_patch" || action === "workspace.text_patch") {
+    return keysOnly(value, ["path", "expected_sha256", "replacements"])
+      && boundedString(value.path, 4096)
+      && typeof value.expected_sha256 === "string" && SHA256_HEX.test(value.expected_sha256)
+      && Array.isArray(value.replacements) && value.replacements.length >= 1
+      && value.replacements.length <= 100
+      && value.replacements.every((item: unknown) => isRecord(item)
+        && keysOnly(item, ["old", "new", "expected_count"])
+        && boundedString(item.old, 1024)
+        && typeof item.new === "string" && item.new.length <= 4096
+        && !item.new.includes(String.fromCharCode(0))
+        && (item.expected_count === undefined || boundedInteger(item.expected_count, 1, 100)));
+  }
+  if (action === "workspace.directory_create") {
+    return keysOnly(value, ["path", "parents"])
+      && boundedString(value.path, 4096)
+      && (value.parents === undefined || typeof value.parents === "boolean");
+  }
+  if (action === "workspace.path_move") {
+    return keysOnly(value, ["source", "destination", "overwrite", "expected_sha256"])
+      && boundedString(value.source, 4096) && boundedString(value.destination, 4096)
+      && value.source !== value.destination
+      && (value.overwrite === undefined || typeof value.overwrite === "boolean")
+      && (value.expected_sha256 === undefined
+        || (typeof value.expected_sha256 === "string" && SHA256_HEX.test(value.expected_sha256)));
+  }
+  if (action === "workspace.path_remove") {
+    return keysOnly(value, ["path", "recursive", "expected_sha256"])
+      && boundedString(value.path, 4096)
+      && (value.recursive === undefined || typeof value.recursive === "boolean")
+      && (value.expected_sha256 === undefined
+        || (typeof value.expected_sha256 === "string" && SHA256_HEX.test(value.expected_sha256)));
+  }
+  if (action === "git.command") {
+    return keysOnly(value, ["args", "timeout_seconds"])
+      && Array.isArray(value.args) && value.args.length >= 1 && value.args.length <= 128
+      && value.args.every((item: unknown) => boundedString(item, 8192))
+      && (value.timeout_seconds === undefined || boundedInteger(value.timeout_seconds, 1, 1800));
+  }
+  return false;
+}
+
 export function validAttestedProjectActionArguments(action: string, value: unknown): value is Json {
+  if (PROJECT_WORKSPACE_READ_ACTIONS.has(action) || PROJECT_WORKSPACE_WRITE_ACTIONS.has(action)
+    || PROJECT_GIT_ACTIONS.has(action)) return validProjectWorkspaceArgs(action, value);
   if (PROJECT_LOCAL_SERVICE_ACTIONS.has(action)) return validLocalServicePreviewArgs(value);
   if (PROJECT_ARTIFACT_ACTIONS.has(action)) return validProjectArtifactArgs(action, value);
   if (PROJECT_BROWSER_ACTIONS.has(action)) return validBrowserArgs(action, value);
@@ -413,7 +530,10 @@ export function catalogAllowsAttestedProjectAction(
     || !isCanonicalUuid(trustedDeviceId)
     || (!PROJECT_NATIVE_ACTIONS.has(action) && !PROJECT_BLENDER_ACTIONS.has(action)
       && !PROJECT_BROWSER_ACTIONS.has(action) && !PROJECT_ARTIFACT_ACTIONS.has(action)
-      && !PROJECT_LOCAL_SERVICE_ACTIONS.has(action))) return false;
+      && !PROJECT_LOCAL_SERVICE_ACTIONS.has(action)
+      && !PROJECT_WORKSPACE_READ_ACTIONS.has(action)
+      && !PROJECT_WORKSPACE_WRITE_ACTIONS.has(action)
+      && !PROJECT_GIT_ACTIONS.has(action))) return false;
 
   const accessMode = productCapabilityAccessMode(action);
   const ids = new Set<string>();

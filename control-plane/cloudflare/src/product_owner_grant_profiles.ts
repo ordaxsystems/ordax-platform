@@ -6,6 +6,9 @@ import {
   NATIVE_INTELLIGENCE_DEVICE_ACTIONS,
   PROJECT_BROWSER_ACTIONS,
   PROJECT_BLENDER_ACTIONS,
+  PROJECT_WORKSPACE_READ_ACTIONS,
+  PROJECT_WORKSPACE_WRITE_ACTIONS,
+  PROJECT_GIT_ACTIONS,
   DEVICE_BLENDER_ACTIONS,
   DEVICE_SYSTEM_METRICS_ACTIONS,
   PROJECT_ARTIFACT_ACTIONS,
@@ -32,6 +35,10 @@ const WRITE_ACTIONS = new Set<string>([
   "continuity.update", "handoff.create", "ordax.surface.open",
   "blender.live_start", "blender.live_object_transform", "blender.live_create_primitive",
   "blender.live_rig_create", "blender.live_material_apply", "blender.live_save",
+  "project.text_write", "project.text_patch",
+  "workspace.text_write", "workspace.text_patch", "workspace.directory_create",
+  "workspace.path_move", "workspace.path_remove", "git.command",
+  "workspace.project_create", "workspace.bind_project",
 ]);
 
 export function productCapabilityAccessMode(capability: string): "read" | "write" {
@@ -70,7 +77,11 @@ export const OWNER_MCP_GRANT_PROFILES: Readonly<Record<string, OwnerGrantProfile
   // usb-media-read: never folded into full-computer-control by inference.
   // The Owner grants it explicitly; stored groups gain nothing automatically.
   "device-system-metrics-read": profile("device", DEVICE_SYSTEM_METRICS_ACTIONS),
-  "repository-catalog-read": profile("device", REPOSITORY_CATALOG_DEVICE_ACTIONS),
+  "repository-catalog-read": profile("device", [...REPOSITORY_CATALOG_DEVICE_ACTIONS, "projects.list"]),
+  // Creating or importing a project mutates the device workspace registry
+  // and has no existing project binding, so it is device-scoped with its
+  // own profile and never inherits full-computer-control.
+  "project-workspace-admin": profile("device", ["workspace.project_create", "workspace.bind_project"]),
   "project-continuity": profile("project", PROJECT_CONTINUITY_ACTIONS),
   "forge-app-read": profile("device", ["forge.app_read"]),
   // Restarting the Forge Host stops a live process and relaunches it.
@@ -79,7 +90,10 @@ export const OWNER_MCP_GRANT_PROFILES: Readonly<Record<string, OwnerGrantProfile
   "forge-host-control": profile("device", ["forge.host_restart"]),
   // Project snapshots are a separate least-privilege Product grant. Runtime
   // still requires a live resource binding before it can read any local root.
-  "project-workspace-read": profile("project", ["workspace.project_snapshot"]),
+  // The snapshot itself has no direct MCP tool; the 11 reads below do.
+  "project-workspace-read": profile("project", ["workspace.project_snapshot", ...PROJECT_WORKSPACE_READ_ACTIONS]),
+  "project-workspace-write": profile("project", PROJECT_WORKSPACE_WRITE_ACTIONS),
+  "project-git": profile("project", PROJECT_GIT_ACTIONS),
   // Does not inherit project snapshots or terminal authority.
   "project-artifact-read": profile("project", PROJECT_ARTIFACT_ACTIONS),
   "project-local-service-read": profile("project", PROJECT_LOCAL_SERVICE_ACTIONS),

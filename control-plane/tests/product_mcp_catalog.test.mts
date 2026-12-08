@@ -33,32 +33,10 @@ const TOOLS = parseToolInventory(MCP_HTTP_SOURCE);
 /** Tools defined in the inventory but deliberately not on the direct Product
  * MCP surface. Any addition or removal here must be a deliberate surface
  * decision, not drift. */
-const DEFINED_NOT_DIRECT = [
-  "app_intelligence_catalog",
-  "app_intelligence_detail",
-  "git_command",
-  "git_diff",
-  "git_status",
-  "project_create",
-  "project_health",
-  "project_import",
-  "project_inventory",
-  "project_preview_status",
-  "project_read_batch",
-  "project_search",
-  "project_text_patch",
-  "project_text_read",
-  "project_text_write",
-  "projects_list",
-  "workspace_directory_create",
-  "workspace_directory_list",
-  "workspace_file_stat",
-  "workspace_path_move",
-  "workspace_path_remove",
-  "workspace_text_patch",
-  "workspace_text_read",
-  "workspace_text_write",
-].sort();
+// MCP catalog surface: since P0 #3 the direct Product surface is the
+  // whole definition inventory. A spec without a direct route is a
+  // deliberate surface decision, not silent drift.
+  const DEFINED_NOT_DIRECT: string[] = [];
 
 test("catalog inventory has one canonical name per action (no aliases)", () => {
   // 113 = 110 base + computer_text_read_batch + computer_system_metrics
@@ -99,10 +77,9 @@ test("catalog inventory has one canonical name per action (no aliases)", () => {
   assert.equal(TOOLS.get("process_start"), "process.start");
 });
 
-test("direct surface is a subset of the inventory; defined-but-not-exposed set is exact", () => {
-  // 89 = 86 base + the two new direct tools from the integration front
-  // + forge_host_restart.
-  assert.equal(PRODUCT_MCP_DIRECT_TOOLS.size, 89);
+test("direct surface is the whole inventory; defined-but-not-exposed set is exact", () => {
+  // 113 = the whole definition inventory since P0 #3 (112) + forge_host_restart.
+  assert.equal(PRODUCT_MCP_DIRECT_TOOLS.size, 113);
   for (const name of PRODUCT_MCP_DIRECT_TOOLS) {
     assert.ok(TOOLS.has(name), `direct tool ${name} has no definition in TOOLS`);
   }
@@ -131,10 +108,16 @@ test("scope variants keep their grants: removing either side strands a profile",
   assert.deepEqual(capabilities("project-native-terminal"), ["terminal.exec"]);
   // Every granted capability above is exercised by exactly one advertised
   // direct-surface tool; the grant profiles reference capabilities, never
-  // tool names, so the catalog and the grants stay in step.
+  // tool names, so the catalog and the grants stay in step. The project
+  // snapshot capability has no direct MCP tool by design (relay/central
+  // only); every other granted capability must have one.
+  const NO_DIRECT_TOOL = new Set(["workspace.project_snapshot"]);
   for (const profile of ["device-native-process", "project-native-process",
-    "device-native-terminal", "project-native-terminal"]) {
+    "device-native-terminal", "project-native-terminal",
+    "project-workspace-read", "project-workspace-write", "project-git",
+    "repository-catalog-read", "project-workspace-admin", "app-intelligence-read"]) {
     for (const action of capabilities(profile)) {
+      if (NO_DIRECT_TOOL.has(action)) continue;
       const tool = [...TOOLS].find(([, itemAction]) => itemAction === action)?.[0];
       assert.ok(tool, `no tool dispatches granted capability ${action}`);
       assert.ok(PRODUCT_MCP_DIRECT_TOOLS.has(tool), `tool ${tool} for ${action} must stay on the direct surface`);
