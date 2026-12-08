@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkCanonicalProductPostgresReadiness } from "../cloudflare/src/product_postgres_store.ts";
+import { checkCanonicalProductPostgresReadiness, PRODUCT_HEARTBEAT_RPC_CONTRACT_QUERY } from "../cloudflare/src/product_postgres_store.ts";
 import { createCanonicalProductMcpGateway } from "../cloudflare/src/product_mcp_entry.ts";
 
 const SECRET = "postgres://private-user:private-password@private-db.invalid/private-db";
@@ -38,8 +38,17 @@ test("a real SQL round trip, not a configured URL, is required for readiness", a
       async connect() { connectCount++; },
       async query(sql) {
         queryCount++;
-        assert.equal(sql, "select 1::int as alive");
-        return { rows: [{ alive: 1 }] };
+        assert.equal(sql, PRODUCT_HEARTBEAT_RPC_CONTRACT_QUERY);
+        assert.match(sql, /pg_catalog\.pg_proc/);
+        assert.match(sql, /to_regprocedure/);
+        assert.match(sql, /pronargdefaults/);
+        for (const rpc of [
+          "ordax_record_product_presence_v1",
+          "ordax_record_product_heartbeat_v1",
+          "ordax_authenticated_product_heartbeat_v1",
+          "ordax_authenticated_product_heartbeat_v2",
+        ]) assert.ok(sql.includes(rpc), rpc);
+        return { rows: [{ alive: 1, heartbeat_rpc_contract_valid: true }] };
       },
       async end() { endCount++; },
     };
@@ -142,6 +151,38 @@ test("SQLSTATE connectivity failure remains private in response but visible as b
   } finally {
     console.error = previous;
   }
+});
+
+test("a duplicate or outdated heartbeat RPC signature fails readiness closed", async () => {
+  let closed = 0;
+  const probe = await checkCanonicalProductPostgresReadiness(ENV, () => ({
+    async connect() {},
+    async query(sql) {
+      assert.equal(sql, PRODUCT_HEARTBEAT_RPC_CONTRACT_QUERY);
+      return { rows: [{ alive: 1, heartbeat_rpc_contract_valid: false }] };
+    },
+    async end() { closed++; },
+  }));
+  assert.deepEqual(probe, {
+    ok: false,
+    error: "product_postgres_rpc_contract_invalid",
+    failure_stage: "contract",
+  });
+  assert.equal(closed, 1);
+
+  const handler = createCanonicalProductMcpGateway(
+    ENV, noActions, oauthOk, undefined, {},
+    async () => probe,
+  );
+  const response = await handler(new Request("https://mcp.ordax.com.br/ready"));
+  const body = await response.json() as Record<string, unknown>;
+  assert.equal(response.status, 503);
+  assert.equal(body.ok, false);
+  assert.equal(body.postgres_ready, false);
+  assert.equal(body.postgres_failure_stage, "contract");
+  assert.equal(body.error, "product_postgres_rpc_contract_invalid");
+  assert.equal(body.supports_remote_actions, false);
+  assert.equal(JSON.stringify(body).includes(SECRET), false);
 });
 
 test("invalid DB config fails without opening a connection", async () => {
