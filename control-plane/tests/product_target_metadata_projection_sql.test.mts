@@ -106,12 +106,20 @@ test("ordax_targets projects Desktop session and instance metadata from one pres
     assert.equal(valid.agent_version, "1.31.0");
     assert.equal(valid.instance_id, instance);
     assert.equal(valid.catalog_digest, catalogDigest);
-    assert.deepEqual(valid.desktop_session, {
+    assert.deepEqual({
+      account_authenticated: valid.desktop_session.account_authenticated,
+      pin_unlocked: valid.desktop_session.pin_unlocked,
+      subject_fingerprint: valid.desktop_session.subject_fingerprint,
+    }, {
       account_authenticated: true,
       pin_unlocked: false,
       subject_fingerprint: subjectFingerprint,
-      attested_at: new Date(attestedAt).toISOString(),
     });
+    assert.equal(
+      new Date(valid.desktop_session.attested_at).toISOString(),
+      new Date(attestedAt).toISOString(),
+      "PostgreSQL may render timestamptz with an equivalent +00:00 suffix",
+    );
 
     const unknown = byId.get(unknownMetadata) as any;
     assert.equal(unknown.instance_id, null);
