@@ -244,6 +244,7 @@ const TOOLS: ToolSpec[] = [
   { name: "ordax_surface_status", description: "Read the currently visible Native OrdaX Surface application from the OrdaX Product Device, not from Windows.", action: "ordax.surface.status", properties: { device_id: DEVICE, wait_for_completion_ms: WAIT }, required: ["device_id"] },
   { name: "ordax_surface_open", description: "Open an installed OrdaX Native system app through the internal OS channel. Returns success only after the Surface confirms the visible app, never by Windows mouse or window control.", action: "ordax.surface.open", properties: { device_id: DEVICE, appId: { type: "string", enum: ["account", "settings", "system", "store"] }, wait_for_completion_ms: WAIT }, required: ["device_id", "appId"] },
   { name: "forge_status", description: "Read verified OrdaX Forge status directly through its private service. Requires the dedicated forge-app-read grant and a verified Lab installation. Does not send provider messages.", action: "forge.app_read", properties: { device_id: DEVICE, wait_for_completion_ms: WAIT }, required: ["device_id"] },
+  { name: "forge_host_restart", description: "Restart the verified OrdaX Forge Host for one edition on the authorized Windows device: graceful shutdown of the running Host, then relaunch through the edition launcher, waiting for HTTP 200. Write; requires the dedicated forge-host-control grant.", action: "forge.host_restart", properties: { device_id: DEVICE, edition: { type: "string", pattern: "^[a-z][a-z0-9-]{1,39}$" }, wait_for_completion_ms: WAIT }, required: ["device_id", "edition"] },
   { name: "computer_file_stat", description: "Inspect a file or directory allowed by the local computer-access policy.", action: "computer.file_stat", properties: { device_id: DEVICE, space_id: SPACE, path: STRING, wait_for_completion_ms: WAIT }, required: ["device_id", "path"] },
   { name: "computer_directory_list", description: "List a directory tree allowed by the local computer-access policy.", action: "computer.directory_list", properties: { device_id: DEVICE, space_id: SPACE, path: STRING, max_depth: { type: "integer", minimum: 1, maximum: 12 }, max_entries: { type: "integer", minimum: 1, maximum: 5000 }, include_hidden: BOOLEAN, wait_for_completion_ms: WAIT }, required: ["device_id", "path"] },
   { name: "computer_text_read", description: "Read bounded UTF-8 text from an allowed computer path.", action: "computer.text_read", properties: { device_id: DEVICE, space_id: SPACE, path: STRING, start_line: { type: "integer", minimum: 1 }, end_line: { type: "integer", minimum: 1 }, wait_for_completion_ms: WAIT }, required: ["device_id", "path"] },
@@ -372,6 +373,7 @@ const DESTRUCTIVE_TOOLS = new Set([
   "computer_path_move",
   "computer_path_remove",
   "computer_terminate_process",
+  "forge_host_restart",
 ]);
 
 const NON_DESTRUCTIVE_WRITE_TOOLS = new Set([
@@ -1194,6 +1196,7 @@ const OWNER_GRANT_HINT_BY_ACTION = new Map<string, OwnerGrantHint>([
   ["ordax.surface.status", { profile: "ordax-surface-read", surface: COMPUTER_GRANT_SURFACE }],
   ["ordax.surface.open", { profile: "ordax-surface-control", surface: COMPUTER_GRANT_SURFACE }],
   ["forge.app_read", { profile: "forge-app-read", surface: COMPUTER_GRANT_SURFACE }],
+  ["forge.host_restart", { profile: "forge-host-control", surface: COMPUTER_GRANT_SURFACE }],
   ["computer.terminal_exec", { profile: "device-native-terminal", surface: COMPUTER_GRANT_SURFACE }],
   ...[
     "computer.process_start",

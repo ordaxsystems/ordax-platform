@@ -61,16 +61,17 @@ const DEFINED_NOT_DIRECT = [
 ].sort();
 
 test("catalog inventory has one canonical name per action (no aliases)", () => {
-  // 112 = 110 base + computer_text_read_batch + computer_system_metrics
-  // (integration front: both dispatch distinct actions, both direct).
-  assert.equal(TOOLS.size, 112);
+  // 113 = 110 base + computer_text_read_batch + computer_system_metrics
+  // (integration front: both dispatch distinct actions, both direct)
+  // + forge_host_restart.
+  assert.equal(TOOLS.size, 113);
   const byAction = new Map<string, string>();
   for (const [name, action] of TOOLS) {
     if (action === null) continue;
     assert.ok(!byAction.has(action), `action ${action} has two names: ${byAction.get(action)} and ${name}`);
     byAction.set(action, name);
   }
-  assert.equal(byAction.size, 107);
+  assert.equal(byAction.size, 108);
   // Hub-local tools carry no dispatched action.
   assert.deepEqual(
     [...TOOLS].filter(([, action]) => action === null).map(([name]) => name).sort(),
@@ -99,8 +100,9 @@ test("catalog inventory has one canonical name per action (no aliases)", () => {
 });
 
 test("direct surface is a subset of the inventory; defined-but-not-exposed set is exact", () => {
-  // 88 = 86 base + the two new direct tools from the integration front.
-  assert.equal(PRODUCT_MCP_DIRECT_TOOLS.size, 88);
+  // 89 = 86 base + the two new direct tools from the integration front
+  // + forge_host_restart.
+  assert.equal(PRODUCT_MCP_DIRECT_TOOLS.size, 89);
   for (const name of PRODUCT_MCP_DIRECT_TOOLS) {
     assert.ok(TOOLS.has(name), `direct tool ${name} has no definition in TOOLS`);
   }
@@ -239,7 +241,7 @@ test("without Forge transport both views agree on the product catalog alone", as
   const listing = await (await gateway(listRequest(43))).json() as any;
   const listedNames = listing.result.tools.map((tool: { name: string }) => tool.name);
   assert.equal(listedNames.length, PRODUCT_MCP_DIRECT_TOOLS.size);
-  assert.ok(!listedNames.some((name: string) => name.startsWith("forge_") && name !== "forge_status"));
+  assert.ok(!listedNames.some((name: string) => name.startsWith("forge_") && name !== "forge_status" && name !== "forge_host_restart"));
   const session = await (await gateway(callRequest(44, "ordax_session"))).json() as any;
   const content = session.result.structuredContent;
   assert.equal(content.mcp_tool_count, PRODUCT_MCP_DIRECT_TOOLS.size);
