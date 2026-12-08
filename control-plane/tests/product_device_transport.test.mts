@@ -290,9 +290,9 @@ test("heartbeat and presence select the explicit Desktop-instance RPC overloads"
     const block = store.split("  " + name + ": {")[1]?.split("\n  },")[0];
     assert.ok(block, name + " RPC spec must exist");
     assert.match(block, /"p_instance_id", "p_catalog_digest"/);
-    const casts = block.match(/casts:\s*\[([^\]]+)\]/)?.[1];
-    assert.ok(casts, name + " casts must exist");
-    assert.ok(casts.trim().endsWith('"uuid", "text"'),
+    const castsLine = block.split("\n").find(line => line.trim().startsWith("casts:"));
+    assert.ok(castsLine, name + " casts must exist");
+    assert.ok(castsLine.trim().endsWith('"uuid", "text"],'),
       name + " must bind instance_id/catalog_digest as the final typed args");
   }
   const explicitNullPayloads = store.match(
