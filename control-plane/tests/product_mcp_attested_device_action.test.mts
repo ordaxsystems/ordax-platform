@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   catalogAllowsAttestedDeviceAction,
   createAttestedDeviceActionHandler,
+  desktopSessionAllowsDeviceAction,
   validAttestedDeviceActionArguments,
 } from "../cloudflare/src/product_mcp_attested_device_action.ts";
 
@@ -1107,4 +1108,56 @@ test("device system metrics require their dedicated read profile, never full-com
     catalog(grantGroup("full-computer-control", action, "read")), DEVICE, action), false);
   assert.equal(catalogAllowsAttestedDeviceAction(
     catalog(grantGroup("device-system-metrics-read", action, "read")), DEVICE, action), true);
+});
+
+
+test("Desktop login requirement is off by default and gates enqueue when enabled", async () => {
+  const NOW = 1_700_000_000_000;
+  const fresh = {
+    account_authenticated: true,
+    pin_unlocked: false,
+    subject_fingerprint: "c".repeat(64),
+    attested_at: new Date(NOW - 60_000).toISOString(),
+  };
+  const stale = { ...fresh, attested_at: new Date(NOW - 11 * 60_000).toISOString() };
+  const loggedOut = { ...fresh, account_authenticated: false };
+  const catalogWith = (session: unknown) => ({
+    ok: true,
+    targets: [{ device_id: DEVICE, desktop_session: session,
+      grant_groups: [grantGroup("computer-observe", "computer.windows", "read")] }],
+  });
+  const enqueueOk = async () => ({
+    ok: true as const, replayed: false, request_id: REQUEST, effect_id: EFFECT, status: "queued" as const,
+  });
+  const run = async (env: Record<string, string>, session: unknown) => {
+    let count = 0;
+    const handler = createAttestedDeviceActionHandler(env as never, TRUSTED, {
+      authenticate: identity,
+      listTargets: async () => catalogWith(session),
+      enqueue: async () => { count++; return enqueueOk(); },
+      now: () => NOW,
+      operationId: () => OPERATION,
+    });
+    const response = await handler(actionRequest("computer.windows", { max_items: 25 }));
+    return { status: response.status, body: await response.json(), count };
+  };
+  // Flag off (default): no attestation at all still enqueues.
+  assert.deepEqual((await run({}, null)).status, 202);
+  // Flag enabled: fresh attested login enqueues; missing, logged-out and
+  // stale attestations are denied without dispatching anything.
+  assert.deepEqual((await run({ PRODUCT_DESKTOP_LOGIN_REQUIRED: "enabled" }, fresh)).status, 202);
+  for (const session of [null, loggedOut, stale, { account_authenticated: true }]) {
+    const denied = await run({ PRODUCT_DESKTOP_LOGIN_REQUIRED: "enabled" }, session);
+    assert.equal(denied.status, 403, JSON.stringify(session));
+    assert.deepEqual(denied.body, { ok: false, error: "product_mcp_desktop_session_required",
+      action_dispatched: false, owner_action: "sign_in_on_ordax_desktop" });
+    assert.equal(denied.count, 0);
+  }
+  // Any other flag value keeps the current behaviour.
+  assert.deepEqual((await run({ PRODUCT_DESKTOP_LOGIN_REQUIRED: "disabled" }, null)).status, 202);
+  // The pure helper agrees with the handler for every case above.
+  assert.equal(desktopSessionAllowsDeviceAction(catalogWith(fresh), DEVICE, NOW), true);
+  assert.equal(desktopSessionAllowsDeviceAction(catalogWith(null), DEVICE, NOW), false);
+  assert.equal(desktopSessionAllowsDeviceAction(catalogWith(loggedOut), DEVICE, NOW), false);
+  assert.equal(desktopSessionAllowsDeviceAction(catalogWith(stale), DEVICE, NOW), false);
 });

@@ -37,6 +37,7 @@ import {
 import { validAttestedBlenderActionArguments } from "./product_mcp_attested_project_action.ts";
 import { productCapabilityAccessMode } from "./product_owner_grant_profiles.ts";
 import { isCanonicalUuid } from "./product_remote_grant_contract.ts";
+import { canonicalDesktopSession, desktopSessionFresh } from "./product_desktop_session.ts";
 import { readBoundedJsonObject } from "./request_json.ts";
 import { validMissionProcessListQuery } from "./product_mcp_mission_list_query.ts";
 
@@ -476,6 +477,32 @@ function validCreateBody(body: Json): body is Json & {
 }
 
 /**
+ * D2: a device action also requires a fresh Desktop login attestation on the
+ * target — account authenticated, attested within the last 10 minutes. The
+ * attestation rides the canonical target catalog (ordax_targets), so this
+ * reads it from the same catalog the grant check just used: no extra round
+ * trip. A missing, malformed or stale attestation is "unknown", never a
+ * login. The PIN state is reported but does not gate: the account login is
+ * the trust root; the PIN only locks the local Surface session.
+ */
+export function desktopSessionAllowsDeviceAction(
+  catalog: unknown,
+  trustedDeviceId: string,
+  nowMs: number,
+): boolean {
+  if (!isRecord(catalog) || catalog.ok !== true || !Array.isArray(catalog.targets)
+    || !isCanonicalUuid(trustedDeviceId)) return false;
+  for (const rawTarget of catalog.targets) {
+    if (!isRecord(rawTarget) || !isCanonicalUuid(rawTarget.device_id)) continue;
+    if (rawTarget.device_id.toLowerCase() !== trustedDeviceId.toLowerCase()) continue;
+    const attestation = canonicalDesktopSession(rawTarget.desktop_session);
+    return attestation !== null && attestation.accountAuthenticated
+      && desktopSessionFresh(attestation, nowMs);
+  }
+  return false;
+}
+
+/**
  * Fail-closed preflight over the canonical target projection. The enqueue RPC
  * remains the final authority; this check exists to return useful remediation
  * without dispatching an action that is already known to lack a current grant.
@@ -590,6 +617,16 @@ export function createAttestedDeviceActionHandler(
       });
       if (!catalogAllowsAttestedDeviceAction(catalog, targetDeviceId, body.action)) {
         return grantRequired(body.action);
+      }
+      // D2, opt-in: when PRODUCT_DESKTOP_LOGIN_REQUIRED is "enabled", a
+      // device action also requires a fresh Desktop login attestation on the
+      // target. Absent or any other value keeps device actions independent
+      // of the Desktop login state. A logout on the Desktop revokes MCP
+      // access within the attestation freshness window (10 minutes).
+      if (env.PRODUCT_DESKTOP_LOGIN_REQUIRED === "enabled"
+          && !desktopSessionAllowsDeviceAction(catalog, targetDeviceId, now())) {
+        return json({ ok: false, error: "product_mcp_desktop_session_required",
+          action_dispatched: false, owner_action: "sign_in_on_ordax_desktop" }, 403);
       }
       if (runtimeCapabilityAvailability(catalog, targetDeviceId, body.action) === "unavailable") {
         return json({ ok: false, error: "product_runtime_capability_unavailable",

@@ -2,6 +2,9 @@ import { openPostgresSession } from "./data_postgres_driver.ts";
 import { scheduleProductDeviceWake } from "./product_device_wake.ts";
 import { encodePostgresTextArrayLiteral, InvalidPostgresTextArrayError } from "./product_postgres_text_array.ts";
 import {
+  type DesktopSessionAttestation,
+} from "./product_desktop_session.ts";
+import {
   canonicalRemoteClient,
   canonicalRemoteGrantGroup,
   isCanonicalUuid,
@@ -29,6 +32,10 @@ export interface ProductPostgresEnv {
   MCP_USAGE_METER_MODE?: string;
   /** High-entropy Cloudflare secret; required for retry fingerprints. */
   MCP_USAGE_FINGERPRINT_KEY?: string;
+  /** D2: when "enabled", device actions require a fresh Desktop login
+   *  attestation on the target. Absent/any other value keeps device actions
+   *  independent of the Desktop login state (observation only). */
+  PRODUCT_DESKTOP_LOGIN_REQUIRED?: string;
 }
 
 export type ProductMcpUsageRecording = Readonly<{
@@ -436,15 +443,24 @@ const RPC_SPECS = {
   },
   ordax_authenticated_product_heartbeat_v1: {
     keys: [
-      "p_device_id", "p_token_sha256", "p_online", "p_runtime_kind", "p_agent_version", "p_capability_digest", "p_force", "p_max_concurrent_jobs", "p_instance_id", "p_catalog_digest",
+      "p_device_id", "p_token_sha256", "p_online", "p_runtime_kind",
+      "p_agent_version", "p_capability_digest", "p_force", "p_max_concurrent_jobs",
+      "p_desktop_session_account_authenticated", "p_desktop_session_pin_unlocked",
+      "p_desktop_session_subject_fingerprint", "p_desktop_session_attested_at",
     ],
-    casts: ["uuid", "text", "boolean", "text", "text", "text", "boolean", "integer", "uuid", "text"],
+    casts: ["uuid", "text", "boolean", "text", "text", "text", "boolean", "integer",
+      "boolean", "boolean", "text", "timestamptz"],
   },
   ordax_authenticated_product_heartbeat_v2: {
     keys: [
-      "p_device_id", "p_token_sha256", "p_online", "p_runtime_kind", "p_agent_version", "p_capability_digest", "p_force", "p_max_concurrent_jobs", "p_actions", "p_instance_id", "p_catalog_digest",
+      "p_device_id", "p_token_sha256", "p_online", "p_runtime_kind",
+      "p_agent_version", "p_capability_digest", "p_force", "p_max_concurrent_jobs",
+      "p_actions",
+      "p_desktop_session_account_authenticated", "p_desktop_session_pin_unlocked",
+      "p_desktop_session_subject_fingerprint", "p_desktop_session_attested_at",
     ],
-    casts: ["uuid", "text", "boolean", "text", "text", "text", "boolean", "integer", "text[]", "uuid", "text"],
+    casts: ["uuid", "text", "boolean", "text", "text", "text", "boolean", "integer", "text[]",
+      "boolean", "boolean", "text", "timestamptz"],
   },
   ordax_record_product_capacity_v1: {
     keys: ["p_device_id", "p_max_concurrent_jobs"],
@@ -452,9 +468,19 @@ const RPC_SPECS = {
   },
   ordax_record_product_presence_v1: {
     keys: [
-      "p_device_id", "p_online", "p_runtime_kind", "p_agent_version", "p_capability_digest", "p_force", "p_instance_id", "p_catalog_digest",
+      "p_device_id",
+      "p_online",
+      "p_runtime_kind",
+      "p_agent_version",
+      "p_capability_digest",
+      "p_force",
+      "p_desktop_session_account_authenticated",
+      "p_desktop_session_pin_unlocked",
+      "p_desktop_session_subject_fingerprint",
+      "p_desktop_session_attested_at",
     ],
-    casts: ["uuid", "boolean", "text", "text", "text", "boolean", "uuid", "text"],
+    casts: ["uuid", "boolean", "text", "text", "text", "boolean",
+      "boolean", "boolean", "text", "timestamptz"],
   },
   ordax_record_product_mcp_usage_v1: {
     keys: ["p_owner_user_id", "p_client_id", "p_tool_name", "p_request_fingerprint"],
@@ -1230,6 +1256,7 @@ export async function recordProductHeartbeatAuthenticated(
     force: boolean;
     maxConcurrentJobs: number;
     actions?: readonly string[];
+    desktopSession?: DesktopSessionAttestation | null;
   },
 ): Promise<{ok: boolean; recorded?: boolean; error?: string}> {
   if (!Number.isInteger(input.maxConcurrentJobs)
@@ -1244,8 +1271,10 @@ export async function recordProductHeartbeatAuthenticated(
       p_capability_digest: input.capabilityDigest,
       p_force: input.force,
       p_max_concurrent_jobs: input.maxConcurrentJobs,
-      p_instance_id: null,
-      p_catalog_digest: null,
+      p_desktop_session_account_authenticated: input.desktopSession?.accountAuthenticated ?? null,
+      p_desktop_session_pin_unlocked: input.desktopSession?.pinUnlocked ?? null,
+      p_desktop_session_subject_fingerprint: input.desktopSession?.subjectFingerprint ?? null,
+      p_desktop_session_attested_at: input.desktopSession?.attestedAt ?? null,
   };
   // A real registered Runtime may supply its canonical action set only at
   // startup or when the digest changes. Both RPCs retain ONE authenticated
@@ -1299,6 +1328,7 @@ export async function recordProductPresence(
     agentVersion: string | null;
     capabilityDigest: string | null;
     force?: boolean;
+    desktopSession?: DesktopSessionAttestation | null;
   },
 ): Promise<boolean> {
   return callRpc<boolean>(env, "ordax_record_product_presence_v1", {
@@ -1308,8 +1338,10 @@ export async function recordProductPresence(
     p_agent_version: input.agentVersion,
     p_capability_digest: input.capabilityDigest,
     p_force: input.force ?? false,
-    p_instance_id: null,
-    p_catalog_digest: null,
+    p_desktop_session_account_authenticated: input.desktopSession?.accountAuthenticated ?? null,
+    p_desktop_session_pin_unlocked: input.desktopSession?.pinUnlocked ?? null,
+    p_desktop_session_subject_fingerprint: input.desktopSession?.subjectFingerprint ?? null,
+    p_desktop_session_attested_at: input.desktopSession?.attestedAt ?? null,
   });
 }
 

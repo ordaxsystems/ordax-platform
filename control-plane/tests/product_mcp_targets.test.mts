@@ -359,6 +359,12 @@ test("heartbeat runtime identity distinguishes targets and invalid identity stay
       online: true,
       runtime_kind: "desktop-agent",
       agent_version: "1.31.0",
+      desktop_session: {
+        account_authenticated: true,
+        pin_unlocked: false,
+        subject_fingerprint: "c".repeat(64),
+        attested_at: "2026-12-07T10:00:00.000Z",
+      },
       grant_groups: [],
     },
     {
@@ -391,10 +397,19 @@ test("heartbeat runtime identity distinguishes targets and invalid identity stay
   const targets = result.targets;
   assert.equal(targets[0].runtime_kind, "desktop-agent");
   assert.equal(targets[0].agent_version, "1.31.0");
+  assert.deepEqual(targets[0].desktop_session, {
+    account_authenticated: true,
+    pin_unlocked: false,
+    subject_fingerprint: "c".repeat(64),
+    attested_at: "2026-12-07T10:00:00.000Z",
+  });
   assert.equal(targets[1].runtime_kind, "ordax-os");
   assert.equal(targets[1].agent_version, null);
+  assert.equal(targets[1].desktop_session, null);
   assert.equal(targets[2].runtime_kind, null);
   assert.equal(targets[2].agent_version, null);
+  assert.equal(targets[2].desktop_session, null);
   assert.equal(targets[3].runtime_kind, "desktop-agent");
   assert.equal(targets[3].agent_version, null);
+  assert.equal(targets[3].desktop_session, null);
 });

@@ -40,7 +40,7 @@ test("canonical device presence hashes the credential, then writes exactly the a
   assert.deepEqual(await response.json(), { ok: true, device_id: DEVICE, changed: true });
   assert.deepEqual(calls, [
     { operation: "authenticate", input: { deviceId: DEVICE, tokenSha256: createHash("sha256").update(TOKEN).digest("hex") } },
-    { operation: "record", input: { deviceId: DEVICE, online: true, runtimeKind: "desktop-agent", agentVersion: "1.30.1", capabilityDigest: "a".repeat(64), force: false } },
+    { operation: "record", input: { deviceId: DEVICE, online: true, runtimeKind: "desktop-agent", agentVersion: "1.30.1", capabilityDigest: "a".repeat(64), force: false, desktopSession: null } },
   ]);
   assert.equal(JSON.stringify(calls).includes(TOKEN), false);
 });
@@ -57,7 +57,35 @@ test("all canonical runtime kinds and explicit offline/null metadata snapshots a
     const { calls, dependencies } = fixture();
     const response = await handleProductDevicePresence(request({ online: false, runtime_kind: runtimeKind, agent_version: null, capability_digest: null }), {}, dependencies);
     assert.equal(response.status, 200);
-    assert.deepEqual(calls[1].input, { deviceId: DEVICE, online: false, runtimeKind, agentVersion: null, capabilityDigest: null, force: false });
+    assert.deepEqual(calls[1].input, { deviceId: DEVICE, online: false, runtimeKind, agentVersion: null, capabilityDigest: null, force: false, desktopSession: null });
+  }
+});
+
+test("a canonical Desktop login attestation passes through and a malformed one is rejected", async () => {
+  const session = {
+    account_authenticated: true, pin_unlocked: false,
+    subject_fingerprint: "c".repeat(64), attested_at: "2026-12-07T10:00:00.000Z",
+  };
+  const { calls, dependencies } = fixture();
+  const response = await handleProductDevicePresence(request({ ...SNAPSHOT, desktop_session: session }), {}, dependencies);
+  assert.equal(response.status, 200);
+  assert.deepEqual(calls[1].input, { deviceId: DEVICE, online: true, runtimeKind: "desktop-agent", agentVersion: "1.30.1", capabilityDigest: "a".repeat(64), force: false,
+    desktopSession: { accountAuthenticated: true, pinUnlocked: false, subjectFingerprint: "c".repeat(64), attestedAt: "2026-12-07T10:00:00.000Z" } });
+  // An explicit null attestation is "unknown", not a login claim.
+  const nulled = fixture();
+  assert.equal((await handleProductDevicePresence(request({ ...SNAPSHOT, desktop_session: null }), {}, nulled.dependencies)).status, 200);
+  assert.equal((nulled.calls[1].input as Record<string, unknown>).desktopSession, null);
+  for (const bad of [
+    { ...session, subject_fingerprint: "not-a-fingerprint" },
+    { ...session, attested_at: "not-a-date" },
+    { ...session, account_authenticated: "yes" },
+    { ...session, extra: true },
+    { ...session, subject_fingerprint: "C".repeat(64) },
+    "logged-in",
+  ]) {
+    const rejected = fixture();
+    assert.equal((await handleProductDevicePresence(request({ ...SNAPSHOT, desktop_session: bad }), {}, rejected.dependencies)).status, 400);
+    assert.deepEqual(rejected.calls, []);
   }
 });
 

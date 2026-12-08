@@ -1,6 +1,10 @@
 import { readBoundedJsonObject } from "./request_json.ts";
 import { isCanonicalUuid } from "./product_remote_grant_contract.ts";
 import {
+  canonicalDesktopSession,
+  type DesktopSessionAttestation,
+} from "./product_desktop_session.ts";
+import {
   authenticateProductDevice,
   recordProductPresence,
   ProductPostgresError,
@@ -10,12 +14,13 @@ import {
 export const PRODUCT_DEVICE_PRESENCE_PATH = "/v3/product/device/presence";
 
 type Presence = Pick<Parameters<typeof recordProductPresence>[1],
-  "online" | "runtimeKind" | "agentVersion" | "capabilityDigest">;
+  "online" | "runtimeKind" | "agentVersion" | "capabilityDigest" | "desktopSession">;
 type Dependencies = {
   authenticate?: typeof authenticateProductDevice;
   record?: typeof recordProductPresence;
 };
 const FIELDS = new Set(["online", "runtime_kind", "agent_version", "capability_digest"]);
+const OPTIONAL_FIELDS = new Set(["desktop_session"]);
 const RUNTIME_KINDS = new Set(["ordax-os", "desktop-agent", "mobile-client", "other"]);
 
 function json(value: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -25,8 +30,9 @@ function json(value: unknown, status = 200, headers: Record<string, string> = {}
 }
 
 function presence(body: Record<string, unknown> | null): Presence | null {
-  if (!body || Object.keys(body).length !== FIELDS.size
-    || Object.keys(body).some(key => !FIELDS.has(key))
+  if (!body || Object.keys(body).length < FIELDS.size
+    || Object.keys(body).length > FIELDS.size + OPTIONAL_FIELDS.size
+    || Object.keys(body).some(key => !FIELDS.has(key) && !OPTIONAL_FIELDS.has(key))
     || typeof body.online !== "boolean"
     || !(body.runtime_kind === null || RUNTIME_KINDS.has(body.runtime_kind as string))
     || !(body.agent_version === null || (typeof body.agent_version === "string"
@@ -35,11 +41,19 @@ function presence(body: Record<string, unknown> | null): Presence | null {
       && !/[\x00-\x1f\x7f]/.test(body.agent_version)))
     || !(body.capability_digest === null || (typeof body.capability_digest === "string"
       && /^[0-9a-f]{64}$/.test(body.capability_digest)))) return null;
+  // The Desktop login attestation is optional, but when present it must be
+  // canonical: a malformed block is a bad snapshot, not a login claim.
+  let desktopSession: DesktopSessionAttestation | null = null;
+  if ("desktop_session" in body) {
+    desktopSession = canonicalDesktopSession(body.desktop_session);
+    if (desktopSession === null && body.desktop_session !== null) return null;
+  }
   return {
     online: body.online,
     runtimeKind: body.runtime_kind as Presence["runtimeKind"],
     agentVersion: body.agent_version as string | null,
     capabilityDigest: body.capability_digest as string | null,
+    desktopSession,
   };
 }
 

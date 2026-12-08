@@ -23,6 +23,7 @@ import {
   type ProductRemoteJob,
 } from "./product_postgres_store.ts";
 import { readBoundedJsonObject } from "./request_json.ts";
+import { canonicalDesktopSession } from "./product_desktop_session.ts";
 import { isCanonicalUuid } from "./product_remote_grant_contract.ts";
 import { projectWorkspaceGrantProjection } from "./project_workspace_grant_contract.ts";
 import { canonicalGithubRepositoryFullName } from "./product_owner_project_scope.ts";
@@ -208,7 +209,8 @@ async function wireJob(job: ProductRemoteJob): Promise<Json> {
 export function canonicalDeviceHeartbeatDigest(body: Json): string | null {
   if (Object.keys(body).some(key => key !== "status" && key !== "agent_version"
       && key !== "capabilities_digest" && key !== "runtime_kind"
-      && key !== "max_concurrent_jobs" && key !== "capabilities")) return null;
+      && key !== "max_concurrent_jobs" && key !== "capabilities"
+      && key !== "desktop_session")) return null;
   const digest = typeof body.capabilities_digest === "string"
     ? body.capabilities_digest.trim().toLowerCase() : "";
   return HEX64.test(digest) ? digest : null;
@@ -254,6 +256,10 @@ async function heartbeatAuthenticated(request: Request, env: ProductPostgresEnv)
   if (rawCapacity !== undefined && (typeof rawCapacity !== "number"
       || !Number.isInteger(rawCapacity) || rawCapacity < 1 || rawCapacity > 32))
     return invalid();
+  // The Desktop login attestation rides the heartbeat. A malformed block is
+  // stored as unknown (null), never as a login claim and never as a
+  // heartbeat failure; the SQL layer nulls it the same way from presence.
+  const desktopSession = canonicalDesktopSession(body.desktop_session);
   const maxConcurrentJobs = typeof rawCapacity === "number" ? rawCapacity : 4;
   // Preserve the desktop-agent default and require an attested digest for
   // explicit runtime_kind. Neither value is a grant.
@@ -276,6 +282,7 @@ async function heartbeatAuthenticated(request: Request, env: ProductPostgresEnv)
     capabilityDigest,
     force: status === "offline",
     maxConcurrentJobs,
+    desktopSession,
     ...(actions === undefined ? {} : { actions }),
   });
   if (heartbeatResult.ok === false && heartbeatResult.error === "invalid_device_token")
