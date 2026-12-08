@@ -8,7 +8,7 @@ import {verifiedMcpRetryDigest} from "./mcp_http.ts";
 import {type ProductPostgresEnv} from "./product_postgres_store.ts";
 import {
   registerForgeInstance,updateForgePresence,resolveForgeMcpInstance,
-  listForgeMcpInstances,selectForgeMcpInstance,
+  listForgeMcpInstances,selectForgeMcpInstance,pruneForgeMcpInstances,
   enqueueForgeAction,claimForgeAction,startForgeAction,renewForgeAction,
   reportForgeAction,getForgeAction,type ForgeInstanceResolution,type ForgeActionReceipt,
 } from "./forge_mcp_store.ts";
@@ -75,6 +75,16 @@ const SELECT_INSTANCE_TOOL:ForgeTool=Object.freeze({
 // Stable introspection/dispatch contract for OAuth clients whose MCP tool
 // discovery is cached before an edition goes online. No second execution path:
 // dispatch resolves and validates the exact live App-owned tool below.
+const PRUNE_INSTANCES_TOOL:ForgeTool=Object.freeze({
+  name:"forge_instances_prune",
+  description:"Remove stale Forge instances registered to this authenticated account. Prune one instance by instance_id, or every instance last seen longer than older_than_seconds ago. Never removes the bound instance, a live instance, or one with pending actions for this client; removal is a soft revoke and pruned instances disappear from forge_instances_list. Only the authenticated account's own instances are ever pruned.",
+  inputSchema:{type:"object",properties:{
+    instance_id:{type:"string",format:"uuid"},
+    older_than_seconds:{type:"integer",minimum:3600,maximum:31536000},
+  },required:[],additionalProperties:false},
+  annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false},
+});
+
 const CATALOG_TOOL:ForgeTool=Object.freeze({
   name:"forge_catalog_tools",
   description:"List the canonical tools and input schemas currently published by the selected online Forge App. No task is created and no permissions are granted. Use forge_tool_dispatch for an operation that the client has not loaded as a direct tool.",
@@ -91,7 +101,7 @@ const DISPATCH_TOOL:ForgeTool=Object.freeze({
   annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false},
 });
 const META_NAMES=new Set([CONNECTION_TOOL.name,ACTION_STATUS_TOOL.name,
-  INSTANCES_TOOL.name,SELECT_INSTANCE_TOOL.name,CATALOG_TOOL.name,DISPATCH_TOOL.name]);
+  INSTANCES_TOOL.name,SELECT_INSTANCE_TOOL.name,PRUNE_INSTANCES_TOOL.name,CATALOG_TOOL.name,DISPATCH_TOOL.name]);
 
 function json(body:unknown,status=200,headers:Record<string,string>={}):Response{
   return Response.json(body,{status,headers:{
@@ -244,6 +254,7 @@ type Dependencies=Readonly<{
   resolve?:typeof resolveForgeMcpInstance;
   listInstances?:typeof listForgeMcpInstances;
   selectInstance?:typeof selectForgeMcpInstance;
+  pruneInstances?:typeof pruneForgeMcpInstances;
   enqueue?:typeof enqueueForgeAction;
   claim?:typeof claimForgeAction;
   start?:typeof startForgeAction;
@@ -264,6 +275,7 @@ export function createForgeAppAdapter(env:Env,deps:Dependencies={}){
   const resolve=deps.resolve??resolveForgeMcpInstance;
   const listInstances=deps.listInstances??listForgeMcpInstances;
   const selectInstance=deps.selectInstance??selectForgeMcpInstance;
+  const pruneInstances=deps.pruneInstances??pruneForgeMcpInstances;
   const enqueue=deps.enqueue??enqueueForgeAction;
   const claim=deps.claim??claimForgeAction;
   const start=deps.start??startForgeAction;
@@ -289,6 +301,7 @@ export function createForgeAppAdapter(env:Env,deps:Dependencies={}){
       resolve:(input:Parameters<typeof resolve>[1])=>resolve(env,input),
       listInstances:(input:Parameters<typeof listInstances>[1])=>listInstances(env,input),
       selectInstance:(input:Parameters<typeof selectInstance>[1])=>selectInstance(env,input),
+      pruneInstances:(input:Parameters<typeof pruneInstances>[1])=>pruneInstances(env,input),
       enqueue:(input:Parameters<typeof enqueue>[1])=>enqueue(env,input),
       claim:(input:Parameters<typeof claim>[1])=>claim(env,input),
       start:(input:Parameters<typeof start>[1])=>start(env,input),
@@ -466,7 +479,7 @@ export function createForgeAppAdapter(env:Env,deps:Dependencies={}){
     if(message.method==="tools/list"){
       const resolution=await resolveFor(identity,store);
       const tools=[CONNECTION_TOOL,ACTION_STATUS_TOOL,INSTANCES_TOOL,SELECT_INSTANCE_TOOL,
-        CATALOG_TOOL,DISPATCH_TOOL,
+        PRUNE_INSTANCES_TOOL,CATALOG_TOOL,DISPATCH_TOOL,
         ...(resolution.ok&&instancePresenceFresh(resolution,now())&&
            validForgeCatalog(resolution.catalog)?resolution.catalog:[])];
       return rpcResult(id,{tools});
@@ -508,6 +521,22 @@ export function createForgeAppAdapter(env:Env,deps:Dependencies={}){
           ?String(args.expected_instance_id).toLowerCase():null,
       });
       return rpcResult(id,toolResult(selected,selected.ok!==true));
+    }
+    if(name===PRUNE_INSTANCES_TOOL.name){
+      const keys=Object.keys(args).sort();
+      const hasInstance=Object.hasOwn(args,"instance_id");
+      const hasOlder=Object.hasOwn(args,"older_than_seconds");
+      if((keys.join("|")!=="instance_id"&&keys.join("|")!=="older_than_seconds")
+         ||(hasInstance&&!isCanonicalUuid(args.instance_id))
+         ||(hasOlder&&(!Number.isInteger(args.older_than_seconds)
+            ||Number(args.older_than_seconds)<3600||Number(args.older_than_seconds)>31536000)))
+        return rpcError(id,-32602,"Invalid Forge instance prune arguments");
+      const pruned=await store.pruneInstances({
+        ownerUserId:identity.ownerUserId,clientId:identity.clientId,
+        instanceId:hasInstance?String(args.instance_id).toLowerCase():null,
+        olderThanSeconds:hasOlder?Number(args.older_than_seconds):null,
+      });
+      return rpcResult(id,toolResult(pruned,pruned.ok!==true));
     }
     // Status lookup is independently OAuth/grant scoped by the SQL authority.
     // Only catalog, connection, and tool dispatch need instance resolution.

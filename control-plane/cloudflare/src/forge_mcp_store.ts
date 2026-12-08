@@ -100,6 +100,14 @@ export async function selectForgeMcpInstance(env:ProductPostgresEnv,input:Readon
   ]);
 }
 
+export async function pruneForgeMcpInstances(env:ProductPostgresEnv,input:Readonly<{
+  ownerUserId:string;clientId:string;instanceId:string|null;olderThanSeconds:number|null;
+}>):Promise<Json>{
+  return rpc<Json>(env,"ordax_prune_forge_mcp_instances_v1",[
+    input.ownerUserId,input.clientId,input.instanceId,input.olderThanSeconds,
+  ]);
+}
+
 export async function enqueueForgeAction(env:ProductPostgresEnv,input:Readonly<{
   ownerUserId:string;clientId:string;instanceId:string;toolName:string;
   accessMode:"read"|"write";arguments:Json;idempotencyKey:string;expiresAt:string;

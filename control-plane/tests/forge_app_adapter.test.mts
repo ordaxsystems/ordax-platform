@@ -51,6 +51,7 @@ test("Forge catalog validator accepts the App-owned MCP projection and rejects d
   assert.equal(validForgeCatalog([...CATALOG,{...CATALOG[0],name:"forge_work_send"}]),false);
   assert.equal(validForgeCatalog([{...CATALOG[0],name:"forge_instance_select"}]),false);
   assert.equal(validForgeCatalog([{...CATALOG[0],name:"forge_instances_list"}]),false);
+  assert.equal(validForgeCatalog([{...CATALOG[0],name:"forge_instances_prune"}]),false);
   assert.equal(validForgeCatalog([{...CATALOG[0],name:"forge_catalog_tools"}]),false);
   assert.equal(validForgeCatalog([{...CATALOG[0],name:"forge_tool_dispatch"}]),false);
 });
@@ -87,7 +88,7 @@ test("Forge App tools/list projects the instance catalog without duplicating it 
   assert.equal(response.status,200);
   const body:any=await response.json();
   const names=body.result.tools.map((x:any)=>x.name);
-  assert.deepEqual(names,["forge_connection_status","forge_action_status","forge_instances_list","forge_instance_select","forge_catalog_tools","forge_tool_dispatch","forge_projects_list"]);
+  assert.deepEqual(names,["forge_connection_status","forge_action_status","forge_instances_list","forge_instance_select","forge_instances_prune","forge_catalog_tools","forge_tool_dispatch","forge_projects_list"]);
 });
 
 test("Forge status and tool execution require recent physical executor heartbeat",async()=>{
@@ -328,7 +329,7 @@ test("Forge App stays installable when no Forge instance is registered",async()=
   const response=await gateway(request({jsonrpc:"2.0",id:1,method:"tools/list",params:{}}));
   const body:any=await response.json();
   assert.deepEqual(body.result.tools.map((x:any)=>x.name),
-    ["forge_connection_status","forge_action_status","forge_instances_list","forge_instance_select","forge_catalog_tools","forge_tool_dispatch"]);
+    ["forge_connection_status","forge_action_status","forge_instances_list","forge_instance_select","forge_instances_prune","forge_catalog_tools","forge_tool_dispatch"]);
 });
 
 test("Forge native registration accepts only a catalog whose digest matches exact canonical bytes",async()=>{
@@ -434,7 +435,7 @@ test("Forge App tools/list uses Supabase HTTPS RPC instead of Hyperdrive when co
   assert.equal(response.status,200);
   const body:any=await response.json();
   assert.deepEqual(body.result.tools.map((x:any)=>x.name),
-    ["forge_connection_status","forge_action_status","forge_instances_list","forge_instance_select","forge_catalog_tools","forge_tool_dispatch","forge_projects_list"]);
+    ["forge_connection_status","forge_action_status","forge_instances_list","forge_instance_select","forge_instances_prune","forge_catalog_tools","forge_tool_dispatch","forge_projects_list"]);
   assert.equal(remoteCalls,1);
   assert.equal(legacyResolves,0);
 });
@@ -602,7 +603,7 @@ test("Forge instance choice is explicit even when the selected old instance is o
   const list=await gateway(request({jsonrpc:"2.0",id:1,method:"tools/list"}));
   const names=(await list.json() as any).result.tools.map((x:any)=>x.name);
   assert.deepEqual(names,["forge_connection_status","forge_action_status",
-    "forge_instances_list","forge_instance_select","forge_catalog_tools",
+    "forge_instances_list","forge_instance_select","forge_instances_prune","forge_catalog_tools",
     "forge_tool_dispatch"],"stable meta tools are exposed offline");
   assert.equal(binding,INSTANCE);
   const candidates=await gateway(request({jsonrpc:"2.0",id:2,method:"tools/call",

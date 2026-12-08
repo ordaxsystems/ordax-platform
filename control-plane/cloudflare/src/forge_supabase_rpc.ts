@@ -1,6 +1,6 @@
 import type {
   ForgeActionReceipt,ForgeInstanceResolution,claimForgeAction,enqueueForgeAction,
-  listForgeMcpInstances,selectForgeMcpInstance,
+  listForgeMcpInstances,selectForgeMcpInstance,pruneForgeMcpInstances,
   getForgeAction,registerForgeInstance,renewForgeAction,reportForgeAction,
   startForgeAction,updateForgePresence,
 } from "./forge_mcp_store.ts";
@@ -12,6 +12,7 @@ type PresenceInput=Parameters<typeof updateForgePresence>[1];
 type ResolveInput=Parameters<import("./forge_mcp_store.ts").resolveForgeMcpInstance>[1];
 type ListInput=Parameters<typeof listForgeMcpInstances>[1];
 type SelectInput=Parameters<typeof selectForgeMcpInstance>[1];
+type PruneInput=Parameters<typeof pruneForgeMcpInstances>[1];
 type EnqueueInput=Parameters<typeof enqueueForgeAction>[1];
 type ClaimInput=Parameters<typeof claimForgeAction>[1];
 type StartInput=Parameters<typeof startForgeAction>[1];
@@ -131,6 +132,12 @@ export function createForgeSupabaseRpcClient(
       return rpc(env,authorization,"mcp_instance_select",{
         target_instance_id:input.targetInstanceId,
         expected_instance_id:input.expectedInstanceId,
+      },fetchImpl);
+    },
+    async pruneInstances(input:PruneInput):Promise<Json>{
+      return rpc(env,authorization,"mcp_instances_prune",{
+        ...(input.instanceId!==null?{instance_id:input.instanceId}:{}),
+        ...(input.olderThanSeconds!==null?{older_than_seconds:input.olderThanSeconds}:{}),
       },fetchImpl);
     },
     async enqueue(input:EnqueueInput):Promise<ForgeActionReceipt>{
