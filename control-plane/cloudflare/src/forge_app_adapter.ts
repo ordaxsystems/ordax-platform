@@ -244,8 +244,27 @@ function terminalStatus(receipt:ForgeActionReceipt):boolean{
 }
 function completedToolResult(receipt:ForgeActionReceipt):Json{
   if(receipt.status==="succeeded"){
-    if(isRecord(receipt.result)&&Array.isArray(receipt.result.content))return receipt.result;
-    return toolResult(receipt.result??{ok:true,request_id:receipt.request_id});
+    // The terminal receipt is the only place the gateway request_id lives.
+    // A fast Forge read (e.g. forge_work_plan) completes inside the wait
+    // window, so the caller never sees the pending envelope that carries
+    // request_id — and forge_action_status then answers
+    // forge_action_not_found for every id the caller can guess, even though
+    // the receipt row exists. Surface the receipt ids on the success result
+    // (inside structuredContent, the same place the pending path puts them)
+    // so any completed Forge call can be reconciled with
+    // forge_action_status. The Host payload itself is untouched:
+    // content[0].text keeps the Host's exact bytes.
+    const receiptIds=receipt.request_id?{request_id:receipt.request_id,
+      ...(receipt.effect_id?{effect_id:receipt.effect_id}:{})}:{};
+    if(isRecord(receipt.result)&&Array.isArray(receipt.result.content)){
+      const structured=isRecord(receipt.result.structuredContent)
+        ?{...receipt.result.structuredContent,...receiptIds}
+        :{...receiptIds};
+      return {...receipt.result,...receiptIds,structuredContent:structured};
+    }
+    if(isRecord(receipt.result))
+      return toolResult({...receipt.result,...receiptIds});
+    return toolResult(receipt.result??{ok:true,...receiptIds});
   }
   return toolResult({
     ok:false,request_id:receipt.request_id,status:receipt.status,

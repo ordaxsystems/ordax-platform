@@ -169,11 +169,40 @@ test("Forge App read call uses a fresh Platform receipt and returns the Forge re
   }));
   const body:any=await response.json();
   assert.equal(body.result.isError,undefined);
-  assert.deepEqual(body.result.structuredContent,{projects:[]});
+  assert.deepEqual(body.result.structuredContent,{projects:[],request_id:REQUEST,effect_id:EFFECT});
   assert.equal(enqueued.length,1);
   assert.equal(enqueued[0].instanceId,INSTANCE);
   assert.equal(enqueued[0].accessMode,"read");
   assert.equal(enqueued[0].idempotencyKey,"forge:read:66666666-6666-4666-8666-666666666666");
+});
+
+test("Forge App terminal Host result keeps the gateway request_id for forge_action_status",async()=>{
+  // Regression: a fast Forge read (e.g. forge_work_plan) completes inside
+  // the wait window, so the caller never sees the pending envelope that
+  // carries request_id. The Host result used to be returned verbatim, with
+  // no request_id anywhere, and forge_action_status then answered
+  // forge_action_not_found for every id the caller could guess — even
+  // though the receipt row exists. The receipt ids must survive on the
+  // success result while the Host payload bytes stay untouched.
+  const hostPayload={plan:{projectId:"project_test",workCount:1}};
+  const hostText=JSON.stringify(hostPayload);
+  const gateway=createForgeAppAdapter(env,{
+    authenticateMcp:mcpIdentity as any,
+    resolve:async()=>resolution(),
+    randomUUID:()=> "66666666-6666-4666-8666-666666666666",
+    enqueue:async()=>({ok:true,replayed:false,request_id:REQUEST,effect_id:EFFECT,status:"queued"}),
+    getAction:async()=>({ok:true,request_id:REQUEST,effect_id:EFFECT,status:"succeeded",
+      result:{content:[{type:"text",text:hostText}],structuredContent:hostPayload},error_code:null}),
+  });
+  const response=await gateway(request({
+    jsonrpc:"2.0",id:8,method:"tools/call",
+    params:{name:"forge_projects_list",arguments:{}},
+  }));
+  const body:any=await response.json();
+  assert.equal(body.result.isError,undefined);
+  assert.deepEqual(body.result.structuredContent,{...hostPayload,request_id:REQUEST,effect_id:EFFECT});
+  assert.equal(body.result.request_id,REQUEST);
+  assert.equal(body.result.content[0].text,hostText);
 });
 
 
@@ -299,7 +328,7 @@ test("Forge App wait returns terminal receipt promptly and reads at the deadline
     const response=await gateway(request({jsonrpc:"2.0",id:71,method:"tools/call",
       params:{name:"forge_projects_list",arguments:{}}}));
     const body:any=await response.json();
-    assert.deepEqual(body.result.structuredContent,{projects:[]});
+    assert.deepEqual(body.result.structuredContent,{projects:[],request_id:REQUEST,effect_id:EFFECT});
     assert.equal(clock,finalAt);
     assert.equal(calls,finalAt===750?3:8);
     assert.equal(sleeps.reduce((a,b)=>a+b,0),finalAt);
@@ -735,7 +764,7 @@ test("Forge stable dispatch routes read tools through the existing instance ledg
       arguments:{tool_name:"forge_projects_list",arguments:{}}}}));
   const value:any=(await result.json()).result;
   assert.equal(value.isError,undefined);
-  assert.deepEqual(value.structuredContent,{projects:[{name:"Achegue-se"}]});
+  assert.deepEqual(value.structuredContent,{projects:[{name:"Achegue-se"}],request_id:REQUEST,effect_id:EFFECT});
   assert.equal(enqueued.length,1);
   assert.equal(enqueued[0].instanceId,INSTANCE);
   assert.equal(enqueued[0].toolName,"forge_projects_list");
