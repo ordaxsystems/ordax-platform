@@ -9,6 +9,7 @@ import {
 import { OWNER_MCP_GRANT_PROFILES } from "./product_owner_grant_profiles.ts";
 import { readBoundedJsonObject } from "./request_json.ts";
 import { isCanonicalUuid } from "./product_remote_grant_contract.ts";
+import { canonicalDesktopSession } from "./product_desktop_session.ts";
 import { validChatGptSessionMarker } from "./product_central_admission.ts";
 import { MISSION_LIST_LABEL_PATTERN, MISSION_LIST_MAX_OFFSET } from "./product_mcp_mission_list_query.ts";
 
@@ -671,6 +672,13 @@ export function sanitizeTargets(payload: JsonObject): JsonObject {
       && target.agent_version.length >= 1 && target.agent_version.length <= 80
       && target.agent_version.trim() === target.agent_version
       ? boundedText(target.agent_version, 80) : null;
+    // Both identity and login state are display-only target metadata.
+    // Validate at the projection boundary; neither value is an Owner grant.
+    const instanceId = typeof target.instance_id === "string"
+      && isCanonicalUuid(target.instance_id) ? target.instance_id.toLowerCase() : null;
+    const catalogDigest = typeof target.catalog_digest === "string"
+      && /^[0-9a-f]{64}$/.test(target.catalog_digest) ? target.catalog_digest : null;
+    const desktopSession = canonicalDesktopSession(target.desktop_session);
     const name = boundedText(target.device_name) ?? "ORDAX device";
     return [{
       device_id: typeof target.device_id === "string" ? target.device_id : "",
@@ -682,6 +690,14 @@ export function sanitizeTargets(payload: JsonObject): JsonObject {
       channel: boundedText(target.channel),
       runtime_kind: runtimeKind,
       agent_version: agentVersion,
+      instance_id: instanceId,
+      catalog_digest: catalogDigest,
+      desktop_session: desktopSession === null ? null : {
+        account_authenticated: desktopSession.accountAuthenticated,
+        pin_unlocked: desktopSession.pinUnlocked,
+        subject_fingerprint: desktopSession.subjectFingerprint,
+        attested_at: desktopSession.attestedAt,
+      },
       link_id: typeof target.link_id === "string" ? target.link_id : null,
       grant_groups: grantGroups,
       runtime_capabilities: runtimeCapabilities,
