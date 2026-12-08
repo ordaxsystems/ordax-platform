@@ -430,28 +430,21 @@ const RPC_SPECS = {
   },
   ordax_record_product_heartbeat_v1: {
     keys: [
-      "p_device_id", "p_online", "p_runtime_kind", "p_agent_version",
-      "p_capability_digest", "p_force", "p_max_concurrent_jobs",
-    
-      "p_instance_id", "p_catalog_digest",],
+      "p_device_id", "p_online", "p_runtime_kind", "p_agent_version", "p_capability_digest", "p_force", "p_max_concurrent_jobs", "p_instance_id", "p_catalog_digest",
+    ],
     casts: ["uuid", "boolean", "text", "text", "text", "boolean", "integer", "uuid", "text"],
   },
   ordax_authenticated_product_heartbeat_v1: {
     keys: [
-      "p_device_id", "p_token_sha256", "p_online", "p_runtime_kind",
-      "p_agent_version", "p_capability_digest", "p_force", "p_max_concurrent_jobs",
-    
-      "p_instance_id", "p_catalog_digest",],
+      "p_device_id", "p_token_sha256", "p_online", "p_runtime_kind", "p_agent_version", "p_capability_digest", "p_force", "p_max_concurrent_jobs", "p_instance_id", "p_catalog_digest",
+    ],
     casts: ["uuid", "text", "boolean", "text", "text", "text", "boolean", "integer", "uuid", "text"],
   },
   ordax_authenticated_product_heartbeat_v2: {
     keys: [
-      "p_device_id", "p_token_sha256", "p_online", "p_runtime_kind",
-      "p_agent_version", "p_capability_digest", "p_force", "p_max_concurrent_jobs",
-      "p_actions",
-    
-      "p_instance_id", "p_catalog_digest",],
-    casts: ["uuid", "text", "boolean", "text", "text", "text", "boolean", "integer", "text[, "uuid", "text"]"],
+      "p_device_id", "p_token_sha256", "p_online", "p_runtime_kind", "p_agent_version", "p_capability_digest", "p_force", "p_max_concurrent_jobs", "p_actions", "p_instance_id", "p_catalog_digest",
+    ],
+    casts: ["uuid", "text", "boolean", "text", "text", "text", "boolean", "integer", "text[]", "uuid", "text"],
   },
   ordax_record_product_capacity_v1: {
     keys: ["p_device_id", "p_max_concurrent_jobs"],
@@ -459,14 +452,8 @@ const RPC_SPECS = {
   },
   ordax_record_product_presence_v1: {
     keys: [
-      "p_device_id",
-      "p_online",
-      "p_runtime_kind",
-      "p_agent_version",
-      "p_capability_digest",
-      "p_force",
-    
-      "p_instance_id", "p_catalog_digest",],
+      "p_device_id", "p_online", "p_runtime_kind", "p_agent_version", "p_capability_digest", "p_force", "p_instance_id", "p_catalog_digest",
+    ],
     casts: ["uuid", "boolean", "text", "text", "text", "boolean", "uuid", "text"],
   },
   ordax_record_product_mcp_usage_v1: {
