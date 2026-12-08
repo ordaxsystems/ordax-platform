@@ -1659,6 +1659,17 @@
         "path": "control-plane/supabase/migrations/20261207230000_product_desktop_session_attestation_v1.sql",
         "blob_sha": "cbbd75a4bc6fc00a9e8c1347043424b9eba3b8be"
       }
+    },
+    {
+      "name": "20261208103000_product_heartbeat_session_instance_union_v1",
+      "applied_version": "20261208104522",
+      "state": "applied",
+      "ledger_source_relation": "exact",
+      "source": {
+        "repository": "ordaxsystems/ordax-platform",
+        "path": "control-plane/supabase/migrations/20261208103000_product_heartbeat_session_instance_union_v1.sql",
+        "blob_sha": "feecefd364c64f0242fe9177bebb28ef43a71449"
+      }
     }
   ]
 }
