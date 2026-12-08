@@ -537,7 +537,7 @@ select 1::int as alive,
   and (select p.pronargdefaults=6 and p.prosecdef and 'search_path=""'=any(p.proconfig)
          from pg_catalog.pg_proc p where p.oid=pg_catalog.to_regprocedure('public.ordax_authenticated_product_heartbeat_v1(uuid,text,boolean,text,text,text,boolean,integer,uuid,text,boolean,boolean,text,timestamptz)'))
   and (select p.pronargdefaults=6 and p.prosecdef and 'search_path=""'=any(p.proconfig)
-         from pg_catalog.pg_proc p where p.oid=pg_catalog.pg_proc.oid and p.oid=pg_catalog.to_regprocedure('public.ordax_authenticated_product_heartbeat_v2(uuid,text,boolean,text,text,text,boolean,integer,text[],uuid,text,boolean,boolean,text,timestamptz)'))
+         from pg_catalog.pg_proc p where p.oid=pg_catalog.to_regprocedure('public.ordax_authenticated_product_heartbeat_v2(uuid,text,boolean,text,text,text,boolean,integer,text[],uuid,text,boolean,boolean,text,timestamptz)'))
   and has_function_privilege('service_role','public.ordax_record_product_presence_v1(uuid,boolean,text,text,text,boolean,uuid,text,boolean,boolean,text,timestamptz)','EXECUTE')
   and has_function_privilege('ordax_edge_executor','public.ordax_record_product_heartbeat_v1(uuid,boolean,text,text,text,boolean,integer,uuid,text,boolean,boolean,text,timestamptz)','EXECUTE')
   and has_function_privilege('ordax_edge_executor','public.ordax_authenticated_product_heartbeat_v1(uuid,text,boolean,text,text,text,boolean,integer,uuid,text,boolean,boolean,text,timestamptz)','EXECUTE')
