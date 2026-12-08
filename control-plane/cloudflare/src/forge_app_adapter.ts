@@ -44,9 +44,11 @@ const TOOL_NAME=/^forge_[a-z0-9_]{2,112}$/;
 const HEX64=/^[0-9a-f]{64}$/;
 // Shared with the Forge product (FORGE_REMOTE_MCP_MAX_TOOLS in
 // forge-remote-gateway-client.mjs): the remote catalog budget rose from 64
-// to 96 when host_health and work_watch joined the Owner catalog (MCP P0).
-// Both sides must move together, or the gateway rejects the published catalog.
-export const FORGE_REMOTE_CATALOG_MAX_TOOLS=96;
+// to 96 when host_health and work_watch joined the Owner catalog (MCP P0),
+// and 96 to 128 when the loopback catalog hit exactly 96 (PRs #108/#109
+// add 4 more operations). Both sides must move together, or the gateway
+// rejects the published catalog.
+export const FORGE_REMOTE_CATALOG_MAX_TOOLS=128;
 
 const CONNECTION_TOOL:ForgeTool=Object.freeze({
   name:"forge_connection_status",

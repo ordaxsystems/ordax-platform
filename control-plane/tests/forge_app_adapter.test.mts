@@ -55,7 +55,7 @@ test("Forge catalog validator accepts the App-owned MCP projection and rejects d
   assert.equal(validForgeCatalog([{...CATALOG[0],name:"forge_instances_prune"}]),false);
   assert.equal(validForgeCatalog([{...CATALOG[0],name:"forge_catalog_tools"}]),false);
   assert.equal(validForgeCatalog([{...CATALOG[0],name:"forge_tool_dispatch"}]),false);
-  assert.equal(FORGE_REMOTE_CATALOG_MAX_TOOLS,96);
+  assert.equal(FORGE_REMOTE_CATALOG_MAX_TOOLS,128);
   const atBudget=Array.from({length:FORGE_REMOTE_CATALOG_MAX_TOOLS},(_,i)=>(
     {...CATALOG[0],name:`forge_tool_${String(i).padStart(2,"0")}`}));
   assert.equal(validForgeCatalog(atBudget),true);
