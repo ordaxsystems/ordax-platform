@@ -23,6 +23,7 @@ import {
   type ProductRemoteJob,
 } from "./product_postgres_store.ts";
 import { readBoundedJsonObject } from "./request_json.ts";
+import { canonicalDesktopSession } from "./product_desktop_session.ts";
 import { isCanonicalUuid } from "./product_remote_grant_contract.ts";
 import { projectWorkspaceGrantProjection } from "./project_workspace_grant_contract.ts";
 import { canonicalGithubRepositoryFullName } from "./product_owner_project_scope.ts";
@@ -208,7 +209,8 @@ async function wireJob(job: ProductRemoteJob): Promise<Json> {
 export function canonicalDeviceHeartbeatDigest(body: Json): string | null {
   if (Object.keys(body).some(key => key !== "status" && key !== "agent_version"
       && key !== "capabilities_digest" && key !== "runtime_kind"
-      && key !== "max_concurrent_jobs" && key !== "capabilities")) return null;
+      && key !== "max_concurrent_jobs" && key !== "capabilities"
+      && key !== "desktop_session" && key !== "instance_id" && key !== "catalog_digest")) return null;
   const digest = typeof body.capabilities_digest === "string"
     ? body.capabilities_digest.trim().toLowerCase() : "";
   return HEX64.test(digest) ? digest : null;
@@ -228,6 +230,31 @@ export function canonicalHeartbeatCapabilities(value: unknown): string[] | null 
     previous = name;
   }
   return names;
+}
+
+/**
+ * Desktop boot identity is a display/diagnostic binding, never authorization.
+ * Both fields must be present and valid together; explicit null/null and
+ * legacy absence remain compatible with older Runtime agents.
+ */
+export function parseDesktopInstance(body: Json): {
+  instanceId: string | null;
+  catalogDigest: string | null;
+} | null {
+  const instanceId = body.instance_id;
+  const catalogDigest = body.catalog_digest;
+  const noInstance = instanceId === undefined || instanceId === null;
+  const noCatalog = catalogDigest === undefined || catalogDigest === null;
+  if (noInstance && noCatalog) return { instanceId: null, catalogDigest: null };
+  if (noInstance || noCatalog
+      || typeof instanceId !== "string" || !isCanonicalUuid(instanceId)
+      || typeof catalogDigest !== "string" || !HEX64.test(catalogDigest.toLowerCase())) {
+    return null;
+  }
+  return {
+    instanceId: instanceId.toLowerCase(),
+    catalogDigest: catalogDigest.toLowerCase(),
+  };
 }
 
 async function heartbeatAuthenticated(request: Request, env: ProductPostgresEnv): Promise<Response> {
@@ -250,6 +277,11 @@ async function heartbeatAuthenticated(request: Request, env: ProductPostgresEnv)
   if (actions !== undefined && (capabilityDigest === null
       || await sha256Hex(JSON.stringify(actions)) !== capabilityDigest))
     return invalid();
+  // Malformed Desktop login data becomes unknown (NULL), never a login claim.
+  const desktopSession = canonicalDesktopSession(body.desktop_session);
+  // Instance identity is a strict pair: a half/malformed binding rejects the
+  // snapshot rather than silently updating only one half.
+  const desktopInstance = parseDesktopInstance(body);
   const rawCapacity = body.max_concurrent_jobs;
   if (rawCapacity !== undefined && (typeof rawCapacity !== "number"
       || !Number.isInteger(rawCapacity) || rawCapacity < 1 || rawCapacity > 32))
@@ -266,6 +298,7 @@ async function heartbeatAuthenticated(request: Request, env: ProductPostgresEnv)
       || (body.runtime_kind !== undefined
           && !Object.prototype.hasOwnProperty.call(body, "capabilities_digest")))
     return invalid();
+  if (desktopInstance === null) return invalid();
 
   const heartbeatResult = await recordProductHeartbeatAuthenticated(env, {
     deviceId: credentials.deviceId,
@@ -276,6 +309,9 @@ async function heartbeatAuthenticated(request: Request, env: ProductPostgresEnv)
     capabilityDigest,
     force: status === "offline",
     maxConcurrentJobs,
+    instanceId: desktopInstance.instanceId,
+    catalogDigest: desktopInstance.catalogDigest,
+    desktopSession,
     ...(actions === undefined ? {} : { actions }),
   });
   if (heartbeatResult.ok === false && heartbeatResult.error === "invalid_device_token")
