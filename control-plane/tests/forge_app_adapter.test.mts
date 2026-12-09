@@ -303,13 +303,14 @@ test("Forge App pending action wait uses bounded Supabase reads with final deadl
   assert.equal(body.result.structuredContent.pending,true);
   assert.equal(body.result.structuredContent.request_id,REQUEST);
   assert.equal(enqueues,1,"waiting cannot enqueue a second operation");
-  assert.deepEqual(sleeps,[250,500,1000,2000,2000,2000,250]);
+  assert.deepEqual(sleeps,[100,200,400,800,800,800,800,800,800,800,800,800,100]);
   assert.equal(clock,8000);
-  assert.equal(calls,8,"pending wait must use one initial and seven bounded reads");
+  assert.equal(calls,14,"pending wait must use one initial and thirteen bounded reads");
+  assert.deepEqual(body.result._meta["ordax/gateway_timing"],{wait_ms:8000,status_reads:14});
 });
 
 test("Forge App wait returns terminal receipt promptly and reads at the deadline",async()=>{
-  for(const finalAt of [750,8000]){
+  for(const finalAt of [700,8000]){
     let clock=0,calls=0;
     const sleeps:number[]=[];
     const gateway=createForgeAppAdapter(env,{
@@ -330,7 +331,9 @@ test("Forge App wait returns terminal receipt promptly and reads at the deadline
     const body:any=await response.json();
     assert.deepEqual(body.result.structuredContent,{projects:[],request_id:REQUEST,effect_id:EFFECT});
     assert.equal(clock,finalAt);
-    assert.equal(calls,finalAt===750?3:8);
+    assert.equal(calls,finalAt===700?4:14);
+    assert.deepEqual(body.result._meta["ordax/gateway_timing"],
+      {wait_ms:finalAt,status_reads:finalAt===700?4:14});
     assert.equal(sleeps.reduce((a,b)=>a+b,0),finalAt);
   }
 });
@@ -551,7 +554,7 @@ test("Forge App unauthenticated requests advertise the shared Supabase OAuth res
 });
 
 
-test("Forge native claim caps Supabase RPC polling to four empty checks per 20-second wait",async()=>{
+test("Forge native claim caps Supabase RPC polling to thirteen checks per 20-second wait",async()=>{
   let clock=0;
   const sleeps:number[]=[];
   const operations:string[]=[];
@@ -573,8 +576,8 @@ test("Forge native claim caps Supabase RPC polling to four empty checks per 20-s
   },FORGE_INSTANCE_CLAIM_PATH));
   assert.equal(response.status,200);
   assert.deepEqual(await response.json(),{ok:true,job:null});
-  assert.deepEqual(operations,Array(4).fill("native_claim"));
-  assert.deepEqual(sleeps,[1000,5000,10000,4000]);
+  assert.deepEqual(operations,Array(13).fill("native_claim"));
+  assert.deepEqual(sleeps,[250,500,1000,2000,2000,2000,2000,2000,2000,2000,2000,2000,250]);
   assert.equal(clock,20000);
 });
 
@@ -601,14 +604,14 @@ test("Forge native claim stays immediate for work and never retries on failure",
     assert.equal(claims,expected>0?expected:1);
     if(expected===3){
       assert.deepEqual((await response.json() as any).job,job);
-      assert.equal(clock,6000);
+      assert.equal(clock,750);
     }
     if(expected===0)assert.equal(clock,0);
     if(expected===-1)assert.equal(clock,0);
   }
 });
 
-test("Forge 15s idle claim performs only three SQL checks and never invents jobs",async()=>{
+test("Forge 15s idle claim performs at most ten SQL checks and never invents jobs",async()=>{
   let clock=0;
   const sleeps:number[]=[];
   let claims=0;
@@ -625,8 +628,8 @@ test("Forge 15s idle claim performs only three SQL checks and never invents jobs
   },FORGE_INSTANCE_CLAIM_PATH));
   assert.equal(response.status,200);
   assert.deepEqual(await response.json(),{ok:true,job:null});
-  assert.equal(claims,3,"old 15s cadence used five SQL-backed claims");
-  assert.deepEqual(sleeps,[1000,5000,9000]);
+  assert.equal(claims,10,"2s cap bounds a 15s idle wait to ten SQL-backed claims");
+  assert.deepEqual(sleeps,[250,500,1000,2000,2000,2000,2000,2000,2000,1250]);
   assert.equal(clock,15000);
 });
 
