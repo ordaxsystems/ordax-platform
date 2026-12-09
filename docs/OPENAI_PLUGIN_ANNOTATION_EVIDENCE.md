@@ -9,6 +9,7 @@ This document is reviewer-facing evidence for the OpenAI plugin submission. The 
 | `ordax_session` | true | false | false | Reads or computes bounded data from the authenticated ORDAX account/device/project and does not modify external state. |
 | `ordax_profile` | true | false | false | Reads or computes bounded data from the authenticated ORDAX account/device/project and does not modify external state. |
 | `ordax_targets` | true | false | false | Reads or computes bounded data from the authenticated ORDAX account/device/project and does not modify external state. |
+| `ordax_system_context` | true | false | false | Reads the system context of one authorized device in a single call (target, attested Desktop session, visible grants, live telemetry and project/repository catalog), dispatching only sections the caller is already granted; it does not modify device, project, or external state. |
 | `ordax_action_status` | true | false | false | Reads or computes bounded data from the authenticated ORDAX account/device/project and does not modify external state. |
 | `ordax_action_list` | true | false | false | Reads bounded receipt metadata for the authenticated client and bound device under current grants. |
 | `app_intelligence_catalog` | true | false | false | Reads the bounded version-bound App Intelligence catalog already packaged on the authenticated ORDAX device; it does not modify device, app, project, or external state. |
