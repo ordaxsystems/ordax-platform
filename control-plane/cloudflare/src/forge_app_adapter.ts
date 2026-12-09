@@ -635,8 +635,14 @@ export function createForgeAppAdapter(env:Env,deps:Dependencies={}){
       return rpcResult(id,toolResult({ok:false,error:queued.error??"forge_action_unavailable"},true));
 
     const receipt=await waitFor(identity,queued.request_id,store,DEFAULT_WAIT_MS);
+    // The action was enqueued and the receipt row exists: a transient
+    // status-read failure must not hide the request_id the caller needs to
+    // reconcile with forge_action_status. Direct calls and dispatches share
+    // this path, so the queued ids survive on the error in both cases.
     if(!receipt.ok)return rpcResult(id,toolResult({
       ok:false,error:receipt.error??"forge_action_unavailable",
+      request_id:queued.request_id,
+      ...(queued.effect_id?{effect_id:queued.effect_id}:{}),
     },true));
     if(terminalStatus(receipt))return rpcResult(id,completedToolResult(receipt));
     return rpcResult(id,toolResult({
