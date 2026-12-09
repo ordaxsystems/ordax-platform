@@ -78,6 +78,11 @@ export const OWNER_MCP_GRANT_PROFILES: Readonly<Record<string, OwnerGrantProfile
   // The Owner grants it explicitly; stored groups gain nothing automatically.
   "device-system-metrics-read": profile("device", DEVICE_SYSTEM_METRICS_ACTIONS),
   "repository-catalog-read": profile("device", [...REPOSITORY_CATALOG_DEVICE_ACTIONS, "projects.list"]),
+  // One-tap bundle for ordax_system_context: the three read capabilities
+  // the composite tool dispatches. It adds no capability that does not
+  // already have its own least-privilege profile; each section is still
+  // authorized by its canonical handler.
+  "system-context": profile("device", ["computer.system_metrics", "workspace.repository_catalog", "projects.list"]),
   // Creating or importing a project mutates the device workspace registry
   // and has no existing project binding, so it is device-scoped with its
   // own profile and never inherits full-computer-control.

@@ -330,7 +330,7 @@ test("MCP discovery advertises core, computer control and promoted safe computer
   const json = await response.json();
   assert.equal(response.status, 200);
   assert.deepEqual(json.result.tools.map((t: any) => t.name), [
-    "ordax_session", "ordax_profile", "ordax_targets", "ordax_action_status", "ordax_action_list",
+    "ordax_session", "ordax_profile", "ordax_targets", "ordax_system_context", "ordax_action_status", "ordax_action_list",
     "app_intelligence_catalog", "app_intelligence_detail",
     "repository_catalog", "handoff_get", "handoff_create",
     "project_inventory", "project_text_read", "project_text_write", "project_text_patch",

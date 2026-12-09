@@ -7,6 +7,14 @@ import {
   deviceBlenderAction,
 } from "./product_action_scope.ts";
 import { OWNER_MCP_GRANT_PROFILES } from "./product_owner_grant_profiles.ts";
+import {
+  SYSTEM_CONTEXT_TELEMETRY_ACTION,
+  SYSTEM_CONTEXT_REPOSITORY_CATALOG_ACTION,
+  SYSTEM_CONTEXT_PROJECTS_LIST_ACTION,
+  selectSystemContextTarget,
+  planSystemContextSections,
+  extractSystemContextSection,
+} from "./product_mcp_system_context.ts";
 import { readBoundedJsonObject } from "./request_json.ts";
 import { isCanonicalUuid } from "./product_remote_grant_contract.ts";
 import { canonicalDesktopSession } from "./product_desktop_session.ts";
@@ -164,6 +172,7 @@ const TOOLS: ToolSpec[] = [
   { name: "ordax_session", description: "Inspect the authenticated OrdaX MCP client and tool catalog. Device actions use an explicit device_id from ordax_targets and the OAuth-connected app identity; they do not require any conversation marker. Project continuity remains scoped to its registered project." },
   { name: "ordax_profile", description: "Return the authenticated OrdaX account subject id for connector identity display. Compatibility tool: not an OS Profile, Profile Pack, Space or preferences." },
   { name: "ordax_targets", description: "List the computers connected to this OrdaX account and their Online/Offline state. The OAuth connection authorizes this MCP app for active computers; use the exact device_id for every action. No per-action profile authorization or conversation binding is required. Online does not prove Runtime readiness." },
+  { name: "ordax_system_context", description: "Read the system context of one authorized ORDAX computer in a single call: target/device, attested Desktop session, visible grants, live telemetry and the project/repository catalog. Only sections the caller is already granted are dispatched; ungranted sections are listed in missing with the profile that grants them. Never silently switches targets: pass device_id from ordax_targets, or omit it only when exactly one target exists.", properties: { device_id: DEVICE, wait_for_completion_ms: WAIT } },
   { name: "ordax_action_status", description: "Read the status/result of an existing ORDAX request_id. Keep the original ID and poll until terminal; never re-enqueue a potentially non-idempotent command just because status is queued or temporarily unavailable. Optional wait_for_completion_ms long-polls up to 20 seconds without re-executing.", properties: { request_id: STRING, wait_for_completion_ms: { ...WAIT, default: 0, description: "Optional verified status long-poll, 0-20000 milliseconds; default 0 for immediate read." } }, required: ["request_id"] },
   { name: "ordax_action_list", description: "Find original action receipts from the last seven days for the authenticated app and explicitly selected device_id, even when the Runtime is offline. Use ordax_action_status with the original request_id to verify the live state or recover the result. Never resubmit a command just because the receipt or outcome is uncertain.", properties: { device_id: DEVICE,
     pending_only: { type: "boolean", default: false, description: "Return only actions last recorded as queued, leased or running." },
@@ -284,6 +293,7 @@ const READ_ONLY_TOOLS = new Set([
   "ordax_session",
   "ordax_profile",
   "ordax_targets",
+  "ordax_system_context",
   "ordax_action_status",
   "ordax_action_list",
   "app_intelligence_catalog",
@@ -430,6 +440,7 @@ const TOOL_TITLES: Record<string, string> = {
   ordax_session: "Check ORDAX account session",
   ordax_profile: "Identify connected ORDAX account",
   ordax_targets: "List authorized ORDAX devices",
+  ordax_system_context: "Read ORDAX system context",
   ordax_action_status: "Check ORDAX action status",
   ordax_action_list: "Recover recent ORDAX actions",
   app_intelligence_catalog: "List App Intelligence catalog",
@@ -1384,6 +1395,51 @@ async function readActionStatusWithRecovery(
   }
 }
 
+/**
+ * Dispatch one system-context read through the canonical device-action
+ * path (handlers.createAction + waitForAction) and return the projected
+ * payload. The sub-action is validated and authorized by its canonical
+ * handler; a denial here becomes a section error, never an exception.
+ */
+async function dispatchSystemContextRead(
+  source: Request,
+  handlers: OrdaxMcpHandlers,
+  deviceId: string,
+  action: string,
+  waitMs: number,
+): Promise<JsonObject> {
+  const createRequest = cloneWithAuth(source, new URL("/v3/product/actions", source.url).toString(), "POST", {
+    device_id: deviceId,
+    space_id: null,
+    action,
+    project: null,
+    arguments: {},
+  });
+  const created = await handlers.createAction(createRequest, null);
+  const createdPayload = await bodyJson(created);
+  if (!created.ok || createdPayload.ok !== true) {
+    return {
+      ok: false,
+      error: publicErrorCode(createdPayload.error, "system_context_section_unavailable"),
+      action_dispatched: false,
+    };
+  }
+  const requestId = typeof createdPayload.request_id === "string" ? createdPayload.request_id : "";
+  if (!isCanonicalUuid(requestId)) {
+    return { ok: false, error: "product_request_id_missing", action_dispatched: false };
+  }
+  if (waitMs === 0 && createdPayload.status === "queued") {
+    return {
+      ok: true,
+      pending: true,
+      request_id: requestId,
+      action: { name: action, status: "queued" },
+      message: pendingActionMessage("queued"),
+    };
+  }
+  return waitForAction(source, requestId, waitMs, handlers, true, createdPayload.status === "queued");
+}
+
 async function waitForAction(source: Request, requestId: string, timeoutMs: number, handlers: OrdaxMcpHandlers, acceptedReceipt = true, initiallyQueued = false): Promise<JsonObject> {
   const deadline = Date.now() + timeoutMs;
   // Creation already proved a persisted receipt; a standalone status query
@@ -1659,6 +1715,57 @@ async function callTool(source: Request, name: string, args: JsonObject, handler
     const payload = await bodyJson(response);
     const projected = response.ok ? sanitizeTargets(payload) : { ok: false, error: publicErrorCode(payload.error, "targets_unavailable") };
     return textToolResult(projected, projected.ok !== true);
+  }
+  if (name === "ordax_system_context") {
+    if (Object.keys(args).some((key) => key !== "device_id" && key !== "wait_for_completion_ms")
+        || (args.device_id !== undefined && !isCanonicalUuid(args.device_id))
+        || (Object.hasOwn(args, "wait_for_completion_ms")
+          && (typeof args.wait_for_completion_ms !== "number"
+            || !Number.isSafeInteger(args.wait_for_completion_ms)
+            || args.wait_for_completion_ms < 0 || args.wait_for_completion_ms > 20000))) {
+      return textToolResult({ ok: false, error: "system_context_invalid_arguments" }, true);
+    }
+    const waitMs = typeof args.wait_for_completion_ms === "number" ? args.wait_for_completion_ms : 8000;
+    const targetsResponse = await handlers.targets(cloneWithAuth(source, new URL("/v3/product/targets", source.url).toString(), "GET"));
+    const rawCatalog = await bodyJson(targetsResponse);
+    const projected = targetsResponse.ok
+      ? sanitizeTargets(rawCatalog)
+      : { ok: false, error: publicErrorCode(rawCatalog.error, "targets_unavailable") };
+    if (projected.ok !== true || !Array.isArray(projected.targets)) {
+      return textToolResult(projected, true);
+    }
+    const selection = selectSystemContextTarget(
+      projected.targets, typeof args.device_id === "string" ? args.device_id : null);
+    if (!selection.ok) return textToolResult({ ok: false, error: selection.error }, true);
+    const target = selection.target;
+    const plan = planSystemContextSections(rawCatalog, target.device_id);
+    const settled = await Promise.all([
+      plan.telemetry
+        ? dispatchSystemContextRead(source, handlers, target.device_id, SYSTEM_CONTEXT_TELEMETRY_ACTION, waitMs)
+          .then((payload) => ["telemetry", extractSystemContextSection(payload)] as const)
+        : Promise.resolve(null),
+      plan.repositories
+        ? dispatchSystemContextRead(source, handlers, target.device_id, SYSTEM_CONTEXT_REPOSITORY_CATALOG_ACTION, waitMs)
+          .then((payload) => ["repositories", extractSystemContextSection(payload)] as const)
+        : Promise.resolve(null),
+      plan.projects
+        ? dispatchSystemContextRead(source, handlers, target.device_id, SYSTEM_CONTEXT_PROJECTS_LIST_ACTION, waitMs)
+          .then((payload) => ["projects", extractSystemContextSection(payload)] as const)
+        : Promise.resolve(null),
+    ]);
+    const sections: JsonObject = {};
+    for (const entry of settled) {
+      if (entry) sections[entry[0]] = entry[1];
+    }
+    return textToolResult({
+      ok: true,
+      device_id: target.device_id,
+      target,
+      desktop_session: target.desktop_session ?? null,
+      grants: Array.isArray(target.grant_groups) ? target.grant_groups : [],
+      ...sections,
+      missing: plan.missing,
+    });
   }
   if (name === "ordax_action_status") {
     const requestId = typeof args.request_id === "string" ? args.request_id : "";
