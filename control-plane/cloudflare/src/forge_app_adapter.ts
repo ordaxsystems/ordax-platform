@@ -39,6 +39,12 @@ const ACTION_TTL_MS=2*60*1000;
 const INSTANCE_PRESENCE_TTL_MS=75_000;
 const INSTANCE_CLOCK_SKEW_MS=15_000;
 const DEFAULT_WAIT_MS=8000;
+// F1/V1 (Forge unico): short polling steps so a request that arrives while
+// the Host or the caller is waiting is seen in <=2s (claim) / <=0.8s (status)
+// instead of up to 10s/2s. Authority is unchanged: every step is a fresh
+// SQL-backed claim/read; nothing is cached.
+const WAIT_POLL_BASE_MS=100;
+const EMPTY_CLAIM_DELAYS_MS=[250,500,1000,2000] as const;
 const TERMINAL=new Set(["succeeded","failed","cancelled","expired"]);
 const TOOL_NAME=/^forge_[a-z0-9_]{2,112}$/;
 const HEX64=/^[0-9a-f]{64}$/;
@@ -272,6 +278,13 @@ function completedToolResult(receipt:ForgeActionReceipt):Json{
   },true);
 }
 
+// F1/R1: where each second of a gateway call went. Correlation only; it is
+// placed in the MCP result _meta and never alters the Host payload.
+function withGatewayTiming(result:Json,timing:Json):Json{
+  const meta=isRecord(result._meta)?result._meta:{};
+  return {...result,_meta:{...meta,"ordax/gateway_timing":timing}};
+}
+
 type Dependencies=Readonly<{
   authenticateMcp?:typeof authenticateProductMcpClientRequest;
   authenticateOwner?:typeof authenticateProductRequest;
@@ -341,8 +354,9 @@ export function createForgeAppAdapter(env:Env,deps:Dependencies={}){
   }
   async function waitFor(
     identity:VerifiedProductMcpClient,requestId:string,store:ReturnType<typeof storeFor>,
-    waitMs=DEFAULT_WAIT_MS,
+    waitMs=DEFAULT_WAIT_MS,stats:{reads:number}={reads:0},
   ){
+    stats.reads++;
     let receipt=await store.getAction({ownerUserId:identity.ownerUserId,
       clientId:identity.clientId,requestId});
     const deadline=now()+waitMs;
@@ -350,11 +364,12 @@ export function createForgeAppAdapter(env:Env,deps:Dependencies={}){
     // Action status is persisted under request_id, so no rapid DB polling is
     // needed while waiting for the native executor. Preserve the initial
     // immediate lookup and always make a final read at the deadline.
-    // 8s pending wait: <=8 Supabase RPCs instead of up to 33.
+    // 100/200/400/800ms steps: an 8s pending wait uses <=14 Supabase RPCs.
     while(receipt.ok&&!terminalStatus(receipt)&&now()<deadline){
       const remaining=deadline-now();
-      const delay=Math.min(remaining,250*2**Math.min(emptyChecks,3));
+      const delay=Math.min(remaining,WAIT_POLL_BASE_MS*2**Math.min(emptyChecks,3));
       await sleep(Math.max(1,delay));
+      stats.reads++;
       receipt=await store.getAction({ownerUserId:identity.ownerUserId,
         clientId:identity.clientId,requestId});
       emptyChecks++;
@@ -416,11 +431,11 @@ export function createForgeAppAdapter(env:Env,deps:Dependencies={}){
           instanceId:String(body.instance_id).toLowerCase(),
           agentInstanceId:String(body.agent_instance_id).toLowerCase(),bootId:body.boot_id};
         // Keep the initial claim immediate. After an empty result, bounded
-        // 1s/5s/10s waits preserve recovery without hammering the SQL queue.
-        // A typical 15s Forge wait uses <=3 claims rather than 5; a 20s
-        // wait uses <=4 rather than 6. The next request claims immediately.
+        // 250ms/500ms/1s/2s waits (F1/V1) stop a request that arrives
+        // mid-wait from idling up to 10s; the 2s cap bounds an idle 20s wait
+        // to 13 claims (~0.65/s per Host). The next request claims immediately.
         // No claim, OAuth, grant, lease or queue authority is cached.
-        const emptyClaimDelaysMs=[1000,5000,10000] as const;
+        const emptyClaimDelaysMs=EMPTY_CLAIM_DELAYS_MS;
         let result=await store.claim(claimInput);
         let emptyRetries=0;
         while(result.ok===true&&result.job===null&&now()<deadline){
@@ -634,7 +649,10 @@ export function createForgeAppAdapter(env:Env,deps:Dependencies={}){
     if(!queued.ok||!isCanonicalUuid(queued.request_id))
       return rpcResult(id,toolResult({ok:false,error:queued.error??"forge_action_unavailable"},true));
 
-    const receipt=await waitFor(identity,queued.request_id,store,DEFAULT_WAIT_MS);
+    const waitStartedAt=now();
+    const waitStats={reads:0};
+    const receipt=await waitFor(identity,queued.request_id,store,DEFAULT_WAIT_MS,waitStats);
+    const timing={wait_ms:Math.max(0,now()-waitStartedAt),status_reads:waitStats.reads};
     // The action was enqueued and the receipt row exists: a transient
     // status-read failure must not hide the request_id the caller needs to
     // reconcile with forge_action_status. Direct calls and dispatches share
@@ -644,11 +662,12 @@ export function createForgeAppAdapter(env:Env,deps:Dependencies={}){
       request_id:queued.request_id,
       ...(queued.effect_id?{effect_id:queued.effect_id}:{}),
     },true));
-    if(terminalStatus(receipt))return rpcResult(id,completedToolResult(receipt));
-    return rpcResult(id,toolResult({
+    if(terminalStatus(receipt))
+      return rpcResult(id,withGatewayTiming(completedToolResult(receipt),timing));
+    return rpcResult(id,withGatewayTiming(toolResult({
       ok:true,pending:true,request_id:queued.request_id,effect_id:queued.effect_id,
       status:receipt.status??queued.status??"queued",
       message:"Forge accepted the action. Use forge_action_status with this request_id; do not resubmit an uncertain write.",
-    }));
+    }),timing));
   };
 }
