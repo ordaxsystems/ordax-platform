@@ -351,9 +351,32 @@ test("Forge App aborts status polling on DB errors without false pending",async(
     params:{name:"forge_projects_list",arguments:{}}}));
   const body:any=await response.json();
   assert.equal(body.result.isError,true);
-  assert.deepEqual(body.result.structuredContent,{ok:false,error:"forge_action_status_unavailable"});
+  assert.deepEqual(body.result.structuredContent,{ok:false,error:"forge_action_status_unavailable",
+    request_id:REQUEST,effect_id:EFFECT});
   assert.equal(reads,1);
   assert.equal(sleeps,0);
+});
+
+test("Forge dispatch keeps the gateway request_id when status polling fails",async()=>{
+  // Regression (round 3, F2): direct calls and dispatches share the
+  // waitFor path. A transient status-read failure after a successful
+  // enqueue used to return {ok:false,error} with no request_id, so the
+  // caller could not reconcile with forge_action_status even though the
+  // receipt row exists. The queued ids must survive on the error.
+  const gateway=createForgeAppAdapter(env,{
+    authenticateMcp:mcpIdentity as any,resolve:async()=>resolution(),
+    randomUUID:()=> "66666666-6666-4666-8666-666666666666",
+    enqueue:async()=>({ok:true,replayed:false,
+      request_id:REQUEST,effect_id:EFFECT,status:"queued"}),
+    getAction:async()=>({ok:false,error:"forge_action_status_unavailable"}),
+  });
+  const response=await gateway(request({jsonrpc:"2.0",id:503,method:"tools/call",
+    params:{name:"forge_tool_dispatch",
+      arguments:{tool_name:"forge_projects_list",arguments:{}}}}));
+  const body:any=await response.json();
+  assert.equal(body.result.isError,true);
+  assert.deepEqual(body.result.structuredContent,{ok:false,
+    error:"forge_action_status_unavailable",request_id:REQUEST,effect_id:EFFECT});
 });
 
 test("Forge App stays installable when no Forge instance is registered",async()=>{
