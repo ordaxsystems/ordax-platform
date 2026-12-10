@@ -1,0 +1,96 @@
+from __future__ import annotations
+
+import re
+import tomllib
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKER = ROOT / "control-plane/cloudflare/dev/ordax-mcp-d1-dev.mjs"
+CONFIG = ROOT / "control-plane/cloudflare/wrangler.d1-dev.toml"
+MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0001_product_state.sql"
+
+
+class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
+    def test_development_worker_uses_only_the_existing_d1_binding(self) -> None:
+        config = tomllib.loads(CONFIG.read_text(encoding="utf-8"))
+        self.assertEqual(config["name"], "ordax-mcp-d1-dev")
+        self.assertEqual(config["main"], "dev/ordax-mcp-d1-dev.mjs")
+        self.assertTrue(config["workers_dev"])
+        bindings = config["d1_databases"]
+        self.assertEqual(len(bindings), 1)
+        self.assertEqual(bindings[0]["binding"], "DB")
+        self.assertEqual(bindings[0]["database_name"], "ordax-product-state")
+        self.assertEqual(
+            bindings[0]["database_id"],
+            "2225c711-1a0d-49a4-8dcb-fc7e92367d79",
+        )
+        self.assertFalse(any("hyperdrive" in key.lower() for key in config))
+
+    def test_development_worker_has_no_postgres_or_supabase_dependency(self) -> None:
+        source = WORKER.read_text(encoding="utf-8").lower()
+        for forbidden in ("supabase", "postgres", "hyperdrive", "oauth", "jwks"):
+            self.assertNotIn(forbidden, source)
+
+    def test_d1_reads_and_token_bound_heartbeat_write(self) -> None:
+        source = WORKER.read_text(encoding="utf-8")
+        statements = re.findall(
+            r"\.prepare\(\s*(['\"])(.*?)\1",
+            source,
+            flags=re.DOTALL,
+        )
+        selects = [
+            statement for _quote, statement in statements
+            if statement.lstrip().upper().startswith("SELECT")
+        ]
+        self.assertGreaterEqual(len(selects), 5)
+
+        insert_start = source.index("INSERT INTO product_device_presence")
+        insert_end = source.index(").bind(", insert_start)
+        heartbeat_sql = source[insert_start:insert_end].upper()
+        self.assertIn("FROM PRODUCT_DEVICES D", heartbeat_sql)
+        self.assertIn("D.TOKEN_SHA256=?", heartbeat_sql)
+        self.assertIn("D.STATE IN ('PENDING_OWNER','ACTIVE')", heartbeat_sql)
+        self.assertEqual(source.count("INSERT INTO product_device_presence"), 1)
+        self.assertNotRegex(
+            source,
+            r"(?i)\b(?:DELETE\s+FROM|REPLACE\s+INTO|DROP\s+TABLE|ALTER\s+TABLE)\b",
+        )
+
+    def test_development_tools_do_not_dispatch_device_actions(self) -> None:
+        source = WORKER.read_text(encoding="utf-8")
+        for tool in (
+            "ordax_dev_status",
+            "ordax_dev_targets",
+            "ordax_dev_recent_actions",
+            "ordax_dev_schema",
+        ):
+            self.assertIn(f'name: "{tool}"', source)
+        self.assertNotIn("computer_terminal_exec", source)
+        self.assertNotIn("computer_click", source)
+        self.assertNotIn("device transport dispatch", source.lower())
+        self.assertNotIn("SELECT d.device_id, d.display_name", source)
+        self.assertNotIn("SELECT request_id, device_id, capability", source)
+
+    def test_d1_baseline_is_checked_in(self) -> None:
+        sql = MIGRATION.read_text(encoding="utf-8")
+        for table in (
+            "product_owners",
+            "product_devices",
+            "product_device_presence",
+            "product_spaces",
+            "product_projects",
+            "product_remote_grant_groups",
+            "product_remote_grant_capabilities",
+            "product_action_requests",
+            "product_action_events",
+            "product_action_audit",
+        ):
+            self.assertIn(f"CREATE TABLE {table}", sql)
+        self.assertNotIn("_cf_KV", sql)
+        self.assertNotIn("CREATE TABLE auth.", sql)
+
+
+if __name__ == "__main__":
+    unittest.main()

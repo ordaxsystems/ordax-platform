@@ -1,0 +1,23 @@
+# Isolated D1 development MCP. Not the canonical production MCP.
+# This worker has read-only database tools and no device action dispatch.
+name = "ordax-mcp-d1-dev"
+main = "dev/ordax-mcp-d1-dev.mjs"
+compatibility_date = "2026-12-10"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+preview_urls = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ordax-product-state"
+database_id = "2225c711-1a0d-49a4-8dcb-fc7e92367d79"
+
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+invocation_logs = true
+
+[observability.traces]
+enabled = true
