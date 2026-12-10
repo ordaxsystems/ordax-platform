@@ -12,9 +12,9 @@ The final-definition column is the last chronological migration in the checked-i
 |---:|---|---|---|
 | 1 | `ordax_owner_project_onboarding_state_v1` | `20261113214943_owner_project_onboarding_authority_v1.sql` | **Ported in this slice** |
 | 2 | `ordax_create_project_v1` | `20261007212000_trusted_actor_auth_eligibility_v1.sql` | **Ported in this slice** |
-| 3 | `ordax_owner_create_project_device_binding_intent_v1` | `20261113235000_owner_project_device_binding_authority_v1.sql` | Pending |
-| 4 | `ordax_device_read_project_binding_intents_v1` | `20261113235000_owner_project_device_binding_authority_v1.sql` | Pending |
-| 5 | `ordax_device_confirm_project_binding_v1` | `20261208000100_project_workspace_capability_ceiling_v1.sql` | Pending |
+| 3 | `ordax_owner_create_project_device_binding_intent_v1` | `20261113235000_owner_project_device_binding_authority_v1.sql` | **Ported in this slice** |
+| 4 | `ordax_device_read_project_binding_intents_v1` | `20261113235000_owner_project_device_binding_authority_v1.sql` | **Ported in this slice** |
+| 5 | `ordax_device_confirm_project_binding_v1` | `20261208000100_project_workspace_capability_ceiling_v1.sql` | **Ported in this slice** |
 | 6 | `ordax_owner_create_github_authorization_challenge_v1` | `20261113223950_owner_github_installation_authority_v1.sql` | Pending |
 | 7 | `ordax_owner_begin_github_authorization_completion_v1` | `20261113223950_owner_github_installation_authority_v1.sql` | Pending |
 | 8 | `ordax_owner_complete_github_authorization_v1` | `20261113223950_owner_github_installation_authority_v1.sql` | Pending |
@@ -79,3 +79,17 @@ The final-definition column is the last chronological migration in the checked-i
 - DEV routes: `POST /v3/owner/projects/onboarding` and `POST /v3/owner/projects`. They use `authenticateProductRequest` + `authorizeProductOwnerIdentity`; the Owner subject is derived only from verified JWT claims. The MCP route still requires signed OAuth `client_id`; no 401 bypass was added.
 - Eligibility remains fail-closed via the existing account-status projection. No identity table/bootstrap was added. No GitHub connection or Product grant is created by Project onboarding.
 - Remaining 46 RPCs are pending; the four Workspace Resource functions remain in scope and unported.
+
+
+## Project↔Device binding slice (DEV only)
+
+Migration `0008_project_device_binding.sql` evolves the existing D1 binding table without rewriting baseline `0001`: it preserves existing rows, assigns stable binding IDs, records `local_project_ref`, renames the capabilities JSON field to the canonical `allowed_capabilities`, and adds the partial one-active-binding index. Historical rows retain a NULL local reference because that opaque local catalog ID cannot be reconstructed from D1 data. Space-device rows are backfilled with their Space owner as grant actor and their original creation timestamp as update time; new writes require both fields. Pending intents have a five-minute maximum and a partial unique pending key.
+
+`dev/project_device_binding_d1_store.ts` implements the three RPCs. Owner intent creation derives identity from the verified Supabase JWT, preserves the existing fail-closed account eligibility projection, checks active Device ownership, Space admin authority and exactly one active GitHub repository, then serializes on the Project row while superseding any pending intent. Device reads and confirmations require the active Device token. Confirmation serializes on the Project row, revalidates Owner eligibility, active Device ownership, Project/Space authority and the exact GitHub connection, and writes Space-device and Project-binding projections atomically. It uses the final capability ceiling from `20261208000100_project_workspace_capability_ceiling_v1.sql`; it creates no Product grant.
+
+DEV routes:
+- `POST /v3/owner/projects/device-binding-intents`
+- `POST /v3/device/transport/project-binding-intents`
+- `POST /v3/device/transport/project-binding-confirm`
+
+These routes are DEV-only. No D1 remote migration or Worker redeploy is implied by the source change.
