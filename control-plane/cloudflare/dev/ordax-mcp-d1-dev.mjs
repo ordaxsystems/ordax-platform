@@ -18,6 +18,7 @@ import {
   PRODUCT_OWNER_GITHUB_REPOSITORY_SELECTIONS_PATH,
   PRODUCT_GITHUB_WEBHOOK_PATH,
 } from "./github_authority_d1_routes.ts";
+import { handleProjectWorkspaceResourceD1Routes } from "./project_workspace_resource_d1_routes.ts";
 import {
   registerForgeInstance, updateForgePresence, resolveForgeMcpInstance,
   listForgeMcpInstances, selectForgeMcpInstance, pruneForgeMcpInstances,
@@ -521,10 +522,11 @@ export default {
       return handleDeviceHeartbeat(request, env.DB);
     }
 
+    const workspaceResource = await handleProjectWorkspaceResourceD1Routes(request, env);
+    if (workspaceResource) return workspaceResource;
     if (url.pathname.startsWith(PRODUCT_D1_DEVICE_TRANSPORT_PREFIX + "/")) {
       return handleProductD1DeviceTransport(request, env.DB);
     }
-
     if (url.pathname !== "/mcp") return json({ error: "not_found" }, 404);
     if (request.method !== "POST") {
       return json({ error: "method_not_allowed" }, 405);
