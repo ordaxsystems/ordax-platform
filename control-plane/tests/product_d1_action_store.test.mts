@@ -146,11 +146,11 @@ test("claim revalidates Owner, device token, client consent and live grant", asy
     const row = f.database.database.prepare(
       "SELECT status,error_code FROM product_action_requests WHERE request_id=?",
     ).get(requestId);
-    assert.deepEqual(row, { status: "cancelled", error_code: "action_authority_revoked" });
+    assert.deepEqual({ ...row }, { status: "cancelled", error_code: "action_authority_revoked" });
     const audit = f.database.database.prepare(
       "SELECT reason,decision FROM product_action_audit WHERE request_id=? AND phase='result'",
     ).get(requestId);
-    assert.deepEqual(audit, { reason: "action_authority_revoked", decision: "deny" });
+    assert.deepEqual({ ...audit }, { reason: "action_authority_revoked", decision: "deny" });
   } finally { f.database.close(); }
 });
 
@@ -184,7 +184,7 @@ test("missing, anonymous, unconfirmed or banned Owner identity always denies cla
       const row = f.database.database.prepare(
         "SELECT status,error_code FROM product_action_requests WHERE request_id=?",
       ).get(requestId);
-      assert.deepEqual(row, { status: "cancelled", error_code: "action_authority_revoked" });
+      assert.deepEqual({ ...row }, { status: "cancelled", error_code: "action_authority_revoked" });
     } finally { f.database.close(); }
   }
 });
@@ -200,7 +200,7 @@ test("deleted OAuth client invalidates Product MCP grant before claim", async ()
     const row = f.database.database.prepare(
       "SELECT status,error_code FROM product_action_requests WHERE request_id=?",
     ).get(requestId);
-    assert.deepEqual(row, { status: "cancelled", error_code: "action_authority_revoked" });
+    assert.deepEqual({ ...row }, { status: "cancelled", error_code: "action_authority_revoked" });
   } finally { f.database.close(); }
 });
 
@@ -251,7 +251,7 @@ test("start, renew and progress require the exact fence and live grant", async (
     const event = f.database.database.prepare(
       "SELECT stage,message,progress_percent FROM product_action_events WHERE request_id=?",
     ).get(context.requestId);
-    assert.deepEqual(event, {
+    assert.deepEqual({ ...event }, {
       stage: "command-running", message: "Running command", progress_percent: 40,
     });
 
@@ -326,16 +326,16 @@ test("expired queued actions and orphaned running attempts are retired safely", 
     const expiredRow = f.database.database.prepare(
       "SELECT status,error_code FROM product_action_requests WHERE request_id=?",
     ).get(expired.requestId);
-    assert.deepEqual(expiredRow, { status: "expired", error_code: "action_expired" });
+    assert.deepEqual({ ...expiredRow }, { status: "expired", error_code: "action_expired" });
     const orphanRow = f.database.database.prepare(
       "SELECT status,error_code,lease_expires_at_ms FROM product_action_requests WHERE request_id=?",
     ).get(orphan.requestId);
-    assert.deepEqual(orphanRow, {
+    assert.deepEqual({ ...orphanRow }, {
       status: "failed", error_code: "execution_outcome_unconfirmed", lease_expires_at_ms: null,
     });
     const audit = f.database.database.prepare(
       "SELECT reason,decision FROM product_action_audit WHERE request_id=? AND phase='result'",
     ).get(orphan.requestId);
-    assert.deepEqual(audit, { reason: "execution_outcome_unconfirmed", decision: "deny" });
+    assert.deepEqual({ ...audit }, { reason: "execution_outcome_unconfirmed", decision: "deny" });
   } finally { f.database.close(); }
 });
