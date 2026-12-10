@@ -35,24 +35,27 @@ Gates de segurança, trust, permissões, proteção da `main`, integridade, oper
 
 ## Contrato de trabalho das IAs (Forge único — F0)
 
-Vale para qualquer agente (GPT/Muse, Claude, Codex) neste repositório. Definido pelo dono no plano "Forge único"; cópia de referência no PC do dono em `C:\Users\ordax\Documents\Forge-Plano\PLANO-FORGE-UNICO.md`. Em conflito com regras mais antigas deste arquivo, a regra mais restritiva vale até o dono decidir.
+Vale para qualquer agente (GPT/Muse, Claude, Codex) neste repositório. Definido pelo dono no plano "Forge único"; fonte versionada em `ordaxsystems/forge:docs/FORGE-UNICO-CONTRATO.md`. Em conflito com regras mais antigas deste arquivo, a regra mais restritiva vale até o dono decidir.
 
 **Antes de começar**
-1. Entrar pelo Forge quando o repositório já for um projeto do Forge (`forge_discover` + handoff). Enquanto não for (até a fase F2), seguir a regra de transição abaixo.
-2. Retomar antes de criar: se já existe Task, PR ou branch para o assunto, continuar nela.
-3. Trabalho grande (mais de uma Task ou mais de um dia) começa por spec: requisitos com critérios de aceite, desenho e tasks.
-4. Reservar antes de mexer: sem Task registrada e assumida, sem efeito.
+
+1. ✓ **Entrar pelo Forge.** Primeira chamada de toda sessão: `forge_discover` e o handoff do Espaço. Nenhuma ação no PC fora do Forge.
+2. **Retomar antes de criar.** Se já existe Task ou Spec para o assunto, continuar nela. Criar uma nova só quando nada existente cobre.
+3. **Trabalho grande começa por Spec.** Mais de uma Task ou mais de um dia de trabalho → Spec com requisitos e critérios de aceite, desenho e tasks. Ajuste pequeno → Task direta.
+4. ✓ **Reservar antes de mexer.** Sem reserva, sem efeito.
 
 **Durante**
-5. Trabalhar só no worktree e na branch da Task. Não criar pastas, clones ou branches avulsas; nunca trocar branch nem fazer reset em checkout de outro agente.
-6. Atualizar a Task a cada mudança de estado: começou, descobriu algo, mudou de plano, bloqueou, terminou.
-7. Um lugar para cada coisa: decisões em Pages/spec do Forge ou no PR; nada de documento solto nem `.md` novo na raiz sem Task que peça.
-8. Não repetir efeito incerto: conferir o recibo ou o estado real antes.
-9. Conversar pela Task: pedidos a outro agente viram Task ou comentário; quem não tem a reserva não mexe no mesmo arquivo.
+
+5. ✓ **Trabalhar só no worktree da Task.** O Forge abre worktree e branch com o nome da Task; a IA não cria pastas nem branches por conta própria e nunca troca branch de outro checkout.
+6. **Atualizar a Task a cada passo que mude o estado:** começou, descobriu algo, mudou de plano, bloqueou, terminou. Quem chegar depois precisa entender sem perguntar.
+7. **Um lugar para cada coisa.** Decisões e conhecimento em Pages ou na Spec do Espaço; nada de documento solto em pasta, nem `.md` novo na raiz do repositório sem Task que peça.
+8. ✓ **Não repetir efeito incerto.** Conferir o recibo antes.
+9. **Conversar pela Task.** Para pedir algo a outro agente, criar ou comentar uma Task. Duas IAs no mesmo arquivo: quem não tem a reserva espera ou pede.
 
 **Antes de sair**
-10. Nada órfão: toda Task termina pronta (com evidência), bloqueada (com motivo e o que falta) ou devolvida (com handoff). Toda branch tem Task; todo PR aponta para a Task.
-11. Pronto é pronto: critério de aceite atendido, testes rodados, PR aberto ou mergeado, worktree limpo.
-12. Limpar o que abriu: worktree removido depois do merge. Apagar qualquer coisa (arquivo, branch, worktree, PR) exige aprovação do dono.
 
-**Regra de transição (até a F2):** repositórios que ainda não estão dentro do Forge usam o fluxo Git normal — um worktree `Documents\GitHub\_wt-<repo>-<frente>` e uma branch por frente, um PR por frente com fase, item e critério de pronto na descrição — e registram o estado em `C:\Users\ordax\Documents\Forge-Plano\ANDAMENTO.md`. Autoridade não muda: READ/WRITE/PROCESS separados, grants, claims, recibos e idempotência continuam valendo.
+10. ✓ **Nada órfão.** Toda Task reservada termina em um destes estados: *pronta* (com evidência), *bloqueada* (com motivo e o que falta) ou *devolvida* (com handoff). Toda branch tem Task; todo PR aponta para a Task.
+11. ✓ **Pronto é pronto.** Critério de aceite atendido, testes rodados, PR aberto ou mergeado, worktree limpo. "Fiz quase tudo" é *bloqueada*, não *pronta*.
+12. ✓ **Limpar o que abriu.** Worktree removido depois do merge; arquivos temporários só na pasta de rascunho do Forge, apagados no fechamento.
+
+**Regra de transição (até a F2):** ver o anexo em `ordaxsystems/forge:docs/FORGE-UNICO-CONTRATO.md` — ele suspende a forma absoluta da regra 1 até a F2 e expira quando o repositório virar projeto do Forge único.
