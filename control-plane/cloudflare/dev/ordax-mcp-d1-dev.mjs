@@ -94,7 +94,7 @@ async function handleForgeRpc(request, env) {
       typeof body.operation !== "string" || !FORGE_OPERATIONS.has(body.operation) ||
       !isObject(body.payload)) return json({ ok:false,error:"forge_http_payload_invalid" },400);
   const payload = body.payload;
-  const principal = { issuer: env.PRODUCT_AUTH_ISSUER, ownerUserId: identity.ownerUserId, clientId: identity.clientId };
+  const principal = { issuer: env.PRODUCT_AUTH_ISSUER, ownerUserId: identity.ownerUserId.toLowerCase(), clientId: identity.clientId };
   const p = env;
   const op = body.operation;
   const keys = {
@@ -110,6 +110,10 @@ async function handleForgeRpc(request, env) {
     native_renew:["instance_id","request_id","attempt_id","lease_id","agent_instance_id","boot_id"],
     native_report:["instance_id","request_id","attempt_id","lease_id","agent_instance_id","boot_id","succeeded","result","error_code"],
   }[op];
+  if (op === "native_report" && (typeof payload.succeeded !== "boolean" ||
+      (payload.error_code !== null && typeof payload.error_code !== "string"))) {
+    return json({ ok:false,error:"forge_http_payload_invalid" },400);
+  }
   if (!exactKeys(payload,keys) || (op==="mcp_resolve"||op==="mcp_instances_list") && Object.keys(payload).length!==0 ||
       (op==="mcp_instance_select" && Object.keys(payload).length!==2) ||
       (op==="mcp_instances_prune" && (Object.keys(payload).length<1 || Object.keys(payload).length>1 ||
