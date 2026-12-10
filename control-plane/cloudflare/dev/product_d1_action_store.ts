@@ -1465,7 +1465,7 @@ export async function ensureProductMcpTargetDiscoveryD1(
     "SELECT d.device_id FROM product_devices d WHERE d.owner_user_id=? AND d.state='active' " +
     "AND NOT " + canonicalDiscoveryGrantSql("d.owner_user_id","d.device_id","?") +
     " LIMIT 1",
-  ).bind(ownerUserId, oauthClientId).first<{ device_id: string }>();
+  ).bind(ownerUserId, oauthClientId, oauthClientId).first<{ device_id: string }>();
   if (verification) {
     const diagnostics = await db.prepare(
       "SELECT gg.grant_group_id,gg.scope_kind,gg.space_id,gg.project_id,gg.valid_until_ms," +
