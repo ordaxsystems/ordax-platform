@@ -123,12 +123,20 @@ jobs:
           }
           assert names == expected, {"actual": sorted(names), "expected": sorted(expected)}
 
-          try:
-              request_json("/v3/device/transport/heartbeat", {})
-          except AssertionError as error:
-              assert "HTTP 401" in str(error), error
-          else:
-              raise AssertionError("unauthenticated Device heartbeat was not rejected")
+          for route in (
+              "/v3/device/transport/heartbeat",
+              "/v3/device/transport/claim",
+              "/v3/device/transport/start",
+              "/v3/device/transport/lease",
+              "/v3/device/transport/progress",
+              "/v3/device/transport/report",
+          ):
+              try:
+                  request_json(route, {})
+              except AssertionError as error:
+                  assert "HTTP 401" in str(error), (route, error)
+              else:
+                  raise AssertionError(f"unauthenticated Device route was not rejected: {route}")
 
           print("ORDAX_MCP_D1_DEV_DEPLOY_SMOKE=PASS")
           PY
