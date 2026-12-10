@@ -78,7 +78,7 @@ The final-definition column is the last chronological migration in the checked-i
 - `dev/project_onboarding_d1_store.ts`: ports RPCs #1 and #2. Project creation rechecks active Space and Owner/admin authority in the same D1 batch as the Project/detail writes. Onboarding read reproduces the Space/Project next-state projection.
 - DEV routes: `POST /v3/owner/projects/onboarding` and `POST /v3/owner/projects`. They use `authenticateProductRequest` + `authorizeProductOwnerIdentity`; the Owner subject is derived only from verified JWT claims. The MCP route still requires signed OAuth `client_id`; no 401 bypass was added.
 - Eligibility remains fail-closed via the existing account-status projection. No identity table/bootstrap was added. No GitHub connection or Product grant is created by Project onboarding.
-- Remaining 46 RPCs are pending; the four Workspace Resource functions remain in scope and unported.
+- Remaining 43 RPCs are pending; the four Workspace Resource functions remain in scope and unported.
 
 
 ## Project↔Device binding slice (DEV only)
