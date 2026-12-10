@@ -215,13 +215,14 @@ export async function applyGithubAuthorityRevocationD1(env:GithubD1Env,input:{
       : "repository_id IN ("+ids.map(()=>"?").join(",")+") AND installation_id=?";
   const matchValues=input.event==="github_app_authorization"?[String(user)]:
     input.event==="installation"?[installation]:[...ids,installation];
-  const deliveryGuard="EXISTS(SELECT 1 FROM product_github_webhook_deliveries d WHERE d.delivery_id=? AND d.processed_at_ms IS NULL AND d.payload_sha256=?)";
+  const deliveryGuard="EXISTS(SELECT 1 FROM product_github_webhook_deliveries d WHERE d.delivery_id=? AND d.processed_at_ms IS NULL AND d.payload_sha256=? AND d.event=? AND d.action=? AND d.installation_id IS ? AND d.github_user_id IS ? AND d.repository_ids_json=?)";
+  const deliveryGuardValues=[input.deliveryId,input.payloadSha256,input.event,input.action,installation,user,idsJson];
   const connectionMatches="provider='github' AND state='active' AND "+predicate;
   const projects="project_id IN (SELECT project_id FROM product_project_connections WHERE provider='github' AND json_extract(metadata_json,'$.github_authority_revocation.delivery_id')=?)";
   const markerWrites:GithubD1Statement[]=[];
   const marker=(scope:string,installationId:number|null,repositoryId:number|null,githubUserId:number|null,event:string,action:string)=>{
     markerWrites.push(env.DB.prepare("DELETE FROM product_github_authority_revocations WHERE "+(scope==="user"?"scope_kind='user' AND github_user_id=?":scope==="installation"?"scope_kind='installation' AND installation_id=?":"scope_kind='repository' AND installation_id=? AND repository_id=?")+" AND "+deliveryGuard)
-      .bind(...(scope==="user"?[githubUserId]:scope==="installation"?[installationId]:[installationId,repositoryId]),input.deliveryId,input.payloadSha256));
+      .bind(...(scope==="user"?[githubUserId]:scope==="installation"?[installationId]:[installationId,repositoryId]),...deliveryGuardValues));
     markerWrites.push(env.DB.prepare("INSERT INTO product_github_authority_revocations(marker_id,scope_kind,installation_id,repository_id,github_user_id,delivery_id,event,action,payload_sha256,revoked_at_ms) SELECT ?,?,?,?,?,?,?,?,?,? WHERE "+deliveryGuard)
       .bind(crypto.randomUUID(),scope,installationId,repositoryId,githubUserId,input.deliveryId,event,action,input.payloadSha256,now,input.deliveryId,input.payloadSha256));
   };
@@ -233,7 +234,7 @@ export async function applyGithubAuthorityRevocationD1(env:GithubD1Env,input:{
       .bind(input.deliveryId,input.event,input.action,installation,user,idsJson,input.payloadSha256),
     ...markerWrites,
     env.DB.prepare("UPDATE product_project_connections SET state='revoked',metadata_json=json_set(COALESCE(metadata_json,'{}'),'$.github_authority_revocation',json(?)),updated_at_ms=? WHERE "+connectionMatches+" AND "+deliveryGuard)
-      .bind(JSON.stringify({delivery_id:input.deliveryId,event:input.event,action:input.action,revoked_at:new Date(now).toISOString()}),now,...matchValues,input.deliveryId,input.payloadSha256),
+      .bind(JSON.stringify({delivery_id:input.deliveryId,event:input.event,action:input.action,revoked_at:new Date(now).toISOString()}),now,...matchValues,...deliveryGuardValues),
     env.DB.prepare("UPDATE product_project_device_bindings SET state='revoked',updated_at_ms=?,github_revocation_delivery_id=? WHERE state='active' AND "+projects+" AND "+deliveryGuard)
       .bind(now,input.deliveryId,input.deliveryId,input.deliveryId,input.payloadSha256),
     env.DB.prepare("UPDATE product_remote_grant_groups SET state='revoked',updated_at_ms=?,github_revocation_delivery_id=? WHERE state='active' AND "+projects+" AND "+deliveryGuard)
@@ -249,7 +250,7 @@ export async function applyGithubAuthorityRevocationD1(env:GithubD1Env,input:{
       "intent_count=(SELECT COUNT(*) FROM product_project_device_binding_intents WHERE github_revocation_delivery_id=?)," +
       "action_count=(SELECT COUNT(*) FROM product_action_requests WHERE github_revocation_delivery_id=?)," +
       "processed_at_ms=? WHERE delivery_id=? AND processed_at_ms IS NULL AND " + deliveryGuard)
-      .bind(input.deliveryId,input.deliveryId,input.deliveryId,input.deliveryId,input.deliveryId,now,input.deliveryId,input.deliveryId,input.payloadSha256)
+      .bind(input.deliveryId,input.deliveryId,input.deliveryId,input.deliveryId,input.deliveryId,now,input.deliveryId,...deliveryGuardValues)
   ];
   const results=await env.DB.batch(batch);
   if(changed(results[0])!==1){
