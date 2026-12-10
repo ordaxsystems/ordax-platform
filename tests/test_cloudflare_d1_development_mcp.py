@@ -295,6 +295,7 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         db = sqlite3.connect(":memory:")
         db.execute("PRAGMA foreign_keys=ON")
         db.executescript(MIGRATION.read_text(encoding="utf-8"))
+        db.executescript(OWNER_AUTH_MIGRATION.read_text(encoding="utf-8"))
         db.executescript(OWNER_GRANT_MIGRATION.read_text(encoding="utf-8"))
         db.executescript(PROJECT_MIGRATION.read_text(encoding="utf-8"))
         owner = "123e4567-e89b-12d3-a456-426614174000"
