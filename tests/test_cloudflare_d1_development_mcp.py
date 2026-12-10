@@ -148,7 +148,9 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         self.assertIn("authenticatedHeartbeatError(db, deviceId, tokenSha256", source)
         self.assertIn("D.TOKEN_SHA256=?", source.upper())
         self.assertIn("D.STATE IN ('PENDING_OWNER','ACTIVE')", source.upper())
-        self.assertIn("CAPABILITIES_JSON=CASE WHEN ?=1", source.upper())
+        self.assertIn("UPDATE PRODUCT_DEVICE_PRESENCE SET CAPABILITIES_JSON=?", source.upper())
+        self.assertIn("UPDATE PRODUCT_DEVICE_PRESENCE SET MAX_CONCURRENT_JOBS=?,REMOTE_CAPACITY_REPORTED_AT_MS=?", source.upper())
+        self.assertIn("ELSE LAST_SEEN_AT_MS END", source.upper())
         self.assertIn("/v3/device/transport/heartbeat", source)
         self.assertNotIn("/v3/product/device/presence", source)
 
