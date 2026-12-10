@@ -48,13 +48,19 @@ CREATE TABLE product_owner_github_repository_candidates (
     AND installation_account_login NOT GLOB '*[^A-Za-z0-9-]*'),
   repository_id INTEGER NOT NULL CHECK(repository_id>0),
   repository_full_name TEXT NOT NULL CHECK(length(repository_full_name) BETWEEN 3 AND 200
-    AND repository_full_name NOT GLOB '*[[:space:]]*'),
+    AND instr(repository_full_name,'/')>1
+    AND instr(substr(repository_full_name,instr(repository_full_name,'/')+1),'/')=0
+    AND repository_full_name NOT GLOB '* *'
+    AND instr(repository_full_name,char(9))=0
+    AND instr(repository_full_name,char(10))=0
+    AND instr(repository_full_name,char(13))=0),
   default_branch TEXT,
   expires_at_ms INTEGER NOT NULL,
   created_at_ms INTEGER NOT NULL,
   PRIMARY KEY(challenge_id,repository_id),
   CHECK(default_branch IS NULL OR (length(default_branch) BETWEEN 1 AND 255
-    AND default_branch NOT GLOB '*[' || char(0) || '- ' || char(31) || ']*'))
+    AND instr(default_branch,char(0))=0
+    AND default_branch NOT GLOB '*[' || char(1) || '-' || char(31) || ']*'))
 );
 CREATE INDEX product_owner_github_candidate_challenge_idx
   ON product_owner_github_repository_candidates(challenge_id,repository_full_name);
@@ -113,3 +119,10 @@ CREATE UNIQUE INDEX product_github_revocation_repository_uq
   ON product_github_authority_revocations(installation_id,repository_id) WHERE scope_kind='repository';
 CREATE INDEX product_github_revocation_delivery_idx
   ON product_github_authority_revocations(delivery_id);
+
+-- Keep the signed delivery that caused each cascade so its aggregate receipt
+-- can be finalized atomically and exact replays cannot erase or recount work.
+ALTER TABLE product_project_device_bindings ADD COLUMN github_revocation_delivery_id TEXT;
+ALTER TABLE product_remote_grant_groups ADD COLUMN github_revocation_delivery_id TEXT;
+ALTER TABLE product_project_device_binding_intents ADD COLUMN github_revocation_delivery_id TEXT;
+ALTER TABLE product_action_requests ADD COLUMN github_revocation_delivery_id TEXT;
