@@ -21,6 +21,8 @@ The unauthenticated MCP endpoint exposes aggregate reads only. The `POST /v3/dev
 
 The existing D1 database is currently the development store; its existing test records are not reseeded by this worker or migration. Heartbeats are accepted only for devices in `pending_owner` or `active` state whose `token_sha256` matches the supplied device token.
 
+`0002_product_action_capacity_attestation.sql` adds a separate capacity-attestation timestamp. The Runtime may coalesce identical presence writes for five minutes, while online capacity is refreshed independently and expires after six minutes. Offline heartbeats must not renew either online last-seen time or capacity attestation.
+
 ## Relationship to production
 
 This does **not** replace the current canonical `ordax-mcp` Worker or move `mcp.ordax.com.br`. Production deployment remains untouched until the complete D1 data adapter, device transport, Forge operations, and end-to-end checks are ported. This separation prevents an incomplete D1 adapter from taking down the installed Runtime.
