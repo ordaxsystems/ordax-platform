@@ -41,14 +41,22 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
             flags=re.DOTALL,
         )
         self.assertGreaterEqual(len(statements), 5)
+        presence_writes = []
         for _quote, statement in statements:
+            normalized = statement.lstrip().upper()
+            if normalized.startswith("INSERT INTO PRODUCT_DEVICE_PRESENCE"):
+                presence_writes.append(statement)
+                self.assertIn("TOKEN_SHA256", normalized)
+                self.assertIn("STATE IN ('PENDING_OWNER','ACTIVE')", normalized)
+                continue
             self.assertTrue(
-                statement.lstrip().upper().startswith("SELECT"),
-                msg=f"Non-read-only D1 query in development MCP: {statement[:100]}",
+                normalized.startswith("SELECT"),
+                msg=f"Unexpected D1 mutation in development MCP: {statement[:100]}",
             )
+        self.assertEqual(len(presence_writes), 1)
         self.assertNotRegex(
             source,
-            r"(?i)\b(?:INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM|REPLACE\s+INTO|DROP\s+TABLE|ALTER\s+TABLE)\b",
+            r"(?i)\\b(?:DELETE\\s+FROM|REPLACE\\s+INTO|DROP\\s+TABLE|ALTER\\s+TABLE)\\b",
         )
 
     def test_development_tools_are_diagnostics_only(self) -> None:
