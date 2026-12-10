@@ -1467,39 +1467,7 @@ export async function ensureProductMcpTargetDiscoveryD1(
     " LIMIT 1",
   ).bind(ownerUserId, oauthClientId, oauthClientId).first<{ device_id: string }>();
   if (verification) {
-    const diagnostics = await db.prepare(
-      "SELECT gg.grant_group_id,gg.scope_kind,gg.space_id,gg.project_id,gg.valid_until_ms," +
-      "gg.approved_by_user_id,gg.client_id,gc.capability,gc.access_mode " +
-      "FROM product_remote_grant_groups gg LEFT JOIN product_remote_grant_capabilities gc " +
-      "ON gc.grant_group_id=gg.grant_group_id " +
-      "WHERE gg.owner_user_id=? AND gg.device_id=? AND gg.client_kind='product-mcp' " +
-      "AND gg.client_id=? AND gg.profile_key='mcp-discovery' AND gg.state='active'",
-    ).bind(ownerUserId,verification.device_id,oauthClientId).all<Record<string,unknown>>();
-    const predicate = await db.prepare(
-      "SELECT " + canonicalDiscoveryGrantSql("d.owner_user_id","d.device_id","?") +
-      " AS canonical FROM product_devices d WHERE d.owner_user_id=? AND d.device_id=?",
-    ).bind(oauthClientId,oauthClientId,ownerUserId,verification.device_id)
-      .first<{ canonical: number }>();
-    const counts = await db.prepare(
-      "SELECT " +
-      "(SELECT COUNT(*) FROM product_remote_grant_groups g WHERE g.owner_user_id=d.owner_user_id " +
-      "AND g.device_id=d.device_id AND g.client_kind='product-mcp' AND g.client_id=? " +
-      "AND g.profile_key='mcp-discovery' AND g.state='active') AS active_count," +
-      "(SELECT COUNT(*) FROM product_remote_grant_groups g WHERE g.owner_user_id=d.owner_user_id " +
-      "AND g.device_id=d.device_id AND g.client_kind='product-mcp' AND g.client_id=? " +
-      "AND g.profile_key='mcp-discovery' AND g.state='active' AND g.scope_kind='device' " +
-      "AND g.space_id IS NULL AND g.project_id IS NULL AND g.valid_until_ms IS NULL " +
-      "AND g.approved_by_user_id=d.owner_user_id) AS exact_scope_count " +
-      "FROM product_devices d WHERE d.device_id=?",
-    ).bind(oauthClientId,oauthClientId,verification.device_id)
-      .first<Record<string,number>>();
-    return {
-      ok: false,
-      error: "product_mcp_target_grant_reconciliation_failed",
-      diagnostics: diagnostics.results ?? [],
-      predicate: predicate?.canonical ?? null,
-      counts: counts ?? null,
-    };
+    return { ok: false, error: "product_mcp_target_grant_reconciliation_failed" };
   }
   return {
     ok: true,
