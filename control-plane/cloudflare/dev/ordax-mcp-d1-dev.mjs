@@ -6,6 +6,13 @@ import {
 import { canonicalDesktopSession } from "../src/product_desktop_session.ts";
 import { isCanonicalUuid } from "../src/product_remote_grant_contract.ts";
 import { readBoundedJsonObject } from "../src/request_json.ts";
+import { authenticateProductMcpClientRequest } from "../src/product_auth.ts";
+import {
+  registerForgeInstance, updateForgePresence, resolveForgeMcpInstance,
+  listForgeMcpInstances, selectForgeMcpInstance, pruneForgeMcpInstances,
+  enqueueForgeAction, claimForgeAction, startForgeAction, renewForgeAction,
+  reportForgeAction, getForgeAction,
+} from "./forge_d1_store.ts";
 import {
   handleProductD1DeviceTransport,
   PRODUCT_D1_DEVICE_TRANSPORT_PREFIX,
@@ -67,6 +74,74 @@ async function readD1Status(db) {
     },
     capability_scope: "read-only-development-diagnostics",
   };
+}
+
+
+const PRODUCT_FORGE_RPC_PATH = "/v3/forge/rpc";
+const FORGE_OPERATIONS = new Set([
+  "mcp_resolve","mcp_instances_list","mcp_instance_select","mcp_instances_prune","mcp_enqueue","mcp_get",
+  "native_register","native_presence","native_claim","native_start","native_renew","native_report",
+]);
+function exactKeys(value, keys) {
+  return isObject(value) && Object.keys(value).every(key => keys.includes(key));
+}
+async function handleForgeRpc(request, env) {
+  if (request.method !== "POST") return json({ ok:false,error:"method_not_allowed" },405);
+  const identity = await authenticateProductMcpClientRequest(request, env);
+  if (!identity.ok) return json({ ok:false,error:identity.error },identity.status);
+  const body = await readBoundedJsonObject(request, 256 * 1024);
+  if (!body || !exactKeys(body,["operation","payload"]) ||
+      typeof body.operation !== "string" || !FORGE_OPERATIONS.has(body.operation) ||
+      !isObject(body.payload)) return json({ ok:false,error:"forge_http_payload_invalid" },400);
+  const payload = body.payload;
+  const principal = { issuer: env.PRODUCT_AUTH_ISSUER, ownerUserId: identity.ownerUserId, clientId: identity.clientId };
+  const p = env;
+  const op = body.operation;
+  const keys = {
+    mcp_resolve:[], mcp_instances_list:[],
+    mcp_instance_select:["target_instance_id","expected_instance_id"],
+    mcp_instances_prune:["instance_id","older_than_seconds"],
+    mcp_enqueue:["instance_id","tool_name","access_mode","arguments","idempotency_key","expires_at"],
+    mcp_get:["request_id"],
+    native_register:["instance_id","display_name","app_version","catalog","catalog_digest"],
+    native_presence:["instance_id","online","app_version","catalog","catalog_digest"],
+    native_claim:["instance_id","agent_instance_id","boot_id"],
+    native_start:["instance_id","request_id","attempt_id","lease_id","agent_instance_id","boot_id"],
+    native_renew:["instance_id","request_id","attempt_id","lease_id","agent_instance_id","boot_id"],
+    native_report:["instance_id","request_id","attempt_id","lease_id","agent_instance_id","boot_id","succeeded","result","error_code"],
+  }[op];
+  if (!exactKeys(payload,keys) || (op==="mcp_resolve"||op==="mcp_instances_list") && Object.keys(payload).length!==0 ||
+      (op==="mcp_instance_select" && Object.keys(payload).length!==2) ||
+      (op==="mcp_instances_prune" && (Object.keys(payload).length<1 || Object.keys(payload).length>1 ||
+        !("instance_id" in payload) && !("older_than_seconds" in payload))) ||
+      (op==="mcp_enqueue" && Object.keys(payload).length!==6) ||
+      (op==="mcp_get" && Object.keys(payload).length!==1) ||
+      (op==="native_register" && Object.keys(payload).length!==5) ||
+      (op==="native_presence" && Object.keys(payload).length!==5) ||
+      (op==="native_claim" && Object.keys(payload).length!==3) ||
+      (op==="native_start" && Object.keys(payload).length!==6) ||
+      (op==="native_renew" && Object.keys(payload).length!==6) ||
+      (op==="native_report" && Object.keys(payload).length!==9)) {
+    return json({ ok:false,error:"forge_http_payload_invalid" },400);
+  }
+  try {
+    let result;
+    if(op==="mcp_resolve") result=await resolveForgeMcpInstance(p,principal);
+    else if(op==="mcp_instances_list") result=await listForgeMcpInstances(p,principal);
+    else if(op==="mcp_instance_select") result=await selectForgeMcpInstance(p,principal,{targetInstanceId:payload.target_instance_id,expectedInstanceId:payload.expected_instance_id});
+    else if(op==="mcp_instances_prune") result=await pruneForgeMcpInstances(p,principal,{instanceId:payload.instance_id??null,olderThanSeconds:payload.older_than_seconds??null});
+    else if(op==="mcp_enqueue") result=await enqueueForgeAction(p,principal,{instanceId:payload.instance_id,toolName:payload.tool_name,accessMode:payload.access_mode,arguments:payload.arguments,idempotencyKey:payload.idempotency_key,expiresAt:payload.expires_at});
+    else if(op==="mcp_get") result=await getForgeAction(p,principal,{requestId:payload.request_id});
+    else if(op==="native_register") result=await registerForgeInstance(p,principal,{instanceId:payload.instance_id,displayName:payload.display_name,appVersion:payload.app_version,catalog:payload.catalog,catalogDigest:payload.catalog_digest});
+    else if(op==="native_presence") result=await updateForgePresence(p,principal,{instanceId:payload.instance_id,online:payload.online,appVersion:payload.app_version,catalog:payload.catalog,catalogDigest:payload.catalog_digest});
+    else if(op==="native_claim") result=await claimForgeAction(p,principal,{instanceId:payload.instance_id,agentInstanceId:payload.agent_instance_id,bootId:payload.boot_id});
+    else if(op==="native_start") result={ok:await startForgeAction(p,principal,{instanceId:payload.instance_id,requestId:payload.request_id,attemptId:payload.attempt_id,leaseId:payload.lease_id,agentInstanceId:payload.agent_instance_id,bootId:payload.boot_id})};
+    else if(op==="native_renew") { const until=await renewForgeAction(p,principal,{instanceId:payload.instance_id,requestId:payload.request_id,attemptId:payload.attempt_id,leaseId:payload.lease_id,agentInstanceId:payload.agent_instance_id,bootId:payload.boot_id}); result={ok:until!==null,lease_expires_at:until}; }
+    else result=await reportForgeAction(p,principal,{instanceId:payload.instance_id,requestId:payload.request_id,attemptId:payload.attempt_id,leaseId:payload.lease_id,agentInstanceId:payload.agent_instance_id,bootId:payload.boot_id,succeeded:payload.succeeded,result:payload.result??null,errorCode:payload.error_code??null});
+    return json(result);
+  } catch {
+    return json({ ok:false,error:"forge_d1_unavailable" },503);
+  }
 }
 
 const PRODUCT_DEVICE_HEARTBEAT_PATH = "/v3/device/transport/heartbeat";
@@ -329,6 +404,8 @@ export default {
         );
       }
     }
+
+    if (url.pathname === PRODUCT_FORGE_RPC_PATH) return handleForgeRpc(request, env);
 
     if (url.pathname === PRODUCT_DEVICE_HEARTBEAT_PATH) {
       return handleDeviceHeartbeat(request, env.DB);
