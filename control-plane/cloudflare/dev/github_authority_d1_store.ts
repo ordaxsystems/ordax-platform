@@ -238,11 +238,11 @@ export async function applyGithubAuthorityRevocationD1(env:GithubD1Env,input:{
     env.DB.prepare("UPDATE product_project_device_bindings SET state='revoked',updated_at_ms=?,github_revocation_delivery_id=? WHERE state='active' AND "+projects+" AND "+deliveryGuard)
       .bind(now,input.deliveryId,input.deliveryId,...deliveryGuardValues),
     env.DB.prepare("UPDATE product_remote_grant_groups SET state='revoked',updated_at_ms=?,github_revocation_delivery_id=? WHERE state='active' AND "+projects+" AND "+deliveryGuard)
-      .bind(now,input.deliveryId,input.deliveryId,input.deliveryId,input.payloadSha256),
+      .bind(now,input.deliveryId,input.deliveryId,...deliveryGuardValues),
     env.DB.prepare("UPDATE product_project_device_binding_intents SET consumed_at_ms=?,github_revocation_delivery_id=? WHERE consumed_at_ms IS NULL AND "+projects+" AND "+deliveryGuard)
-      .bind(now,input.deliveryId,input.deliveryId,input.deliveryId,input.payloadSha256),
+      .bind(now,input.deliveryId,input.deliveryId,...deliveryGuardValues),
     env.DB.prepare("UPDATE product_action_requests SET status='cancelled',lease_expires_at_ms=NULL,finished_at_ms=?,error_code='github_authority_revoked',github_revocation_delivery_id=? WHERE status IN ('queued','leased','running') AND "+projects+" AND "+deliveryGuard)
-      .bind(now,input.deliveryId,input.deliveryId,input.deliveryId,input.payloadSha256),
+      .bind(now,input.deliveryId,input.deliveryId,...deliveryGuardValues),
     env.DB.prepare("UPDATE product_github_webhook_deliveries SET " +
       "connection_count=(SELECT COUNT(*) FROM product_project_connections WHERE provider='github' AND json_extract(metadata_json,'$.github_authority_revocation.delivery_id')=?)," +
       "binding_count=(SELECT COUNT(*) FROM product_project_device_bindings WHERE github_revocation_delivery_id=?)," +
