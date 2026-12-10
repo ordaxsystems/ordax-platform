@@ -14,6 +14,8 @@ import {
   reportProductActionD1,
   replaceOwnerMcpGrantGroupD1,
   revokeOwnerMcpGrantGroupD1,
+  replaceRemoteGrantGroupD1,
+  revokeRemoteGrantGroupD1,
   listOwnerMcpDevicesD1,
   listOwnerMcpRemoteAuthorityD1,
   enqueueProductActionD1,
@@ -1112,4 +1114,87 @@ test("Owner D1 grant administration reuses canonical JWT boundary and routes eve
       f.database.close();
     }
   });
+});
+
+test("generic D1 grant-group RPCs preserve nullable client identity and replace/revoke atomically", async () => {
+  const f = fixture();
+  try {
+    const input = {
+      ownerUserId: f.ownerId, spaceId: null, projectId: null, deviceId: f.deviceId,
+      clientKind: "ordax-web", clientId: null, profileKey: "web.default",
+      capabilities: [
+        { capability: "computer.windows", accessMode: "read" },
+        { capability: "computer.screenshot", accessMode: "read" },
+      ],
+      validUntilMs: null,
+    };
+    const first = await replaceRemoteGrantGroupD1(f.database, input);
+    assert.equal(first.ok, true);
+    assert.equal(first.capability_count, 2);
+    assert.equal(first.scope_kind, "device");
+    const stored = f.database.database.prepare(
+      "SELECT client_id,state FROM product_remote_grant_groups WHERE grant_group_id=?",
+    ).get(first.grant_group_id);
+    assert.equal(stored.client_id, "__ordax_null_client_id__");
+    assert.equal(stored.state, "active");
+
+    const second = await replaceRemoteGrantGroupD1(f.database, {
+      ...input, capabilities: [{ capability: "computer.windows", accessMode: "write" }],
+    });
+    assert.equal(second.ok, true);
+    assert.equal(f.database.database.prepare(
+      "SELECT state FROM product_remote_grant_groups WHERE grant_group_id=?",
+    ).get(first.grant_group_id).state, "revoked");
+    assert.equal(f.database.database.prepare(
+      "SELECT COUNT(*) AS count FROM product_remote_grant_capabilities WHERE grant_group_id=?",
+    ).get(second.grant_group_id).count, 1);
+
+    const revoked = await revokeRemoteGrantGroupD1(f.database, f.ownerId, second.grant_group_id);
+    assert.deepEqual(revoked, {
+      ok: true, grant_group_id: second.grant_group_id, revoked_capabilities: 1,
+    });
+    assert.equal(f.database.database.prepare(
+      "SELECT state FROM product_remote_grant_groups WHERE grant_group_id=?",
+    ).get(second.grant_group_id).state, "revoked");
+    assert.deepEqual(
+      await revokeRemoteGrantGroupD1(f.database, f.ownerId, second.grant_group_id),
+      { ok: false, error: "remote_grant_group_not_found" },
+    );
+  } finally { f.database.close(); }
+});
+
+test("generic D1 grant-group replacement rejects malformed identity, duplicate capability and ineligible Owner", async () => {
+  const f = fixture();
+  try {
+    const input = {
+      ownerUserId: f.ownerId, spaceId: null, projectId: null, deviceId: f.deviceId,
+      clientKind: "ordax-mobile", clientId: null, profileKey: "mobile.default",
+      capabilities: [{ capability: "computer.windows", accessMode: "read" }],
+      validUntilMs: null,
+    };
+    assert.deepEqual(
+      await replaceRemoteGrantGroupD1(f.database, { ...input, clientKind: "legacy" }),
+      { ok: false, error: "remote_grant_invalid" },
+    );
+    assert.deepEqual(
+      await replaceRemoteGrantGroupD1(f.database, { ...input, clientId: "short" }),
+      { ok: false, error: "remote_grant_invalid" },
+    );
+    assert.deepEqual(
+      await replaceRemoteGrantGroupD1(f.database, {
+        ...input, capabilities: [
+          { capability: "computer.windows", accessMode: "read" },
+          { capability: "computer.windows", accessMode: "write" },
+        ],
+      }),
+      { ok: false, error: "remote_grant_invalid" },
+    );
+    f.database.database.prepare(
+      "UPDATE product_owner_auth_eligibility SET confirmed_at_ms=NULL WHERE owner_user_id=?",
+    ).run(f.ownerId);
+    assert.deepEqual(
+      await replaceRemoteGrantGroupD1(f.database, input),
+      { ok: false, error: "product_owner_auth_ineligible" },
+    );
+  } finally { f.database.close(); }
 });

@@ -36,8 +36,8 @@ The final-definition column is the last chronological migration in the checked-i
 | 24 | `ordax_authenticated_report_product_action_v1` | `20261121070000_product_authenticated_report_v1.sql` | **Ported in this slice** |
 | 25 | `ordax_get_product_action_v1` | `20261122060457_product_action_space_status_projection_v1.sql` | **Ported in this slice** |
 | 26 | `ordax_list_product_mcp_recent_actions_v1` | `20261120084000_product_mcp_recent_actions_v1.sql` | **Ported in this slice** |
-| 27 | `ordax_replace_remote_grant_group_v1` | `20261007212500_product_owner_auth_eligibility_v1.sql` | Pending |
-| 28 | `ordax_revoke_remote_grant_group_v1` | `20261007185000_product_grant_groups_v2.sql` | Pending |
+| 27 | `ordax_replace_remote_grant_group_v1` | `20261007212500_product_owner_auth_eligibility_v1.sql` | **Ported in this slice** |
+| 28 | `ordax_revoke_remote_grant_group_v1` | `20261007185000_product_grant_groups_v2.sql` | **Ported in this slice** |
 | 29 | `ordax_owner_mcp_devices_v1` | `20261104040000_owner_product_device_retirement_v1.sql` | **Ported in this slice** |
 | 30 | `ordax_owner_mcp_remote_authority_v1` | `20261016063000_owner_mcp_grant_authority_v1.sql` | **Ported in this slice** |
 | 31 | `ordax_revoke_owner_product_device_v1` | `20261130195000_owner_mcp_device_revoke_v2.sql` | **Ported in this slice** |
@@ -80,7 +80,8 @@ The final-definition column is the last chronological migration in the checked-i
 - Eligibility remains fail-closed via the existing account-status projection. No identity table/bootstrap was added. No GitHub connection or Product grant is created by Project onboarding.
 - Workspace Resource authority (#12–15) is ported through migration `0011_project_workspace_resource_authority.sql` and the DEV-only D1 store/routes; the proposal source is not an applied PostgreSQL migration.
 - Owner grant/device administration (#29–33) is ported through the canonical Owner handler with D1 persistence in `dev/owner_grant_admin_d1_routes.ts`; the signed Owner JWT boundary, strict request schema and registered grant profiles are reused without duplicating authorization.
-- Remaining 17 RPCs are pending: generic grant-group operations (#27-28), central sessions, heartbeat, usage, target discovery and device enrollment/identity.
+- Generic grant-group RPCs (#27–28) are implemented by `replaceRemoteGrantGroupD1` and `revokeRemoteGrantGroupD1` in `dev/product_d1_action_store.ts`. Replacement rechecks Owner eligibility and Device/Space/Project authority, enforces the Project capability ceiling, atomically revokes the prior matching profile and inserts the new capability set. The baseline D1 `client_id NOT NULL` constraint is preserved with an internal reserved sentinel for the canonical nullable identity; accepted client IDs cannot collide with it. No new public route is mounted because the canonical PostgreSQL RPCs were storage boundaries, not public endpoints.
+- Remaining 15 RPCs are pending: central sessions, heartbeat, usage, target discovery and device enrollment/identity.
 
 
 ## Project↔Device binding slice (DEV only)

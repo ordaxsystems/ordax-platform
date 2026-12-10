@@ -1664,3 +1664,181 @@ export async function listCanonicalProductTargetsD1(
   }
   return { ok: true, targets };
 }
+
+/**
+ * The canonical RPC permits a NULL client_id. The DEV D1 baseline predates
+ * that contract and stores client_id as NOT NULL, so use one reserved internal
+ * sentinel. It cannot collide with accepted client IDs (which must start with
+ * an alphanumeric character) and is never exposed as a public client ID.
+ */
+const NULL_REMOTE_CLIENT_ID = "__ordax_null_client_id__";
+const REMOTE_CLIENT_KINDS = new Set(["ordax-web", "ordax-mobile", "product-mcp"]);
+
+export type ProductD1RemoteGrantGroupInput = Readonly<{
+  ownerUserId: string;
+  spaceId: string | null;
+  projectId: string | null;
+  deviceId: string;
+  clientKind: "ordax-web" | "ordax-mobile" | "product-mcp";
+  clientId: string | null;
+  profileKey: string;
+  capabilities: readonly Readonly<{ capability: string; accessMode: "read" | "write" }>[];
+  validUntilMs: number | null;
+}>;
+
+export type ProductD1RemoteGrantGroupResult =
+  | { ok: true; grant_group_id: string; capability_count: number; scope_kind: "device" | "project" }
+  | { ok: false; error: string };
+
+function validRemoteGrantGroupInput(input: ProductD1RemoteGrantGroupInput, now: number): boolean {
+  if (!isUuid(input.ownerUserId) || !isUuid(input.deviceId)
+      || !REMOTE_CLIENT_KINDS.has(input.clientKind)
+      || (input.clientId !== null && (typeof input.clientId !== "string"
+        || input.clientId.length < 8 || input.clientId.length > 160
+        || !/^[A-Za-z0-9][A-Za-z0-9._:-]+$/.test(input.clientId)))
+      || (input.spaceId !== null && !isUuid(input.spaceId))
+      || (input.projectId !== null && !isUuid(input.projectId))
+      || ((input.projectId === null) !== (input.spaceId === null))
+      || typeof input.profileKey !== "string"
+      || input.profileKey.length < 2 || input.profileKey.length > 80
+      || !/^[a-z][a-z0-9._-]+$/.test(input.profileKey)
+      || !Array.isArray(input.capabilities)
+      || input.capabilities.length < 1 || input.capabilities.length > 128
+      || (input.validUntilMs !== null && (!Number.isSafeInteger(input.validUntilMs)
+        || input.validUntilMs <= now))) return false;
+  const seen = new Set<string>();
+  for (const item of input.capabilities) {
+    if (!item || typeof item.capability !== "string"
+        || item.capability.length < 2 || item.capability.length > 120
+        || !/^[a-z][a-z0-9._-]+$/.test(item.capability)
+        || (item.accessMode !== "read" && item.accessMode !== "write")
+        || seen.has(item.capability)) return false;
+    seen.add(item.capability);
+  }
+  return true;
+}
+
+/** Generic equivalent of ordax_replace_remote_grant_group_v1 (#27).
+ * Owner eligibility, scope checks, replacement and capability writes fail
+ * closed; D1 batch commits the new group and revokes its prior sibling atomically.
+ */
+export async function replaceRemoteGrantGroupD1(
+  db: ProductD1Database,
+  input: ProductD1RemoteGrantGroupInput,
+): Promise<ProductD1RemoteGrantGroupResult> {
+  const now = Date.now();
+  if (!validRemoteGrantGroupInput(input, now)) return { ok: false, error: "remote_grant_invalid" };
+  if (!(await ownerEligible(db, input.ownerUserId, now))) {
+    return { ok: false, error: "product_owner_auth_ineligible" };
+  }
+  const scopeInput: ProductD1OwnerGrantInput = {
+    ownerUserId: input.ownerUserId, spaceId: input.spaceId, projectId: input.projectId,
+    deviceId: input.deviceId, clientId: NULL_REMOTE_CLIENT_ID, profileKey: input.profileKey,
+    capabilities: input.capabilities, validUntilMs: input.validUntilMs,
+  };
+  const scopeError = await validateOwnerGrantScope(db, scopeInput);
+  if (scopeError) return { ok: false, error: scopeError };
+
+  const groupId = crypto.randomUUID();
+  const scopeKind = input.projectId === null ? "device" : "project";
+  const storedClientId = input.clientId ?? NULL_REMOTE_CLIENT_ID;
+  const scopeClause = scopeKind === "device"
+    ? "AND ?='device' AND ? IS NULL AND ? IS NULL " +
+      "AND EXISTS (SELECT 1 FROM product_devices d WHERE d.device_id=? " +
+      "AND d.owner_user_id=? AND d.state='active')"
+    : "AND ?='project' " +
+      "AND EXISTS (SELECT 1 FROM product_devices d WHERE d.device_id=? AND d.state='active') " +
+      "AND EXISTS (SELECT 1 FROM product_spaces s WHERE s.space_id=? AND s.state='active' " +
+      "AND (s.owner_user_id=? OR EXISTS (SELECT 1 FROM product_space_members member " +
+      "WHERE member.space_id=s.space_id AND member.user_id=? AND member.state='active' " +
+      "AND member.role IN ('owner','admin')))) " +
+      "AND EXISTS (SELECT 1 FROM product_projects p WHERE p.project_id=? AND p.space_id=? AND p.state='active') " +
+      "AND EXISTS (SELECT 1 FROM product_space_devices sd WHERE sd.space_id=? AND sd.device_id=? " +
+      "AND sd.state='active' AND sd.access_mode='execute') " +
+      "AND EXISTS (SELECT 1 FROM product_project_device_bindings b WHERE b.project_id=? " +
+      "AND b.device_id=? AND b.state='active' AND NOT EXISTS (SELECT 1 FROM json_each(?) requested " +
+      "WHERE NOT EXISTS (SELECT 1 FROM json_each(b.allowed_capabilities) allowed " +
+      "WHERE allowed.value=requested.value)))";
+  const insertGroupSql =
+    "INSERT INTO product_remote_grant_groups(" +
+    "grant_group_id,owner_user_id,space_id,project_id,device_id,client_kind,client_id," +
+    "scope_kind,profile_key,state,approved_by_user_id,valid_until_ms,created_at_ms,updated_at_ms) " +
+    "SELECT ?,?,?,?,?,?,?,?,?, 'active',?,?,?,? " +
+    "WHERE " + ownerEligibilitySql("?", now) + " " + scopeClause;
+  const baseValues: unknown[] = [
+    groupId, input.ownerUserId, input.spaceId, input.projectId, input.deviceId,
+    input.clientKind, storedClientId, scopeKind, input.profileKey,
+    input.ownerUserId, input.validUntilMs, now, now, input.ownerUserId,
+  ];
+  const scopeValues: unknown[] = scopeKind === "device"
+    ? [scopeKind, input.spaceId, input.projectId, input.deviceId, input.ownerUserId]
+    : [
+      scopeKind, input.deviceId, input.spaceId, input.ownerUserId, input.ownerUserId,
+      input.projectId, input.spaceId, input.spaceId, input.deviceId,
+      input.projectId, input.deviceId,
+      JSON.stringify(input.capabilities.map(item => item.capability)),
+    ];
+  const revokePreviousSql =
+    "UPDATE product_remote_grant_groups SET state='revoked',updated_at_ms=? " +
+    "WHERE owner_user_id=? AND device_id=? AND client_kind=? AND client_id=? " +
+    "AND profile_key=? AND space_id IS ? AND project_id IS ? AND state='active' " +
+    "AND grant_group_id<>? AND EXISTS (SELECT 1 FROM product_remote_grant_groups created " +
+    "WHERE created.grant_group_id=? AND created.owner_user_id=? AND created.state='active')";
+  const statements = [
+    db.prepare(insertGroupSql).bind(...baseValues, ...scopeValues),
+    db.prepare(revokePreviousSql).bind(
+      now, input.ownerUserId, input.deviceId, input.clientKind, storedClientId,
+      input.profileKey, input.spaceId, input.projectId, groupId, groupId, input.ownerUserId,
+    ),
+    ...input.capabilities.map(item => db.prepare(
+      "INSERT INTO product_remote_grant_capabilities(grant_id,grant_group_id,capability,access_mode) " +
+      "SELECT ?,grant_group_id,?,? FROM product_remote_grant_groups " +
+      "WHERE grant_group_id=? AND owner_user_id=? AND state='active'",
+    ).bind(crypto.randomUUID(), item.capability, item.accessMode, groupId, input.ownerUserId)),
+  ];
+  const results = await db.batch(statements);
+  if (Number(results[0]?.meta?.changes ?? 0) !== 1) {
+    if (!(await ownerEligible(db, input.ownerUserId))) {
+      return { ok: false, error: "product_owner_auth_ineligible" };
+    }
+    const latestScopeError = await validateOwnerGrantScope(db, scopeInput);
+    return { ok: false, error: latestScopeError ?? "remote_grant_invalid" };
+  }
+  if (results.slice(2).some(result => Number(result?.meta?.changes ?? 0) !== 1)) {
+    throw new Error("product_d1_remote_grant_capability_batch_incomplete");
+  }
+  return {
+    ok: true, grant_group_id: groupId, capability_count: input.capabilities.length, scope_kind: scopeKind,
+  };
+}
+
+/** Generic equivalent of ordax_revoke_remote_grant_group_v1 (#28).
+ * No client-kind narrowing: the canonical RPC revokes the exact Owner/group
+ * pair, including groups created for web, mobile, or Product MCP clients.
+ */
+export async function revokeRemoteGrantGroupD1(
+  db: ProductD1Database,
+  ownerUserId: string,
+  grantGroupId: string,
+): Promise<Record<string, unknown>> {
+  if (!isUuid(ownerUserId) || !isUuid(grantGroupId)) {
+    return { ok: false, error: "remote_grant_revoke_invalid" };
+  }
+  const now = Date.now();
+  const results = await db.batch([
+    db.prepare(
+      "SELECT COUNT(*) AS count FROM product_remote_grant_capabilities gc " +
+      "JOIN product_remote_grant_groups gg ON gg.grant_group_id=gc.grant_group_id " +
+      "WHERE gg.owner_user_id=? AND gg.grant_group_id=? AND gg.state='active'",
+    ).bind(ownerUserId, grantGroupId),
+    db.prepare(
+      "UPDATE product_remote_grant_groups SET state='revoked',updated_at_ms=? " +
+      "WHERE owner_user_id=? AND grant_group_id=? AND state='active'",
+    ).bind(now, ownerUserId, grantGroupId),
+  ]);
+  if (Number(results[1]?.meta?.changes ?? 0) !== 1) {
+    return { ok: false, error: "remote_grant_group_not_found" };
+  }
+  const count = resultRows(results[0] as D1Result<{ count: number }>)[0]?.count ?? 0;
+  return { ok: true, grant_group_id: grantGroupId, revoked_capabilities: Number(count) };
+}
