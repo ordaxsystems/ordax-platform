@@ -32,7 +32,7 @@ const RUNTIMES = new Set(["ordax-os", "desktop-agent", "mobile-client", "other"]
 const TERMINAL = new Set(["succeeded", "failed", "cancelled"]);
 const SIX_MINUTES = 360000;
 
-function isUuid(value: unknown): value is string { return typeof value === "string" && UUID.test(value); }
+export function isUuid(value: unknown): value is string { return typeof value === "string" && UUID.test(value); }
 function isDigest(value: unknown): value is string { return typeof value === "string" && HEX64.test(value); }
 function validContext(c: ProductD1ExecutionContext): boolean {
   return isUuid(c.requestId) && isUuid(c.effectId) && isUuid(c.attemptId) && isUuid(c.leaseId)
@@ -47,11 +47,11 @@ function validProvenance(p: ProductD1RuntimeProvenance): boolean {
     && p.agentVersion.length > 0 && p.agentVersion.length <= 80
     && p.agentVersion === p.agentVersion.trim() && !/[\x00-\x1f\x7f]/u.test(p.agentVersion);
 }
-function resultRows<T>(value: D1Result<T> | undefined): T[] {
+export function resultRows<T>(value: D1Result<T> | undefined): T[] {
   return Array.isArray(value?.results) ? value.results : [];
 }
 
-async function sha256Hex(value: string): Promise<string> {
+export async function sha256Hex(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -389,7 +389,7 @@ function ownerEligibilitySql(ownerExpression: string, now: number): string {
     "AND eligibility.account_exists=1)";
 }
 
-async function ownerEligible(db: ProductD1Database, ownerUserId: string, now = Date.now()): Promise<boolean> {
+export async function ownerEligible(db: ProductD1Database, ownerUserId: string, now = Date.now()): Promise<boolean> {
   if (!isUuid(ownerUserId)) return false;
   const row = await db.prepare(
     "SELECT 1 AS accepted WHERE " + ownerEligibilitySql("?", now),
