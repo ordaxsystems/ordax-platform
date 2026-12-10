@@ -555,7 +555,7 @@ export async function replaceOwnerMcpGrantGroupD1(
     groupId, input.ownerUserId, input.spaceId, input.projectId, input.deviceId,
     input.clientId, scopeKind, input.profileKey, input.ownerUserId,
     input.validUntilMs, now, now,
-    input.ownerUserId, now,
+    input.ownerUserId,
     input.ownerUserId, input.clientId,
   ];
   const scopeValues: unknown[] = scopeKind === "device"
@@ -584,7 +584,7 @@ export async function replaceOwnerMcpGrantGroupD1(
       "INSERT INTO product_remote_grant_capabilities(grant_id,grant_group_id,capability,access_mode) " +
       "SELECT ?,grant_group_id,?,? FROM product_remote_grant_groups " +
       "WHERE grant_group_id=? AND owner_user_id=? AND state='active'",
-    ).bind(crypto.randomUUID(), groupId && item.capability, item.accessMode, groupId, input.ownerUserId)),
+    ).bind(crypto.randomUUID(), item.capability, item.accessMode, groupId, input.ownerUserId)),
   ];
 
   const results = await db.batch(statements);
@@ -630,7 +630,7 @@ export async function revokeOwnerMcpGrantGroupD1(
     db.prepare(
       "UPDATE product_remote_grant_groups SET state='revoked',updated_at_ms=? " +
       "WHERE owner_user_id=? AND client_kind='product-mcp' AND client_id=? " +
-      "AND grant_group_id=? AND state='active' AND " + ownerEligibilitySql("owner_user_id", now),
+      "AND grant_group_id=? AND state='active' AND " + ownerEligibilitySql("product_remote_grant_groups.owner_user_id", now),
     ).bind(now, ownerUserId, clientId, grantGroupId),
   ]);
   if (Number(results[1]?.meta?.changes ?? 0) !== 1) {
@@ -656,13 +656,6 @@ export async function listOwnerMcpDevicesD1(
   if (Number(count?.count ?? 0) > 200) {
     return { ok: false, error: "owner_devices_limit_exceeded" };
   }
-  const records = await db.prepare(
-    "SELECT d.device_id,d.display_name,d.device_kind,d.channel,d.state," +
-    "CASE WHEN p.online=1 AND p.last_seen_at_ms<=? AND p.last_seen_at_ms>? THEN 1 ELSE 0 END AS online," +
-    "p.last_seen_at_ms,p.agent_version,p.capability_digest " +
-    "FROM product_devices d LEFT JOIN product_device_presence p ON p.device_id=d.device_id " +
-    "WHERE d.owner_user_id=? ORDER BY d.display_name,d.device_id",
-  ).bind(now, now - SIX_MINUTES, ownerUserId).first<{ device_id: string }>();
   const result = await db.prepare(
     "SELECT d.device_id,d.display_name,d.device_kind,d.channel,d.state," +
     "CASE WHEN p.online=1 AND p.last_seen_at_ms<=? AND p.last_seen_at_ms>? THEN 1 ELSE 0 END AS online," +
