@@ -36,7 +36,7 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
     def test_d1_reads_and_token_bound_heartbeat_write(self) -> None:
         source = WORKER.read_text(encoding="utf-8")
         statements = re.findall(
-            r"\\.prepare\\(\\s*(['\\"])(.*?)\\1",
+            r"\.prepare\(\s*(['\"])(.*?)\1",
             source,
             flags=re.DOTALL,
         )
@@ -55,7 +55,7 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         self.assertEqual(source.count("INSERT INTO product_device_presence"), 1)
         self.assertNotRegex(
             source,
-            r"(?i)\\b(?:DELETE\\s+FROM|REPLACE\\s+INTO|DROP\\s+TABLE|ALTER\\s+TABLE)\\b",
+            r"(?i)\b(?:DELETE\s+FROM|REPLACE\s+INTO|DROP\s+TABLE|ALTER\s+TABLE)\b",
         )
 
     def test_development_tools_do_not_dispatch_device_actions(self) -> None:
