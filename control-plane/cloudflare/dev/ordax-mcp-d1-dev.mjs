@@ -436,9 +436,7 @@ export default {
       }
     }
 
-    if (url.pathname === OWNER_PROJECTS_PATH) return handleOwnerProjectRequest(request, env, false);
-    if (url.pathname === OWNER_PROJECT_ONBOARDING_PATH) return handleOwnerProjectRequest(request, env, true);
-    if (url.pathname === PRODUCT_FORGE_RPC_PATH) return handleForgeRpc(request, env);
+    if (url.pathname === OWNER_PROJECTS_PATH) return handleOwnerProjectRequest(request, env, false);\n    if (url.pathname === OWNER_PROJECT_ONBOARDING_PATH) return handleOwnerProjectRequest(request, env, true);\n    if (url.pathname === PRODUCT_FORGE_RPC_PATH) return handleForgeRpc(request, env);
 
     if (url.pathname === PRODUCT_DEVICE_HEARTBEAT_PATH) {
       return handleDeviceHeartbeat(request, env.DB);

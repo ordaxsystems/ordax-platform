@@ -57,3 +57,10 @@ The authenticated JSON dispatcher is `POST /v3/forge/rpc`; identity is taken onl
 `0007_project_onboarding.sql` adds the D1 Project detail and GitHub-connection projections used by the first Store slice. `dev/project_onboarding_d1_store.ts` ports the exact Owner onboarding-state read and Project creation behavior from `ordax_owner_project_onboarding_state_v1` and `ordax_create_project_v1`.
 
 The DEV-only `POST /v3/owner/projects/onboarding` and `POST /v3/owner/projects` routes verify the Supabase Auth JWT (signature, issuer, audience, expiry and role) and derive the Owner subject from that verified identity. Request bodies cannot select an Owner. The existing eligibility projection is still required fail-closed (non-anonymous, confirmed, not deleted/banned, account exists); it is not an identity provider and is not removed in this slice. Project creation repeats the active-Space and Owner/admin predicate in the same D1 batch as the Project/detail writes. No GitHub connection or Product grant is created by Project onboarding.
+
+
+## 48-RPC Store migration inventory
+
+The canonical inventory is the 48 entries in `product_postgres_store.ts`'s `RPC_SPECS`. The matrix in `product_store_d1_port_map.md` records the last chronological migration definition found for each RPC, separates the four proposal-only Workspace Resource functions, and groups the shared schema/authority dependencies. This is a source-to-D1 port map, not a claim that all 48 operations are already implemented in D1.
+
+The first published Store slice is deliberately limited to `ordax_owner_project_onboarding_state_v1` and `ordax_create_project_v1`. It adds the corresponding DEV-only D1 projection and authenticated Owner routes. The other 46 RPCs remain pending; in particular, GitHub authorization, device binding, all Workspace Resource operations, grant administration, action lifecycle, heartbeat, usage and target discovery are not declared ported.
