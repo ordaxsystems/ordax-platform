@@ -37,6 +37,6 @@ test("Forge dispatcher derives identity only from the verified bearer", () => {
     "native_register","native_presence","native_claim","native_start","native_renew","native_report",
   ]) assert.ok(worker.includes('"' + op + '"'), op);
   assert.ok(worker.includes("const identity = await authenticateProductMcpClientRequest(request, env)"));
-  assert.ok(worker.includes("ownerUserId: identity.ownerUserId, clientId: identity.clientId"));
+  assert.ok(worker.includes("ownerUserId: identity.ownerUserId.toLowerCase(), clientId: identity.clientId"));
   assert.ok(worker.includes('exactKeys(body,["operation","payload"])'));
 });
