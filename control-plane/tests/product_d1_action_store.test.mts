@@ -12,6 +12,11 @@ import {
   renewProductActionLeaseD1,
   progressProductActionD1,
   reportProductActionD1,
+  replaceOwnerMcpGrantGroupD1,
+  revokeOwnerMcpGrantGroupD1,
+  listOwnerMcpDevicesD1,
+  listOwnerMcpRemoteAuthorityD1,
+  enqueueProductActionD1,
 } from "../cloudflare/dev/product_d1_action_store.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -64,7 +69,7 @@ function fixture() {
   const deviceId = randomUUID();
   const grantGroupId = randomUUID();
   const grantId = randomUUID();
-  const clientId = "ordax-client-0001";
+  const clientId = randomUUID();
   const tokenSha256 = "ab".repeat(32);
 
   database.database.prepare(
@@ -310,6 +315,197 @@ test("terminal report verifies exact bytes, supports an exact replay, and reject
     assert.equal(row.result_sha256, input.resultSha256);
     assert.equal(row.execution_runtime_kind, "desktop-agent");
     assert.equal(row.execution_agent_version, "1.31.0");
+  } finally { f.database.close(); }
+});
+
+test("Owner grant replacement is atomic and revokes the prior profile group", async () => {
+  const f = fixture();
+  try {
+    const replacement = await replaceOwnerMcpGrantGroupD1(f.database, {
+      ownerUserId: f.ownerId,
+      spaceId: null,
+      projectId: null,
+      deviceId: f.deviceId,
+      clientId: f.clientId,
+      profileKey: "default",
+      capabilities: [
+        { capability: "computer.terminal", accessMode: "write" },
+        { capability: "computer.files.read", accessMode: "read" },
+      ],
+      validUntilMs: null,
+    });
+    assert.equal(replacement.ok, true);
+    assert.equal(replacement.capability_count, 2);
+    assert.equal(replacement.scope_kind, "device");
+    assert.notEqual(replacement.grant_group_id, f.grantGroupId);
+
+    const groups = f.database.database.prepare(
+      "SELECT grant_group_id,state FROM product_remote_grant_groups " +
+      "WHERE owner_user_id=? AND client_kind='product-mcp' AND client_id=? ORDER BY created_at_ms",
+    ).all(f.ownerId, f.clientId);
+    assert.equal(groups.find(item => item.grant_group_id === f.grantGroupId).state, "revoked");
+    assert.equal(groups.find(item => item.grant_group_id === replacement.grant_group_id).state, "active");
+
+    const capabilities = f.database.database.prepare(
+      "SELECT capability,access_mode FROM product_remote_grant_capabilities WHERE grant_group_id=? ORDER BY capability",
+    ).all(replacement.grant_group_id);
+    assert.deepEqual(capabilities.map(item => ({ ...item })), [
+      { capability: "computer.files.read", access_mode: "read" },
+      { capability: "computer.terminal", access_mode: "write" },
+    ]);
+  } finally { f.database.close(); }
+});
+
+test("Owner Project grants require active admin, executable Space device and project capability ceiling", async () => {
+  const f = fixture();
+  try {
+    const now = Date.now();
+    const spaceId = randomUUID();
+    const projectId = randomUUID();
+    f.database.database.prepare(
+      "INSERT INTO product_spaces(space_id,owner_user_id,name,state,created_at_ms,updated_at_ms) " +
+      "VALUES(?,?,?,'active',?,?)",
+    ).run(spaceId, f.ownerId, "Work", now, now);
+    f.database.database.prepare(
+      "INSERT INTO product_projects(project_id,space_id,owner_user_id,name,state,created_at_ms,updated_at_ms) " +
+      "VALUES(?,?,?,?,'active',?,?)",
+    ).run(projectId, spaceId, f.ownerId, "Project", now, now);
+    f.database.database.prepare(
+      "INSERT INTO product_space_devices(space_id,device_id,state,access_mode,created_at_ms) " +
+      "VALUES(?,?,'active','execute',?)",
+    ).run(spaceId, f.deviceId, now);
+    f.database.database.prepare(
+      "INSERT INTO product_project_device_bindings(project_id,device_id,state,allowed_capabilities_json,created_at_ms,updated_at_ms) " +
+      "VALUES(?,?,'active',?,?,?)",
+    ).run(projectId, f.deviceId, JSON.stringify(["computer.terminal"]), now, now);
+
+    const rejected = await replaceOwnerMcpGrantGroupD1(f.database, {
+      ownerUserId: f.ownerId, spaceId, projectId, deviceId: f.deviceId,
+      clientId: f.clientId, profileKey: "project",
+      capabilities: [{ capability: "computer.files.read", accessMode: "read" }],
+      validUntilMs: null,
+    });
+    assert.deepEqual(rejected, { ok: false, error: "capability_not_bound_to_project" });
+
+    const granted = await replaceOwnerMcpGrantGroupD1(f.database, {
+      ownerUserId: f.ownerId, spaceId, projectId, deviceId: f.deviceId,
+      clientId: f.clientId, profileKey: "project",
+      capabilities: [{ capability: "computer.terminal", accessMode: "write" }],
+      validUntilMs: null,
+    });
+    assert.equal(granted.ok, true);
+    assert.equal(granted.scope_kind, "project");
+
+    f.database.database.prepare(
+      "UPDATE product_space_devices SET access_mode='observe' WHERE space_id=? AND device_id=?",
+    ).run(spaceId, f.deviceId);
+    const deniedAfterDowngrade = await replaceOwnerMcpGrantGroupD1(f.database, {
+      ownerUserId: f.ownerId, spaceId, projectId, deviceId: f.deviceId,
+      clientId: f.clientId, profileKey: "project",
+      capabilities: [{ capability: "computer.terminal", accessMode: "write" }],
+      validUntilMs: null,
+    });
+    assert.deepEqual(deniedAfterDowngrade, { ok: false, error: "space_device_execute_required" });
+  } finally { f.database.close(); }
+});
+
+test("Owner grant and authority reads are scoped to eligible Owner and exact device", async () => {
+  const f = fixture();
+  try {
+    const inventory = await listOwnerMcpDevicesD1(f.database, f.ownerId);
+    assert.equal(inventory.ok, true);
+    assert.equal(inventory.count, 1);
+    const authority = await listOwnerMcpRemoteAuthorityD1(f.database, f.ownerId, f.deviceId);
+    assert.equal(authority.ok, true);
+    assert.equal(authority.device_id, f.deviceId);
+    assert.equal(authority.clients.length, 1);
+    assert.equal(authority.grant_groups.length, 1);
+    assert.equal(authority.grant_groups[0].client_consent_active, true);
+
+    const revoked = await revokeOwnerMcpGrantGroupD1(
+      f.database, f.ownerId, f.clientId, f.grantGroupId,
+    );
+    assert.deepEqual(revoked, {
+      ok: true, grant_group_id: f.grantGroupId, revoked_capabilities: 1,
+    });
+    const after = await listOwnerMcpRemoteAuthorityD1(f.database, f.ownerId, f.deviceId);
+    assert.deepEqual(after.grant_groups, []);
+  } finally { f.database.close(); }
+});
+
+test("Owner grant writes fail closed without verified Owner eligibility or live OAuth consent/client", async () => {
+  const f = fixture();
+  try {
+    f.database.database.prepare(
+      "DELETE FROM product_owner_auth_eligibility WHERE owner_user_id=?",
+    ).run(f.ownerId);
+    const deniedOwner = await replaceOwnerMcpGrantGroupD1(f.database, {
+      ownerUserId: f.ownerId, spaceId: null, projectId: null, deviceId: f.deviceId,
+      clientId: f.clientId, profileKey: "default",
+      capabilities: [{ capability: "computer.terminal", accessMode: "write" }],
+      validUntilMs: null,
+    });
+    assert.deepEqual(deniedOwner, { ok: false, error: "product_owner_auth_ineligible" });
+  } finally { f.database.close(); }
+
+  const client = fixture();
+  try {
+    client.database.database.prepare(
+      "UPDATE product_oauth_clients SET deleted_at_ms=? WHERE client_id=?",
+    ).run(Date.now(), client.clientId);
+    const deniedClient = await replaceOwnerMcpGrantGroupD1(client.database, {
+      ownerUserId: client.ownerId, spaceId: null, projectId: null, deviceId: client.deviceId,
+      clientId: client.clientId, profileKey: "default",
+      capabilities: [{ capability: "computer.terminal", accessMode: "write" }],
+      validUntilMs: null,
+    });
+    assert.deepEqual(deniedClient, { ok: false, error: "product_mcp_oauth_consent_required" });
+  } finally { client.database.close(); }
+});
+
+test("enqueue is replay-safe, rejects idempotency conflicts and enforces online capacity", async () => {
+  const f = fixture();
+  try {
+    const input = {
+      ownerUserId: f.ownerId,
+      spaceId: null,
+      projectId: null,
+      deviceId: f.deviceId,
+      clientKind: "product-mcp",
+      clientId: f.clientId,
+      capability: "computer.terminal",
+      accessMode: "write",
+      payload: { command: "echo hello" },
+      idempotencyKey: "idem-key-00000001",
+      expiresAtMs: Date.now() + 3600000,
+    };
+    const first = await enqueueProductActionD1(f.database, input);
+    assert.equal(first.ok, true);
+    assert.equal(first.replayed, false);
+    assert.equal(first.status, "queued");
+
+    const replay = await enqueueProductActionD1(f.database, input);
+    assert.equal(replay.ok, true);
+    assert.equal(replay.replayed, true);
+    assert.equal(replay.request_id, first.request_id);
+    assert.equal(replay.effect_id, first.effect_id);
+
+    const conflict = await enqueueProductActionD1(f.database, {
+      ...input, payload: { command: "whoami" },
+    });
+    assert.deepEqual(conflict, { ok: false, error: "idempotency_conflict" });
+
+    const busy = await enqueueProductActionD1(f.database, {
+      ...input, idempotencyKey: "idem-key-00000002",
+    });
+    assert.deepEqual(busy, { ok: false, error: "product_device_busy" });
+
+    const audits = f.database.database.prepare(
+      "SELECT reason,decision FROM product_action_audit WHERE phase='decision' ORDER BY created_at_ms,audit_id",
+    ).all();
+    assert.ok(audits.some(item => item.reason === "grant_resolved" && item.decision === "allow"));
+    assert.ok(audits.some(item => item.reason === "idempotency_conflict" && item.decision === "deny"));
+    assert.ok(audits.some(item => item.reason === "product_device_busy" && item.decision === "deny"));
   } finally { f.database.close(); }
 });
 
