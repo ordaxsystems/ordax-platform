@@ -69,7 +69,7 @@ async function authorize(f:ReturnType<typeof fixture>){
   const completed=await completeOwnerGithubAuthorizationD1({DB:f.d1,PRODUCT_AUTH_ISSUER:f.issuer},{
     ownerUserId:f.owner,challengeId,githubUserId:"999",githubUserLogin:"ordax-owner",candidates:[candidate],
   });
-  assert.equal(completed.ok,true);
+  assert.equal(completed.ok,true,JSON.stringify(completed));
   return challengeId;
 }
 test("GitHub OAuth challenge, server-verified candidate read and explicit repository selection port to D1",async()=>{
