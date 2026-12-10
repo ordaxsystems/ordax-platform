@@ -128,12 +128,13 @@ These routes are DEV-only. No D1 remote migration or Worker redeploy is implied 
 
 ## Product action lifecycle slice (DEV only)
 
-The authenticated action lifecycle (#17-26) is now wired to D1 without adding an executable tool to the unauthenticated diagnostic MCP surface. dev/product_d1_mcp_action_routes.ts reuses the canonical attested-device action policy, OAuth client authentication, target/grant projection and receipt response validation while injecting D1 persistence.
+The authenticated action lifecycle (#17-26) is wired to D1 through two HTTP adapters over one shared store. dev/product_action_d1_routes.ts provides Owner administration routes behind the primary Owner JWT; dev/product_d1_mcp_action_routes.ts provides the signed Product OAuth enqueue/status/history boundary and reuses the canonical attested-device action policy.
 
 Authenticated routes:
-- POST /v3/mcp/actions: enqueue after signed Product MCP authentication, target/grant/capability checks, idempotency validation and D1 capacity admission.
+- POST /v3/owner/actions: Owner enqueue with exact client, target, capability, payload, idempotency and expiry fields.
+- GET /v3/owner/actions/{requestId}?client_kind=...&client_id=...: Owner-scoped receipt read.
+- GET /v3/owner/actions/recent?client_id=...&device_id=...&pending_only=...&limit=...: Owner-scoped recent history.
+- POST /v3/mcp/actions, GET /v3/mcp/actions/{requestId}, and GET /v3/mcp/actions/recent: signed Product OAuth action, receipt and history boundary using the canonical MCP policy.
 - POST /v3/device/transport/claim, /start, /lease, /progress, /report: enrolled Runtime token authentication and full request/effect/attempt/lease/epoch/agent/boot fencing.
-- GET /v3/mcp/actions/{requestId}: exact Owner/client-scoped status and receipt read.
-- GET /v3/mcp/actions/recent?device_id=...&pending_only=...&limit=...: Owner/client-scoped recent history after target visibility validation.
 
-The D1 enqueue adapter currently does not emit the PostgreSQL advisory device-wake signal; DEV Runtime delivery relies on its authenticated claim/poll loop. The D1 worker's unauthenticated MCP tools remain aggregate/read-only diagnostics. No remote D1 migration, Worker deployment or production route change is implied.
+The D1 enqueue adapters do not emit the PostgreSQL advisory device-wake signal; DEV Runtime delivery relies on its authenticated claim/poll loop. The D1 worker's unauthenticated MCP tools remain aggregate/read-only diagnostics. No remote D1 migration, Worker deployment or production route change is implied.

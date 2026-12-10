@@ -26,6 +26,7 @@ import {
 import { handleProductD1DeviceTransport } from "../cloudflare/dev/product_d1_device_transport.ts";
 import { handleProductOwnerGrantAdminD1 } from "../cloudflare/dev/owner_grant_admin_d1_routes.ts";
 import { handleProductD1McpActionRoutes } from "../cloudflare/dev/product_d1_mcp_action_routes.ts";
+import { handleProductOwnerActionD1Routes } from "../cloudflare/dev/product_action_d1_routes.ts";
 import { env as authEnv, owner as authOwner, token, withIssuer } from "./product_mcp_test_fixtures.mts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -153,6 +154,60 @@ function contextFrom(job) {
   };
 }
 
+
+
+test("DEV Owner action routes use the primary Owner JWT and the shared D1 action store", async () => {
+  const f = fixture(authOwner, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+  try {
+    f.database.database.prepare(
+      "UPDATE product_remote_grant_capabilities SET capability='computer.terminal_exec' WHERE grant_id=?",
+    ).run(f.grantId);
+    const jwt = await token({ client_id: null });
+    const env = { ...authEnv, DB: f.database };
+    await withIssuer(async () => {
+      const denied = await handleProductOwnerActionD1Routes(
+        new Request("https://d1-dev.example/v3/owner/actions", { method: "POST" }), env);
+      assert.equal(denied?.status, 401);
+      const create = await handleProductOwnerActionD1Routes(new Request("https://d1-dev.example/v3/owner/actions", {
+        method: "POST",
+        headers: { authorization: "Bearer " + jwt, "content-type": "application/json" },
+        body: JSON.stringify({
+          space_id: null, project_id: null, device_id: f.deviceId,
+          client_kind: "product-mcp", client_id: f.clientId,
+          capability: "computer.terminal_exec", access_mode: "write",
+          payload: { shell: true, command: "echo owner" },
+          idempotency_key: "owner-route-" + randomUUID(),
+          expires_at_ms: Date.now() + 60000,
+        }),
+      }), env);
+      assert.equal(create?.status, 200);
+      const created = await create.json();
+      assert.equal(created.ok, true);
+      assert.equal(created.status, "queued");
+
+      const status = await handleProductOwnerActionD1Routes(new Request(
+        "https://d1-dev.example/v3/owner/actions/" + created.request_id
+          + "?client_kind=product-mcp&client_id=" + f.clientId,
+        { headers: { authorization: "Bearer " + jwt } },
+      ), env);
+      assert.equal(status?.status, 200);
+      const receipt = await status.json();
+      assert.equal(receipt.ok, true);
+      assert.equal(receipt.request_id, created.request_id);
+
+      const history = await handleProductOwnerActionD1Routes(new Request(
+        "https://d1-dev.example/v3/owner/actions/recent?client_id=" + f.clientId
+          + "&device_id=" + f.deviceId + "&pending_only=true&limit=20",
+        { headers: { authorization: "Bearer " + jwt } },
+      ), env);
+      assert.equal(history?.status, 200);
+      const recent = await history.json();
+      assert.equal(recent.ok, true);
+      assert.equal(recent.actions.length, 1);
+      assert.equal(recent.actions[0].request_id, created.request_id);
+    });
+  } finally { f.database.close(); }
+});
 
 test("DEV Product MCP action routes reuse canonical policy and keep Owner/client scope in D1", async () => {
   const f = fixture(authOwner, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");

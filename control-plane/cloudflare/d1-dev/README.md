@@ -28,13 +28,13 @@ The existing D1 database is currently the development store; its existing test r
 The Runtime may coalesce identical presence writes for five minutes, while online capacity is refreshed independently and expires after six minutes. Offline heartbeats must not renew either online last-seen time or capacity attestation.
 
 
-`0003_product_owner_auth_eligibility.sql` adds the D1 predicates corresponding to trusted Owner eligibility and live OAuth-client deletion state. Missing or incomplete eligibility rows remain fail-closed. The action lifecycle mutations are mounted only behind verified Product OAuth or enrolled Device credentials, and Owner grant issuance/revocation reuses the canonical Owner JWT boundary with D1 persistence.
+`0003_product_owner_auth_eligibility.sql` adds the D1 predicates corresponding to trusted Owner eligibility and live OAuth-client deletion state. Missing or incomplete eligibility rows remain fail-closed. The action lifecycle mutations are mounted only behind a verified primary Owner JWT, signed Product OAuth or enrolled Device credentials, and Owner grant issuance/revocation reuses the canonical Owner JWT boundary with D1 persistence.
 
 `0004_owner_grant_and_client_projection.sql` adds the canonical Space-member admin boundary, OAuth client metadata, and consent scopes used by Owner grant administration and authority projections. The D1 schema history is tracked by Wrangler's native `d1_migrations` table; the existing `0001` baseline was registered as already present before applying `0002` and `0003`.
 
 `0005_product_target_discovery_projection.sql` adds an independent capability-manifest digest and an explicit OAuth client type. Target discovery only auto-grants read access to active, eligible Owners using an explicitly public OAuth client; unknown client types remain denied.
 
-The action lifecycle storage remains in dev/product_d1_action_store.ts. Its authenticated DEV HTTP adapters are mounted by the D1 Worker; the unauthenticated MCP diagnostic tools remain read-only. Production source and deployment remain isolated.
+The action lifecycle storage remains in dev/product_d1_action_store.ts. Its Owner and signed Product OAuth DEV HTTP adapters are mounted by the D1 Worker; the unauthenticated MCP diagnostic tools remain read-only. Production source and deployment remain isolated.
 
 ## Relationship to production
 
@@ -110,7 +110,7 @@ DEV-only routes:
  
 
 
-The action lifecycle (#17-26) is now mounted through authenticated DEV routes. dev/product_d1_mcp_action_routes.ts reuses the canonical attested-device action policy and Product OAuth identity while persisting enqueue, status and recent history in D1. Runtime claim/start/lease/progress/report remain on the separate enrolled-device-token transport with full execution fencing. The diagnostic MCP tools remain read-only; the authenticated /v3/mcp/actions routes are not anonymous MCP tools. DEV enqueue does not send the PostgreSQL advisory wake signal, so the Runtime claim/poll loop is the delivery path. No remote migration or deploy is implied.
+The action lifecycle (#17-26) is now mounted through authenticated DEV routes. dev/product_action_d1_routes.ts exposes Owner enqueue, status and recent-history routes behind the primary Owner JWT; dev/product_d1_mcp_action_routes.ts exposes the signed Product OAuth action boundary and reuses the canonical attested-device policy. Both adapters share the same D1 store. Runtime claim/start/lease/progress/report remain on the separate enrolled-device-token transport with full execution fencing. The diagnostic MCP tools remain read-only; these authenticated HTTP routes are not anonymous MCP tools. DEV enqueue does not send the PostgreSQL advisory wake signal, so the Runtime claim/poll loop is the delivery path. No remote migration or deploy is implied.
 ## Owner grant and device administration (DEV only)
 
 `dev/owner_grant_admin_d1_routes.ts` injects the existing D1 Owner grant/device stores into the canonical `src/product_owner_grant_admin.ts`. The shared handler remains responsible for signed Supabase Owner JWT verification, pinned first-party Owner identity, strict request parsing, registered grant profiles and public response validation; the adapter replaces only persistence. It does not create a parallel Owner identity or duplicate authorization logic.

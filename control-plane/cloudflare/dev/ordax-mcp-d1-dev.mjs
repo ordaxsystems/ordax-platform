@@ -31,6 +31,7 @@ import {
 } from "./product_d1_device_transport.ts";
 import { handleProductOwnerGrantAdminD1, isProductOwnerGrantAdminD1Path } from "./owner_grant_admin_d1_routes.ts";
 import { handleProductD1McpActionRoutes } from "./product_d1_mcp_action_routes.ts";
+import { handleProductOwnerActionD1Routes } from "./product_action_d1_routes.ts";
 
 const PROTOCOL_VERSION = "2025-03-26";
 const MAX_BODY_BYTES = 64 * 1024;
@@ -525,6 +526,8 @@ export default {
       return handleDeviceHeartbeat(request, env.DB);
     }
 
+    const ownerActionRoutes = await handleProductOwnerActionD1Routes(request, env);
+    if (ownerActionRoutes) return ownerActionRoutes;
     const actionRoutes = await handleProductD1McpActionRoutes(request, env);
     if (actionRoutes) return actionRoutes;
     const workspaceResource = await handleProjectWorkspaceResourceD1Routes(request, env);
