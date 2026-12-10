@@ -15,12 +15,12 @@ The final-definition column is the last chronological migration in the checked-i
 | 3 | `ordax_owner_create_project_device_binding_intent_v1` | `20261113235000_owner_project_device_binding_authority_v1.sql` | **Ported in this slice** |
 | 4 | `ordax_device_read_project_binding_intents_v1` | `20261113235000_owner_project_device_binding_authority_v1.sql` | **Ported in this slice** |
 | 5 | `ordax_device_confirm_project_binding_v1` | `20261208000100_project_workspace_capability_ceiling_v1.sql` | **Ported in this slice** |
-| 6 | `ordax_owner_create_github_authorization_challenge_v1` | `20261113223950_owner_github_installation_authority_v1.sql` | Pending |
-| 7 | `ordax_owner_begin_github_authorization_completion_v1` | `20261113223950_owner_github_installation_authority_v1.sql` | Pending |
-| 8 | `ordax_owner_complete_github_authorization_v1` | `20261113223950_owner_github_installation_authority_v1.sql` | Pending |
-| 9 | `ordax_owner_read_github_repository_candidates_v1` | `20261113223950_owner_github_installation_authority_v1.sql` | Pending |
-| 10 | `ordax_owner_select_github_repository_v1` | `20261114004000_github_user_authorization_revocation_v1.sql` | Pending |
-| 11 | `ordax_apply_github_authority_revocation_v2` | `20261114004000_github_user_authorization_revocation_v1.sql` | Pending |
+| 6 | `ordax_owner_create_github_authorization_challenge_v1` | `20261113223950_owner_github_installation_authority_v1.sql` | **Ported in this slice** |
+| 7 | `ordax_owner_begin_github_authorization_completion_v1` | `20261113223950_owner_github_installation_authority_v1.sql` | **Ported in this slice** |
+| 8 | `ordax_owner_complete_github_authorization_v1` | `20261113223950_owner_github_installation_authority_v1.sql` | **Ported in this slice** |
+| 9 | `ordax_owner_read_github_repository_candidates_v1` | `20261113223950_owner_github_installation_authority_v1.sql` | **Ported in this slice** |
+| 10 | `ordax_owner_select_github_repository_v1` | `20261114004000_github_user_authorization_revocation_v1.sql` | **Ported in this slice** |
+| 11 | `ordax_apply_github_authority_revocation_v2` | `20261114004000_github_user_authorization_revocation_v1.sql` | **Ported in this slice** |
 | 12 | `ordax_approve_project_workspace_resource_v1` | `proposals/project_workspace_resource_authority_v1.sql` | Proposal-only; pending |
 | 13 | `ordax_commit_project_workspace_resource_v1` | `proposals/project_workspace_resource_authority_v1.sql` | Proposal-only; pending |
 | 14 | `ordax_revoke_project_workspace_resource_v1` | `proposals/project_workspace_resource_authority_v1.sql` | Proposal-only; pending |
@@ -78,7 +78,7 @@ The final-definition column is the last chronological migration in the checked-i
 - `dev/project_onboarding_d1_store.ts`: ports RPCs #1 and #2. Project creation rechecks active Space and Owner/admin authority in the same D1 batch as the Project/detail writes. Onboarding read reproduces the Space/Project next-state projection.
 - DEV routes: `POST /v3/owner/projects/onboarding` and `POST /v3/owner/projects`. They use `authenticateProductRequest` + `authorizeProductOwnerIdentity`; the Owner subject is derived only from verified JWT claims. The MCP route still requires signed OAuth `client_id`; no 401 bypass was added.
 - Eligibility remains fail-closed via the existing account-status projection. No identity table/bootstrap was added. No GitHub connection or Product grant is created by Project onboarding.
-- Remaining 43 RPCs are pending; the four Workspace Resource functions remain in scope and unported.
+- Remaining 36 RPCs are pending; the four Workspace Resource functions remain in scope and unported.
 
 
 ## Project↔Device binding slice (DEV only)
@@ -102,3 +102,16 @@ These routes are DEV-only. No D1 remote migration or Worker redeploy is implied 
 DEV route: `POST /v3/device/transport/forge-read-authorization`.
 
 This is RPC #16 only; it does not enqueue work, create grants, accept client-supplied Owner/client IDs, or change the public read-only MCP tool surface.
+
+
+## GitHub authorization and revocation (DEV only)
+
+Migration `0010_github_authority.sql` adds the challenge/candidate ledger, verified connection metadata, provider revocation markers, signed delivery receipts and cascade-delivery audit keys. It evolves the D1 `product_project_connections` projection with installation/account/default-branch/access/metadata fields and enforces one active GitHub connection per Project.
+
+`dev/github_authority_d1_store.ts` ports RPCs #6–#11: `ordax_owner_create_github_authorization_challenge_v1`, `ordax_owner_begin_github_authorization_completion_v1`, `ordax_owner_complete_github_authorization_v1`, `ordax_owner_read_github_repository_candidates_v1`, `ordax_owner_select_github_repository_v1`, and `ordax_apply_github_authority_revocation_v2`.
+
+The DEV adapter reuses the canonical server modules `src/product_owner_github_authorization.ts` and `src/product_github_webhook.ts` rather than copying their trust logic. OAuth code exchange, PKCE state validation, GitHub `/user`, installation/repository enumeration, raw-body HMAC-SHA256, event normalization and retry semantics remain in those shared server handlers. D1 receives only server-verified GitHub user/candidate values or normalized signed webhook authority. The Owner endpoints require the verified primary Owner session; delegated MCP clients cannot start or complete authorization. Selection rechecks challenge/Project/Space authority, candidate identity and revocations at the Project serialization point. Webhook delivery processing is idempotent and cascades connection revocation to bindings, grants, pending intents and nonterminal actions atomically.
+
+DEV routes: `POST /v3/owner/github/authorization-challenges`, `POST /v3/owner/github/authorization-completions`, `GET /v3/owner/github/repository-candidates`, `POST /v3/owner/github/repository-selections`, and `POST /v3/github/webhook`.
+
+Webhook ingress remains disabled unless `PRODUCT_GITHUB_APP_WEBHOOK_ENABLED=enabled` and a valid Cloudflare secret are configured. OAuth endpoints fail closed until the GitHub App client ID, client secret, PKCE secret and install URL are configured. No secret values are committed.
