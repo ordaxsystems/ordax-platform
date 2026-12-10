@@ -23,7 +23,10 @@ PROJECT_STORE = ROOT / "control-plane/cloudflare/dev/project_onboarding_d1_store
 BINDING_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0008_project_device_binding.sql"
 BINDING_STORE = ROOT / "control-plane/cloudflare/dev/project_device_binding_d1_store.ts"
 FORGE_READ_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0009_forge_read_authorization.sql"
-FORGE_READ_STORE = ROOT / "control-plane/cloudflare/dev/forge_read_authorization_d1_store.ts"\nGITHUB_AUTH_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0010_github_authority.sql"\nGITHUB_AUTH_STORE = ROOT / "control-plane/cloudflare/dev/github_authority_d1_store.ts"\nGITHUB_AUTH_ROUTES = ROOT / "control-plane/cloudflare/dev/github_authority_d1_routes.ts"
+FORGE_READ_STORE = ROOT / "control-plane/cloudflare/dev/forge_read_authorization_d1_store.ts"
+GITHUB_AUTH_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0010_github_authority.sql"
+GITHUB_AUTH_STORE = ROOT / "control-plane/cloudflare/dev/github_authority_d1_store.ts"
+GITHUB_AUTH_ROUTES = ROOT / "control-plane/cloudflare/dev/github_authority_d1_routes.ts"
 
 
 class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
