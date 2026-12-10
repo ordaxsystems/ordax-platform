@@ -527,6 +527,8 @@ export async function replaceOwnerMcpGrantGroupD1(
       "AND EXISTS (SELECT 1 FROM product_devices d WHERE d.device_id=? " +
       "AND d.owner_user_id=? AND d.state='active')"
     : "AND ?='project' " +
+      "AND EXISTS (SELECT 1 FROM product_devices d WHERE d.device_id=? " +
+      "AND d.owner_user_id=? AND d.state='active') " +
       "AND EXISTS (SELECT 1 FROM product_spaces s WHERE s.space_id=? AND s.state='active' " +
       "AND (s.owner_user_id=? OR EXISTS (SELECT 1 FROM product_space_members member " +
       "WHERE member.space_id=s.space_id AND member.user_id=? AND member.state='active' " +
@@ -561,7 +563,8 @@ export async function replaceOwnerMcpGrantGroupD1(
   const scopeValues: unknown[] = scopeKind === "device"
     ? [scopeKind, input.spaceId, input.projectId, input.deviceId, input.ownerUserId]
     : [
-      scopeKind, input.spaceId, input.ownerUserId, input.ownerUserId,
+      scopeKind, input.deviceId, input.ownerUserId,
+      input.spaceId, input.ownerUserId, input.ownerUserId,
       input.projectId, input.spaceId, input.spaceId, input.deviceId,
       input.projectId, input.deviceId,
       JSON.stringify(input.capabilities.map(item => item.capability)),
@@ -753,7 +756,8 @@ export async function listOwnerMcpRemoteAuthorityD1(
 function canonicalActionPayload(value: unknown): string | null {
   const visit = (item: unknown, depth: number): string | null => {
     if (depth > 64) return null;
-    if (item === null || typeof item === "string" || typeof item === "boolean") return JSON.stringify(item);
+    if (typeof item === "string") return item.includes(String.fromCharCode(0)) ? null : JSON.stringify(item);
+    if (item === null || typeof item === "boolean") return JSON.stringify(item);
     if (typeof item === "number") {
       if (!Number.isFinite(item)) return null;
       return JSON.stringify(Object.is(item, -0) ? 0 : item);
@@ -765,6 +769,7 @@ function canonicalActionPayload(value: unknown): string | null {
     if (item && typeof item === "object") {
       const object = item as Record<string, unknown>;
       const keys = Object.keys(object).sort();
+      if (keys.some(key => key.includes(String.fromCharCode(0)))) return null;
       const values: string[] = [];
       for (const key of keys) {
         const child = visit(object[key], depth + 1);
