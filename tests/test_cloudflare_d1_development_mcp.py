@@ -467,6 +467,9 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         ):
             self.assertIn(route, owner_server)
         self.assertIn("/v3/github/webhook", webhook_server)
+        self.assertIn("product_github_authority_migration_guard", migration)
+        self.assertIn("COALESCE(json_type(c.metadata_json,'$.verified_at'),'null')", migration)
+        self.assertIn("github_revocation_delivery_id", migration)
         db.close()
 
     def test_forge_read_authorization_is_fenced_and_uses_only_d1_authority(self) -> None:
