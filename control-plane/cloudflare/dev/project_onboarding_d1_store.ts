@@ -68,18 +68,18 @@ export async function createOwnerProjectD1(
   principal: ProjectOwnerPrincipal,
   input: { spaceId: string; name: string; kind: string },
 ): Promise<Json> {
-  if (!await projectOwnerEligible(env.DB, principal)) return invalid("trusted_actor_auth_ineligible");
   if (!UUID.test(input.spaceId)) return invalid("project_identity_invalid");
-  if (typeof input.name !== "string" || input.name.trim().length < 1 ||
-      input.name.trim().length > 120 || input.name !== input.name.trim() ||
-      /[\x00-\x1f\x7f]/.test(input.name)) return invalid("project_name_invalid");
-  if (!PROJECT_KINDS.has(input.kind)) return invalid("project_kind_invalid");
+  if (!await projectOwnerEligible(env.DB, principal)) return invalid("trusted_actor_auth_ineligible");
   const space = await env.DB.prepare("SELECT state FROM product_spaces WHERE space_id=?")
     .bind(input.spaceId).first<{ state: string }>();
   if (!space) return invalid("space_not_found");
   if (space.state !== "active") return invalid("space_inactive");
   if (!await canAdminSpace(env.DB, principal.ownerUserId, input.spaceId))
     return invalid("space_admin_required");
+  if (typeof input.name !== "string" || input.name.trim().length < 1 ||
+      input.name.trim().length > 120 || input.name !== input.name.trim() ||
+      /[\x00-\x1f\x7f]/.test(input.name)) return invalid("project_name_invalid");
+  if (!PROJECT_KINDS.has(input.kind)) return invalid("project_kind_invalid");
 
   const projectId = crypto.randomUUID();
   const t = now();
@@ -105,8 +105,16 @@ export async function createOwnerProjectD1(
       "SELECT project_id,? ,?,'{}',? FROM product_projects WHERE project_id=? AND owner_user_id=?",
     ).bind(principal.ownerUserId, input.kind, t, projectId, principal.ownerUserId),
   ]);
-  if (changed(results[0]) !== 1 || changed(results[1]) !== 1)
+  if (changed(results[0]) !== 1) {
+    if (!await projectOwnerEligible(env.DB, principal))
+      return invalid("trusted_actor_auth_ineligible");
+    const latestSpace = await env.DB.prepare("SELECT state FROM product_spaces WHERE space_id=?")
+      .bind(input.spaceId).first<{ state: string }>();
+    if (!latestSpace) return invalid("space_not_found");
+    if (latestSpace.state !== "active") return invalid("space_inactive");
     return invalid("space_admin_required");
+  }
+  if (changed(results[1]) !== 1) throw new Error("project_detail_write_invariant_failed");
   return { ok: true, project_id: projectId, space_id: input.spaceId,
     created_by_user_id: principal.ownerUserId, state: "active" };
 }
@@ -116,8 +124,8 @@ export async function readOwnerProjectOnboardingStateD1(
   principal: ProjectOwnerPrincipal,
   input: { deviceId: string },
 ): Promise<Json> {
-  if (!await projectOwnerEligible(env.DB, principal)) return invalid("product_owner_auth_ineligible");
   if (!UUID.test(input.deviceId)) return invalid("owner_project_onboarding_invalid");
+  if (!await projectOwnerEligible(env.DB, principal)) return invalid("product_owner_auth_ineligible");
   const device = await env.DB.prepare(
     "SELECT 1 AS owned FROM product_devices WHERE device_id=? AND owner_user_id=? AND state='active'",
   ).bind(input.deviceId, principal.ownerUserId).first();
