@@ -8,6 +8,7 @@ import { isCanonicalUuid } from "../src/product_remote_grant_contract.ts";
 import { readBoundedJsonObject } from "../src/request_json.ts";
 import { authenticateProductMcpClientRequest, authenticateProductRequest, authorizeProductOwnerIdentity } from "../src/product_auth.ts";
 import { createOwnerProjectD1, readOwnerProjectOnboardingStateD1 } from "./project_onboarding_d1_store.ts";
+import { createProjectDeviceBindingIntentD1, readProjectDeviceBindingIntentsD1, confirmProjectDeviceBindingD1 } from "./project_device_binding_d1_store.ts";
 import {
   registerForgeInstance, updateForgePresence, resolveForgeMcpInstance,
   listForgeMcpInstances, selectForgeMcpInstance, pruneForgeMcpInstances,
@@ -81,7 +82,43 @@ async function readD1Status(db) {
 
 const OWNER_PROJECTS_PATH = "/v3/owner/projects";
 const OWNER_PROJECT_ONBOARDING_PATH = "/v3/owner/projects/onboarding";
+const OWNER_PROJECT_DEVICE_BINDING_INTENTS_PATH = "/v3/owner/projects/device-binding-intents";
+const DEVICE_PROJECT_BINDING_INTENTS_PATH = "/v3/device/transport/project-binding-intents";
+const DEVICE_PROJECT_BINDING_CONFIRM_PATH = "/v3/device/transport/project-binding-confirm";
 
+async function handleOwnerProjectBindingIntent(request, env) {
+  if (request.method !== "POST") return json({ ok:false,error:"method_not_allowed" },405);
+  const identity=await authenticateProductRequest(request,env);
+  if(!identity.ok)return json({ok:false,error:identity.error},identity.status);
+  const owner=authorizeProductOwnerIdentity(identity,env);
+  if(!owner.ok)return json({ok:false,error:owner.error},owner.status);
+  const body=await readBoundedJsonObject(request,16*1024);
+  if(!body||!exactKeys(body,["project_id","device_id"])||Object.keys(body).length!==2)
+    return json({ok:false,error:"project_device_binding_intent_invalid"},400);
+  try {
+    const result=await createProjectDeviceBindingIntentD1(env,{issuer:identity.issuer,ownerUserId:owner.ownerUserId},
+      {projectId:body.project_id,deviceId:body.device_id});
+    return json(result,result.ok?200:403);
+  } catch { return json({ok:false,error:"project_device_binding_d1_unavailable"},503); }
+}
+async function handleDeviceProjectBinding(request,env,confirm=false) {
+  if(request.method!=="POST")return json({ok:false,error:"method_not_allowed"},405);
+  const deviceId=(request.headers.get("x-ordax-device-id")??"").trim().toLowerCase();
+  const token=request.headers.get("x-ordax-device-token")??"";
+  if(!isCanonicalUuid(deviceId)||token.length<32||token.length>512||/[\\r\\n]/.test(token))
+    return json({ok:false,error:"device_auth_required"},401);
+  const tokenSha256=await sha256Hex(token);
+  const body=confirm?await readBoundedJsonObject(request,16*1024):{};
+  if(confirm&&(!body||!exactKeys(body,["intent_id","local_project_ref"])||Object.keys(body).length!==2))
+    return json({ok:false,error:"project_device_binding_confirmation_invalid"},400);
+  try {
+    const result=confirm
+      ? await confirmProjectDeviceBindingD1(env,{deviceId,tokenSha256,intentId:body.intent_id,localProjectRef:body.local_project_ref})
+      : await readProjectDeviceBindingIntentsD1(env,{deviceId,tokenSha256});
+    const status=result.ok?200:result.error==="device_not_active"?401:409;
+    return json(result,status);
+  } catch { return json({ok:false,error:"project_device_binding_d1_unavailable"},503); }
+}
 async function handleOwnerProjectRequest(request, env, onboarding = false) {
   if (request.method !== "POST") return json({ ok:false,error:"method_not_allowed" },405);
   const identity = await authenticateProductRequest(request, env);
@@ -437,6 +474,9 @@ export default {
       }
     }
 
+    if (url.pathname === OWNER_PROJECT_DEVICE_BINDING_INTENTS_PATH) return handleOwnerProjectBindingIntent(request,env);
+    if (url.pathname === DEVICE_PROJECT_BINDING_INTENTS_PATH) return handleDeviceProjectBinding(request,env,false);
+    if (url.pathname === DEVICE_PROJECT_BINDING_CONFIRM_PATH) return handleDeviceProjectBinding(request,env,true);
     if (url.pathname === OWNER_PROJECTS_PATH) return handleOwnerProjectRequest(request, env, false);
     if (url.pathname === OWNER_PROJECT_ONBOARDING_PATH) return handleOwnerProjectRequest(request, env, true);
     if (url.pathname === PRODUCT_FORGE_RPC_PATH) return handleForgeRpc(request, env);
