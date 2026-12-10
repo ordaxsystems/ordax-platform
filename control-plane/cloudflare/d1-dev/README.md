@@ -63,7 +63,7 @@ The DEV-only `POST /v3/owner/projects/onboarding` and `POST /v3/owner/projects` 
 
 The canonical inventory is the 48 entries in `product_postgres_store.ts`'s `RPC_SPECS`. The matrix in `product_store_d1_port_map.md` records the last chronological migration definition found for each RPC, separates the four proposal-only Workspace Resource functions, and groups the shared schema/authority dependencies. This is a source-to-D1 port map, not a claim that all 48 operations are already implemented in D1.
 
-The first published Store slice is deliberately limited to `ordax_owner_project_onboarding_state_v1` and `ordax_create_project_v1`. It adds the corresponding DEV-only D1 projection and authenticated Owner routes. The other 42 RPCs remain pending; GitHub authorization/revocation, all Workspace Resource operations, grant administration, the remaining action lifecycle, heartbeat, usage and target discovery remain pending.
+The first published Store slice is deliberately limited to `ordax_owner_project_onboarding_state_v1` and `ordax_create_project_v1`. It adds the corresponding DEV-only D1 projection and authenticated Owner routes. The other 36 RPCs remain pending; all Workspace Resource operations, grant administration, the remaining action lifecycle, heartbeat, usage and target discovery remain pending.
 
 
 ## Project↔Device binding (DEV only)
@@ -83,3 +83,16 @@ Do not apply this migration to remote D1 or redeploy the DEV Worker until the co
 ## Forge read authorization (DEV only)
 
 `0009_forge_read_authorization.sql` adds lookup indexes for the canonical Forge read action fence and `forge-app-read` Product grant. `dev/forge_read_authorization_d1_store.ts` ports `ordax_forge_read_authorization_v1` as a read-only D1 operation. The `POST /v3/device/transport/forge-read-authorization` route authenticates the enrolled Device token and accepts only the full request/effect/attempt/lease/epoch/agent/boot fence. Owner, OAuth client and grant identity are derived exclusively from the matching running action and D1 authority rows; client-supplied identity fields are rejected. It revalidates fail-closed Owner eligibility, live OAuth consent/client status, active Device ownership, grant profile/capability/access mode, lease and action expiry, and caps authorization at five minutes. It does not create grants or enqueue actions.
+
+
+## GitHub authorization and revocation (DEV only)
+
+Migration `0010_github_authority.sql` adds the Owner challenge and verified repository candidate ledgers, provider revocation markers and signed delivery receipts. It extends the Project GitHub connection projection with verified installation/account/repository metadata and enforces one active GitHub connection per Project.
+
+`dev/github_authority_d1_routes.ts` deliberately reuses the canonical server handlers in `src/product_owner_github_authorization.ts` and `src/product_github_webhook.ts`. This avoids a second OAuth or webhook verifier. The existing Owner handler validates the Supabase Auth primary Owner session, creates a short-lived nonce-backed state and PKCE challenge, exchanges the OAuth code server-to-server, calls GitHub `/user`, lists the authenticated user's installations and repositories, validates account/repository boundaries, then persists only those server-verified candidates. The browser supplies only the OAuth code/state and a repository ID from the stored candidate list; it cannot supply GitHub user, installation or repository authority. Repository selection rechecks the verified challenge, Owner eligibility, Project/Space admin authority, candidate and all user/installation/repository revocations.
+
+The webhook handler verifies HMAC-SHA256 over the raw request body before parsing it, validates the delivery ID/event, normalizes only provider IDs from signed events, and returns failure rather than acknowledging a destructive event if D1 persistence fails. D1 delivery processing is idempotent and atomically revokes the affected Project connection, active Device bindings, Product grants, pending binding intents and nonterminal actions. Per-row delivery IDs preserve exact aggregate counts for replay receipts.
+
+DEV routes: `POST /v3/owner/github/authorization-challenges`, `POST /v3/owner/github/authorization-completions`, `GET /v3/owner/github/repository-candidates`, `POST /v3/owner/github/repository-selections`, and `POST /v3/github/webhook`.
+
+GitHub OAuth routes remain unavailable until `PRODUCT_GITHUB_APP_CLIENT_ID`, `PRODUCT_GITHUB_APP_CLIENT_SECRET`, `PRODUCT_GITHUB_APP_PKCE_SECRET` and `PRODUCT_GITHUB_APP_INSTALL_URL` are configured as Worker variables/secrets. Webhook ingress is hidden unless `PRODUCT_GITHUB_APP_WEBHOOK_ENABLED=enabled` and `PRODUCT_GITHUB_APP_WEBHOOK_SECRET` are configured. No secret values are committed.
