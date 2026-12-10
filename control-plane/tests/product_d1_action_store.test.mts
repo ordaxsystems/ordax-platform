@@ -51,6 +51,8 @@ class SqliteD1 {
     this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0003_product_owner_auth_eligibility.sql"), "utf8"));
     this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0004_owner_grant_and_client_projection.sql"), "utf8"));
     this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0005_product_target_discovery_projection.sql"), "utf8"));
+    this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0007_project_onboarding.sql"), "utf8"));
+    this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0008_project_device_binding.sql"), "utf8"));
   }
   prepare(sql) { return new SqliteStatement(this.database, sql); }
   async batch(statements) {
@@ -490,13 +492,13 @@ test("Owner Project grants require active admin, executable Space device and pro
       "VALUES(?,?,?,?,'active',?,?)",
     ).run(projectId, spaceId, f.ownerId, "Project", now, now);
     f.database.database.prepare(
-      "INSERT INTO product_space_devices(space_id,device_id,state,access_mode,created_at_ms) " +
-      "VALUES(?,?,'active','execute',?)",
-    ).run(spaceId, f.deviceId, now);
+      "INSERT INTO product_space_devices(space_id,device_id,state,access_mode,created_at_ms,granted_by_user_id,updated_at_ms) " +
+      "VALUES(?,?,'active','execute',?,?,?)",
+    ).run(spaceId, f.deviceId, now, f.ownerId, now);
     f.database.database.prepare(
-      "INSERT INTO product_project_device_bindings(project_id,device_id,state,allowed_capabilities_json,created_at_ms,updated_at_ms) " +
-      "VALUES(?,?,'active',?,?,?)",
-    ).run(projectId, f.deviceId, JSON.stringify(["computer.terminal"]), now, now);
+      "INSERT INTO product_project_device_bindings(binding_id,project_id,device_id,local_project_ref,state,allowed_capabilities,created_at_ms,updated_at_ms) " +
+      "VALUES(?,?,?,NULL,'active',?,?,?)",
+    ).run(randomUUID(), projectId, f.deviceId, JSON.stringify(["computer.terminal"]), now, now);
 
     const rejected = await replaceOwnerMcpGrantGroupD1(f.database, {
       ownerUserId: f.ownerId, spaceId, projectId, deviceId: f.deviceId,
@@ -528,13 +530,13 @@ test("Owner Project grants require active admin, executable Space device and pro
       "token_sha256,created_at_ms,updated_at_ms) VALUES(?,?,?,'desktop','development','active',?,?,?)",
     ).run(collaboratorDevice,collaboratorOwner,"Shared Desktop","de".repeat(32),now,now);
     f.database.database.prepare(
-      "INSERT INTO product_space_devices(space_id,device_id,state,access_mode,created_at_ms) " +
-      "VALUES(?,?,'active','execute',?)",
-    ).run(spaceId,collaboratorDevice,now);
+      "INSERT INTO product_space_devices(space_id,device_id,state,access_mode,created_at_ms,granted_by_user_id,updated_at_ms) " +
+      "VALUES(?,?,'active','execute',?,?,?)",
+    ).run(spaceId,collaboratorDevice,now,f.ownerId,now);
     f.database.database.prepare(
-      "INSERT INTO product_project_device_bindings(project_id,device_id,state,allowed_capabilities_json,created_at_ms,updated_at_ms) " +
-      "VALUES(?,?,'active',?,?,?)",
-    ).run(projectId,collaboratorDevice,JSON.stringify(["computer.terminal"]),now,now);
+      "INSERT INTO product_project_device_bindings(binding_id,project_id,device_id,local_project_ref,state,allowed_capabilities,created_at_ms,updated_at_ms) " +
+      "VALUES(?,?,?,NULL,'active',?,?,?)",
+    ).run(randomUUID(),projectId,collaboratorDevice,JSON.stringify(["computer.terminal"]),now,now);
     const sharedGrant = await replaceOwnerMcpGrantGroupD1(f.database,{
       ownerUserId:f.ownerId,spaceId,projectId,deviceId:collaboratorDevice,
       clientId:f.clientId,profileKey:"shared-project",
@@ -583,13 +585,13 @@ test("Project target projection includes a Device shared from another Owner in t
       "VALUES(?,?,?,?,'active',?,?)",
     ).run(projectId,spaceId,f.ownerId,"Shared Project",now,now);
     f.database.database.prepare(
-      "INSERT INTO product_space_devices(space_id,device_id,state,access_mode,created_at_ms) " +
-      "VALUES(?,?,'active','execute',?)",
-    ).run(spaceId,sharedDeviceId,now);
+      "INSERT INTO product_space_devices(space_id,device_id,state,access_mode,created_at_ms,granted_by_user_id,updated_at_ms) " +
+      "VALUES(?,?,'active','execute',?,?,?)",
+    ).run(spaceId,sharedDeviceId,now,f.ownerId,now);
     f.database.database.prepare(
-      "INSERT INTO product_project_device_bindings(project_id,device_id,state,allowed_capabilities_json,created_at_ms,updated_at_ms) " +
-      "VALUES(?,?,'active',?,?,?)",
-    ).run(projectId,sharedDeviceId,JSON.stringify(["computer.terminal"]),now,now);
+      "INSERT INTO product_project_device_bindings(binding_id,project_id,device_id,local_project_ref,state,allowed_capabilities,created_at_ms,updated_at_ms) " +
+      "VALUES(?,?,?,NULL,'active',?,?,?)",
+    ).run(randomUUID(),projectId,sharedDeviceId,JSON.stringify(["computer.terminal"]),now,now);
 
     const granted = await replaceOwnerMcpGrantGroupD1(f.database,{
       ownerUserId:f.ownerId,
