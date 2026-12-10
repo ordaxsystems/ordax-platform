@@ -416,6 +416,68 @@ test("Owner Project grants require active admin, executable Space device and pro
   } finally { f.database.close(); }
 });
 
+test("Project target projection includes a Device shared from another Owner in the authorized Space", async () => {
+  const f = fixture();
+  try {
+    const now = Date.now();
+    const deviceOwnerId = randomUUID();
+    const sharedDeviceId = randomUUID();
+    const spaceId = randomUUID();
+    const projectId = randomUUID();
+
+    f.database.database.prepare(
+      "INSERT INTO product_owners(owner_user_id,issuer,subject_id,state,created_at_ms,updated_at_ms) " +
+      "VALUES(?,?,?,'active',?,?)",
+    ).run(deviceOwnerId,"https://ordax.example","shared-device-owner",now,now);
+    f.database.database.prepare(
+      "INSERT INTO product_devices(device_id,owner_user_id,display_name,device_kind,channel,state," +
+      "token_sha256,created_at_ms,updated_at_ms) VALUES(?,?,?,'desktop','development','active',?,?,?)",
+    ).run(sharedDeviceId,deviceOwnerId,"Shared Desktop","desktop","cc".repeat(32),now,now);
+
+    f.database.database.prepare(
+      "INSERT INTO product_spaces(space_id,owner_user_id,name,state,created_at_ms,updated_at_ms) " +
+      "VALUES(?,?,?,'active',?,?)",
+    ).run(spaceId,f.ownerId,"Shared Work",now,now);
+    f.database.database.prepare(
+      "INSERT INTO product_projects(project_id,space_id,owner_user_id,name,state,created_at_ms,updated_at_ms) " +
+      "VALUES(?,?,?,?,'active',?,?)",
+    ).run(projectId,spaceId,f.ownerId,"Shared Project",now,now);
+    f.database.database.prepare(
+      "INSERT INTO product_space_devices(space_id,device_id,state,access_mode,created_at_ms) " +
+      "VALUES(?,?,'active','execute',?)",
+    ).run(spaceId,sharedDeviceId,now);
+    f.database.database.prepare(
+      "INSERT INTO product_project_device_bindings(project_id,device_id,state,allowed_capabilities_json,created_at_ms,updated_at_ms) " +
+      "VALUES(?,?,'active',?,?,?)",
+    ).run(projectId,sharedDeviceId,JSON.stringify(["computer.terminal"]),now,now);
+
+    const granted = await replaceOwnerMcpGrantGroupD1(f.database,{
+      ownerUserId:f.ownerId,
+      spaceId,
+      projectId,
+      deviceId:sharedDeviceId,
+      clientId:f.clientId,
+      profileKey:"shared-project",
+      capabilities:[{capability:"computer.terminal",accessMode:"write"}],
+      validUntilMs:null,
+    });
+    assert.equal(granted.ok,true);
+    assert.equal(granted.scope_kind,"project");
+
+    await ensureProductMcpTargetDiscoveryD1(f.database,f.ownerId,f.clientId);
+    const result = await listCanonicalProductTargetsD1(f.database,{
+      ownerUserId:f.ownerId,
+      clientKind:"product-mcp",
+      clientId:f.clientId,
+    });
+    assert.equal(result.ok,true);
+    const sharedTarget = result.targets.find(item => item.device_id === sharedDeviceId);
+    assert.ok(sharedTarget);
+    assert.equal(sharedTarget.device_name,"Shared Desktop");
+    assert.equal(sharedTarget.grant_groups.some(group => group.grant_group_id === granted.grant_group_id),true);
+  } finally { f.database.close(); }
+});
+
 test("Owner grant and authority reads are scoped to eligible Owner and exact device", async () => {
   const f = fixture();
   try {
