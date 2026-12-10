@@ -35,10 +35,11 @@ CREATE INDEX product_project_device_bindings_device_idx
 ALTER TABLE product_space_devices ADD COLUMN granted_by_user_id TEXT
  REFERENCES product_owners(owner_user_id) ON DELETE RESTRICT;
 ALTER TABLE product_space_devices ADD COLUMN updated_at_ms INTEGER;
+-- The old D1 projection did not retain the grant actor. Do not fabricate it;
+-- preserve NULL for historical rows while backfilling the recoverable timestamp.
 UPDATE product_space_devices
-SET granted_by_user_id=(SELECT owner_user_id FROM product_spaces s WHERE s.space_id=product_space_devices.space_id),
- updated_at_ms=created_at_ms
-WHERE granted_by_user_id IS NULL OR updated_at_ms IS NULL;
+SET updated_at_ms=created_at_ms
+WHERE updated_at_ms IS NULL;
 
 CREATE TABLE product_project_device_binding_intents (
  intent_id TEXT PRIMARY KEY,
