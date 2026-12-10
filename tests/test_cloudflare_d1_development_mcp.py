@@ -449,14 +449,24 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         self.assertIn("verifyGithubWebhookSignature", webhook_server)
         self.assertIn("crypto.subtle.verify", webhook_server)
         worker = WORKER.read_text(encoding="utf-8")
+        for symbol in (
+            "PRODUCT_OWNER_GITHUB_AUTHORIZATION_CHALLENGES_PATH",
+            "PRODUCT_OWNER_GITHUB_AUTHORIZATION_COMPLETIONS_PATH",
+            "PRODUCT_OWNER_GITHUB_REPOSITORY_CANDIDATES_PATH",
+            "PRODUCT_OWNER_GITHUB_REPOSITORY_SELECTIONS_PATH",
+            "PRODUCT_GITHUB_WEBHOOK_PATH",
+            "handleOwnerGithubAuthorizationD1",
+            "handleProductGithubWebhookD1",
+        ):
+            self.assertIn(symbol, worker)
         for route in (
             "/v3/owner/github/authorization-challenges",
             "/v3/owner/github/authorization-completions",
             "/v3/owner/github/repository-candidates",
             "/v3/owner/github/repository-selections",
-            "/v3/github/webhook",
         ):
-            self.assertIn(route, worker)
+            self.assertIn(route, owner_server)
+        self.assertIn("/v3/github/webhook", webhook_server)
         db.close()
 
     def test_forge_read_authorization_is_fenced_and_uses_only_d1_authority(self) -> None:
