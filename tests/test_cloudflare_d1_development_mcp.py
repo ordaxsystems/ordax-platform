@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKER = ROOT / "control-plane/cloudflare/dev/ordax-mcp-d1-dev.mjs"
 CONFIG = ROOT / "control-plane/cloudflare/wrangler.d1-dev.toml"
 MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0001_product_state.sql"
+CAPACITY_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0002_product_action_capacity_attestation.sql"
 
 
 class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
@@ -129,6 +130,7 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         for field in (
             "capabilities_json",
             "max_concurrent_jobs",
+            "remote_capacity_reported_at_ms",
             "instance_id",
             "catalog_digest",
             "desktop_session_json",
@@ -145,6 +147,18 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         self.assertIn("CAPABILITIES_JSON=CASE WHEN ?=1", source.upper())
         self.assertIn("/v3/device/transport/heartbeat", source)
         self.assertNotIn("/v3/product/device/presence", source)
+
+
+    def test_d1_capacity_attestation_has_a_separate_six_minute_clock(self) -> None:
+        migration = CAPACITY_MIGRATION.read_text(encoding="utf-8")
+        self.assertIn("ALTER TABLE product_device_presence", migration)
+        self.assertIn("remote_capacity_reported_at_ms INTEGER", migration)
+        source = WORKER.read_text(encoding="utf-8")
+        self.assertIn("remote_capacity_reported_at_ms=?", source)
+        self.assertIn("last_seen_at_ms>? ", source)
+        self.assertIn("now - 300000", source)
+        self.assertIn("now - 360000", source)
+        self.assertIn("ELSE last_seen_at_ms END", source)
 
 
 if __name__ == "__main__":
