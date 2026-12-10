@@ -11,6 +11,7 @@ WORKER = ROOT / "control-plane/cloudflare/dev/ordax-mcp-d1-dev.mjs"
 CONFIG = ROOT / "control-plane/cloudflare/wrangler.d1-dev.toml"
 MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0001_product_state.sql"
 CAPACITY_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0002_product_action_capacity_attestation.sql"
+OWNER_AUTH_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0003_product_owner_auth_eligibility.sql"
 
 
 class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
@@ -165,6 +166,18 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         self.assertIn("now - 300000", source)
         self.assertIn("now - 360000", source)
         self.assertIn("ELSE last_seen_at_ms END", source)
+
+    def test_d1_owner_and_oauth_eligibility_schema_is_versioned(self) -> None:
+        migration = OWNER_AUTH_MIGRATION.read_text(encoding="utf-8")
+        self.assertIn("CREATE TABLE product_owner_auth_eligibility", migration)
+        self.assertIn("deleted_at_ms INTEGER", migration)
+        self.assertIn("is_anonymous INTEGER NOT NULL", migration)
+        self.assertIn("confirmed_at_ms INTEGER", migration)
+        self.assertIn("banned_until_ms INTEGER", migration)
+        self.assertIn("account_exists INTEGER NOT NULL", migration)
+        self.assertIn("CREATE TABLE product_oauth_clients", migration)
+        self.assertIn("client_id TEXT PRIMARY KEY", migration)
+        self.assertIn("deleted_at_ms INTEGER", migration)
 
 
 if __name__ == "__main__":
