@@ -64,3 +64,17 @@ The DEV-only `POST /v3/owner/projects/onboarding` and `POST /v3/owner/projects` 
 The canonical inventory is the 48 entries in `product_postgres_store.ts`'s `RPC_SPECS`. The matrix in `product_store_d1_port_map.md` records the last chronological migration definition found for each RPC, separates the four proposal-only Workspace Resource functions, and groups the shared schema/authority dependencies. This is a source-to-D1 port map, not a claim that all 48 operations are already implemented in D1.
 
 The first published Store slice is deliberately limited to `ordax_owner_project_onboarding_state_v1` and `ordax_create_project_v1`. It adds the corresponding DEV-only D1 projection and authenticated Owner routes. The other 46 RPCs remain pending; in particular, GitHub authorization, device binding, all Workspace Resource operations, grant administration, action lifecycle, heartbeat, usage and target discovery are not declared ported.
+
+
+## Project↔Device binding (DEV only)
+
+Migration `0008_project_device_binding.sql` adds the canonical binding identity, local Project catalog reference, capability ceiling and partial active-binding uniqueness while preserving existing D1 binding rows. Historical rows receive a stable binding ID but keep a NULL local reference; the opaque Runtime catalog ID is not inferred. Space-device rows are backfilled with the owning Space's Owner and their original creation time. New Space-device writes require a grant actor and update timestamp. The migration also adds pending Owner→Device intents with a strict five-minute maximum and one pending intent per Project/Device.
+
+`dev/project_device_binding_d1_store.ts` ports `ordax_owner_create_project_device_binding_intent_v1`, `ordax_device_read_project_binding_intents_v1` and `ordax_device_confirm_project_binding_v1`. Owner intent creation authenticates with Supabase Auth and keeps the old eligibility projection fail-closed. Device read and confirmation require the enrolled active Device token. The Project row is the serialization point; confirmation revalidates eligibility, Device ownership, Space admin authority and the exact active GitHub repository. The final capability ceiling is the one from `20261208000100_project_workspace_capability_ceiling_v1.sql`. Binding is not a Product grant and never inserts grant rows.
+
+DEV-only routes:
+- `POST /v3/owner/projects/device-binding-intents`
+- `POST /v3/device/transport/project-binding-intents`
+- `POST /v3/device/transport/project-binding-confirm`
+
+Do not apply this migration to remote D1 or redeploy the DEV Worker until the complete Store port and end-to-end parity checks are ready.
