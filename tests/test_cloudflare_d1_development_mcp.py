@@ -10,6 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKER = ROOT / "control-plane/cloudflare/dev/ordax-mcp-d1-dev.mjs"
 CONFIG = ROOT / "control-plane/cloudflare/wrangler.d1-dev.toml"
 MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0001_product_state.sql"
+CAPACITY_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0002_product_action_capacity_attestation.sql"
+OWNER_AUTH_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0003_product_owner_auth_eligibility.sql"
 
 
 class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
@@ -72,6 +74,10 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
 
     def test_development_tools_do_not_dispatch_device_actions(self) -> None:
         source = WORKER.read_text(encoding="utf-8")
+        self.assertNotIn("product_d1_action_store", source)
+        self.assertNotIn("claimProductActionD1", source)
+        self.assertNotIn("startProductActionD1", source)
+        self.assertNotIn("reportProductActionD1", source)
         for tool in (
             "ordax_dev_status",
             "ordax_dev_targets",
@@ -129,6 +135,7 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         for field in (
             "capabilities_json",
             "max_concurrent_jobs",
+            "remote_capacity_reported_at_ms",
             "instance_id",
             "catalog_digest",
             "desktop_session_json",
@@ -142,9 +149,35 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         self.assertIn("authenticatedHeartbeatError(db, deviceId, tokenSha256", source)
         self.assertIn("D.TOKEN_SHA256=?", source.upper())
         self.assertIn("D.STATE IN ('PENDING_OWNER','ACTIVE')", source.upper())
-        self.assertIn("CAPABILITIES_JSON=CASE WHEN ?=1", source.upper())
+        self.assertIn("UPDATE PRODUCT_DEVICE_PRESENCE SET CAPABILITIES_JSON=?", source.upper())
+        self.assertIn("UPDATE PRODUCT_DEVICE_PRESENCE SET MAX_CONCURRENT_JOBS=?,REMOTE_CAPACITY_REPORTED_AT_MS=?", source.upper())
+        self.assertIn("ELSE LAST_SEEN_AT_MS END", source.upper())
         self.assertIn("/v3/device/transport/heartbeat", source)
         self.assertNotIn("/v3/product/device/presence", source)
+
+
+    def test_d1_capacity_attestation_has_a_separate_six_minute_clock(self) -> None:
+        migration = CAPACITY_MIGRATION.read_text(encoding="utf-8")
+        self.assertIn("ALTER TABLE product_device_presence", migration)
+        self.assertIn("remote_capacity_reported_at_ms INTEGER", migration)
+        source = WORKER.read_text(encoding="utf-8")
+        self.assertIn("remote_capacity_reported_at_ms=?", source)
+        self.assertIn("last_seen_at_ms>? ", source)
+        self.assertIn("now - 300000", source)
+        self.assertIn("now - 360000", source)
+        self.assertIn("ELSE last_seen_at_ms END", source)
+
+    def test_d1_owner_and_oauth_eligibility_schema_is_versioned(self) -> None:
+        migration = OWNER_AUTH_MIGRATION.read_text(encoding="utf-8")
+        self.assertIn("CREATE TABLE product_owner_auth_eligibility", migration)
+        self.assertIn("deleted_at_ms INTEGER", migration)
+        self.assertIn("is_anonymous INTEGER NOT NULL", migration)
+        self.assertIn("confirmed_at_ms INTEGER", migration)
+        self.assertIn("banned_until_ms INTEGER", migration)
+        self.assertIn("account_exists INTEGER NOT NULL", migration)
+        self.assertIn("CREATE TABLE product_oauth_clients", migration)
+        self.assertIn("client_id TEXT PRIMARY KEY", migration)
+        self.assertIn("deleted_at_ms INTEGER", migration)
 
 
 if __name__ == "__main__":

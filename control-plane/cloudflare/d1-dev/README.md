@@ -19,7 +19,16 @@ The unauthenticated MCP endpoint exposes aggregate reads only. The `POST /v3/dev
 
 `d1-dev/migrations/0001_product_state.sql` is the checked-in baseline for a fresh development D1 database. It was exported from the existing `ordax-product-state` schema. Cloudflare's internal `_cf_KV` and SQLite internal tables are intentionally excluded.
 
+`d1-dev/migrations/0002_product_action_capacity_attestation.sql` adds the separate timestamp used to expire Runtime capacity attestations. Apply it exactly once to an existing D1 database before deploying a Worker version that reads or writes `remote_capacity_reported_at_ms`.
+
 The existing D1 database is currently the development store; its existing test records are not reseeded by this worker or migration. Heartbeats are accepted only for devices in `pending_owner` or `active` state whose `token_sha256` matches the supplied device token.
+
+The Runtime may coalesce identical presence writes for five minutes, while online capacity is refreshed independently and expires after six minutes. Offline heartbeats must not renew either online last-seen time or capacity attestation.
+
+
+`0003_product_owner_auth_eligibility.sql` adds the D1 predicates corresponding to trusted Owner eligibility and live OAuth-client deletion state. Both tables start empty and are deliberately fail-closed; action-store mutations remain unmounted until the D1 authentication/bootstrap path and Owner grant issuance/revocation are implemented and tested.
+
+The action lifecycle implementation is maintained under `dev/product_d1_action_store.ts`, outside the canonical Worker source tree. It is not imported by the D1 MCP Worker or exposed as a public tool; this separation keeps the production release guard strict while the D1 adapter is being validated.
 
 ## Relationship to production
 

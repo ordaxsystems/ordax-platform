@@ -69,6 +69,12 @@ jobs:
           python scripts/cloudflare/assert_canonical_mcp_bundle.py "$outdir"
           find "$outdir" -maxdepth 2 -type f -print
           printf 'WORKER_BUNDLE=%s\n' "$outdir"
+      - name: Build isolated D1 development Worker without deployment authority
+        run: |
+          outdir="$RUNNER_TEMP/ordax-mcp-d1-dev-ci-worker"
+          rm -rf "$outdir"
+          (cd control-plane/cloudflare && npx --yes wrangler@4.141.0 deploy --dry-run --config wrangler.d1-dev.toml --outdir "$outdir")
+          test -n "$(find "$outdir" -maxdepth 2 -type f -print -quit)"
       - name: Publish exact tested Worker bundle
         uses: actions/upload-artifact@v4
         with:
@@ -81,6 +87,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -95,6 +104,7 @@ jobs:
           node --test control-plane/labs/relay/relay-mcp.e2e.test.mts
           node --test control-plane/labs/relay/spoke-process.e2e.test.mts
           python -m unittest tests.test_device_transport_contract
+          python -m unittest tests.test_cloudflare_d1_development_mcp
           python -m unittest tests.test_central_device_session_contract tests.test_product_action_scope_contract tests.test_cloudflare_device_scope_wiring tests.test_owner_device_computer_grants_contract tests.test_owner_device_intelligence_grants_contract tests.test_mcp_owner_grant_hint_contract tests.test_product_auth_contract tests.test_product_oauth_metadata tests.test_product_device_pairing_contract tests.test_product_link_aware_grants tests.test_product_grant_sql_runtime tests.test_central_durable_authority tests.test_openai_plugin_annotation_evidence tests.test_retired_global_operator_endpoints tests.test_legacy_mcp_retirement tests.test_canonical_mcp_release tests.test_cloudflare_deploy_source_freshness tests.test_least_privilege_production_deploy tests.test_secure_secret_cutover_script tests.test_product_postgres_authority tests.test_product_postgres_device_identity tests.test_repository_namespace_migration tests.test_supabase_applied_ledger_registry tests.test_artifact_authority_postflight tests.test_mcp_production_deploy_guard tests.test_hyperdrive_credential_recovery
 
       - name: Verify canonical MCP surface revision exists
@@ -102,6 +112,6 @@ jobs:
           node --test control-plane/tests/product_mcp_surface_revision.test.mts
           test -f control-plane/cloudflare/src/product_mcp_entry.ts
           test -f control-plane/cloudflare/wrangler.mcp.toml
-          # D1 migrations are physically gone. Product authority is
-          # PostgreSQL-only; never require an obsolete D1 artifact in CI.
+          # Production still binds to the PostgreSQL authority until a
+          # fully tested D1 cutover. The isolated D1 dev worker is built above.
           test ! -d control-plane/cloudflare/migrations

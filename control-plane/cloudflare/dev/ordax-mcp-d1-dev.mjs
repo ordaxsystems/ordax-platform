@@ -142,42 +142,87 @@ async function handleDeviceHeartbeat(request, db) {
 
   const now = Date.now();
   const online = status !== "offline" ? 1 : 0;
+  const force = online === 0 ? 1 : 0;
   const maxConcurrentJobs = rawCapacity === undefined ? 4 : rawCapacity;
-  try {
-    const result = await db.prepare(
-      "INSERT INTO product_device_presence " +
-        "(device_id,online,last_seen_at_ms,runtime_kind,agent_version,capability_digest," +
-        "capabilities_json,max_concurrent_jobs,instance_id,catalog_digest,desktop_session_json,updated_at_ms) " +
-        "SELECT d.device_id,?,?,?,?,?,?,?,?,?,?,? FROM product_devices d " +
-        "WHERE d.device_id=? AND d.token_sha256=? AND d.state IN ('pending_owner','active') " +
-        "ON CONFLICT(device_id) DO UPDATE SET " +
-        "online=excluded.online,last_seen_at_ms=excluded.last_seen_at_ms," +
-        "runtime_kind=excluded.runtime_kind,agent_version=excluded.agent_version," +
-        "capability_digest=excluded.capability_digest," +
-        "capabilities_json=CASE WHEN ?=1 THEN excluded.capabilities_json ELSE product_device_presence.capabilities_json END," +
-        "max_concurrent_jobs=excluded.max_concurrent_jobs," +
-        "instance_id=excluded.instance_id,catalog_digest=excluded.catalog_digest," +
-        "desktop_session_json=excluded.desktop_session_json,updated_at_ms=excluded.updated_at_ms",
+  const desktopSessionJson = desktopSession === null ? null : JSON.stringify(desktopSession);
+  const insertSql =
+    "INSERT INTO product_device_presence " +
+      "(device_id,online,last_seen_at_ms,runtime_kind,agent_version,capability_digest," +
+      "instance_id,catalog_digest,desktop_session_json,updated_at_ms) " +
+      "SELECT d.device_id,?,?,?,?,?,?,?,?,? FROM product_devices d " +
+      "WHERE d.device_id=? AND d.token_sha256=? AND d.state IN ('pending_owner','active') " +
+      "ON CONFLICT(device_id) DO NOTHING";
+  const updateSql =
+    "UPDATE product_device_presence SET " +
+      "online=?," +
+      "last_seen_at_ms=CASE WHEN ?=1 THEN ? ELSE last_seen_at_ms END," +
+      "runtime_kind=?,agent_version=?,capability_digest=?,instance_id=?,catalog_digest=?," +
+      "desktop_session_json=?,updated_at_ms=? " +
+    "WHERE device_id=? AND EXISTS (" +
+      "SELECT 1 FROM product_devices d WHERE d.device_id=? AND d.token_sha256=? " +
+      "AND d.state IN ('pending_owner','active')) " +
+      "AND (?=1 OR online IS NOT ? OR runtime_kind IS NOT ? OR agent_version IS NOT ? " +
+      "OR capability_digest IS NOT ? OR instance_id IS NOT ? OR catalog_digest IS NOT ? " +
+      "OR desktop_session_json IS NOT ? OR updated_at_ms<=?)";
+  const capacitySql =
+    "UPDATE product_device_presence SET max_concurrent_jobs=?,remote_capacity_reported_at_ms=? " +
+    "WHERE device_id=? AND online=1 AND last_seen_at_ms<=? AND last_seen_at_ms>? " +
+    "AND EXISTS (SELECT 1 FROM product_devices d WHERE d.device_id=? AND d.token_sha256=? " +
+    "AND d.state IN ('pending_owner','active'))";
+  const statements = [
+    db.prepare(insertSql).bind(
+      online, online === 1 ? now : null, runtimeKind, agentVersion, capabilityDigest,
+      desktopInstance.instanceId, desktopInstance.catalogDigest, desktopSessionJson, now,
+      deviceId, tokenSha256,
+    ),
+    db.prepare(updateSql).bind(
+      online, online, now, runtimeKind, agentVersion, capabilityDigest,
+      desktopInstance.instanceId, desktopInstance.catalogDigest, desktopSessionJson, now,
+      deviceId, deviceId, tokenSha256, force,
+      online, runtimeKind, agentVersion, capabilityDigest,
+      desktopInstance.instanceId, desktopInstance.catalogDigest, desktopSessionJson,
+      now - 300000,
+    ),
+  ];
+  if (online === 1) {
+    statements.push(db.prepare(capacitySql).bind(
+      maxConcurrentJobs, now, deviceId, now, now - 360000, deviceId, tokenSha256,
+    ));
+  }
+  if (actions !== undefined && online === 1) {
+    statements.push(db.prepare(
+      "UPDATE product_device_presence SET capabilities_json=? " +
+      "WHERE device_id=? AND online=1 AND capability_digest=? " +
+      "AND last_seen_at_ms<=? AND last_seen_at_ms>? " +
+      "AND EXISTS (SELECT 1 FROM product_devices d WHERE d.device_id=? AND d.token_sha256=? " +
+      "AND d.state IN ('pending_owner','active'))",
     ).bind(
-      online,
-      now,
-      runtimeKind,
-      agentVersion,
-      capabilityDigest,
-      actions === undefined ? null : JSON.stringify(actions),
-      maxConcurrentJobs,
-      desktopInstance.instanceId,
-      desktopInstance.catalogDigest,
-      desktopSession === null ? null : JSON.stringify(desktopSession),
-      now,
-      deviceId,
-      tokenSha256,
-      actions === undefined ? 0 : 1,
-    ).run();
+      JSON.stringify(actions), deviceId, capabilityDigest, now, now - 360000, deviceId, tokenSha256,
+    ));
+  }
 
-    const changes = Number(result.meta?.changes ?? 0);
-    if (changes !== 1) return json({ ok: false, error: "invalid_device_token" }, 401);
-    return json({ ok: true, recorded: true, server_time: new Date().toISOString() });
+  try {
+    const results = await db.batch(statements);
+    const inserted = Number(results[0]?.meta?.changes ?? 0) === 1;
+    const presenceUpdated = Number(results[1]?.meta?.changes ?? 0) === 1;
+    const recorded = inserted || presenceUpdated;
+
+    if (!recorded && !(await deviceTokenAccepted(db, deviceId, tokenSha256).catch(() => false))) {
+      return json({ ok: false, error: "invalid_device_token" }, 401);
+    }
+    if (online === 1) {
+      const capacityIndex = 2;
+      if (Number(results[capacityIndex]?.meta?.changes ?? 0) !== 1) {
+        return json({ ok: false, error: "product_capacity_unavailable" }, 503);
+      }
+      if (actions !== undefined &&
+          Number(results[capacityIndex + 1]?.meta?.changes ?? 0) !== 1) {
+        return json({ ok: false, error: "product_capacity_unavailable" }, 503);
+      }
+    } else if (!recorded) {
+      return json({ ok: false, error: "product_capacity_unavailable" }, 503);
+    }
+    return json({ ok: true, recorded, server_time: new Date().toISOString() });
   } catch {
     return json({ ok: false, error: "product_capacity_unavailable" }, 503);
   }
