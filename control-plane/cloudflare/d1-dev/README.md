@@ -13,13 +13,13 @@ This is an **isolated development-only MCP** used while the operational data lay
 
 This worker has **no Supabase, PostgreSQL, Hyperdrive, OAuth, or user-auth dependency**. Its currently published tool surface is deliberately read-only: status, device inventory, recent action receipts (redacted fields only), and schema inventory. It never dispatches commands or writes to devices.
 
-The unauthenticated workers.dev endpoint is therefore restricted to read-only development diagnostics. Do not add write or computer-control tools here until device-level credentials, action authorization, idempotency, leasing, and Runtime attestation have been ported and tested.
+The unauthenticated MCP endpoint exposes only reads. The heartbeat endpoint requires the already-enrolled device token (hashed and compared inside D1) and is the only write path. Do not add action-queue writes or computer-control tools here until Owner authorization, grants, idempotency, leasing, and Runtime attestation have been ported and tested.
 
 ## D1 schema
 
 `d1-dev/migrations/0001_product_state.sql` is the checked-in baseline for a fresh development D1 database. It was exported from the existing `ordax-product-state` schema. Cloudflare's internal `_cf_KV` and SQLite internal tables are intentionally excluded.
 
-The existing D1 database is currently the development store; its existing test records are not reseeded by this worker or migration.
+The existing D1 database is currently the development store; its existing test records are not reseeded by this worker or migration. Heartbeats are accepted only for devices in `pending_owner` or `active` state whose `token_sha256` matches the supplied device token.
 
 ## Relationship to production
 
