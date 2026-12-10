@@ -12,7 +12,12 @@ import {
 type StatementCall = { sql: string; values: unknown[] };
 class MockStatement {
   values: unknown[] = [];
-  constructor(private db: MockD1, readonly sql: string) {}
+  private db: MockD1;
+  readonly sql: string;
+  constructor(db: MockD1, sql: string) {
+    this.db = db;
+    this.sql = sql;
+  }
   bind(...values: unknown[]) { this.values = values; return this; }
   async first<T>() {
     this.db.firstCalls.push({ sql: this.sql, values: this.values });
