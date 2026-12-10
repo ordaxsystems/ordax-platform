@@ -432,7 +432,7 @@ test("Project target projection includes a Device shared from another Owner in t
     f.database.database.prepare(
       "INSERT INTO product_devices(device_id,owner_user_id,display_name,device_kind,channel,state," +
       "token_sha256,created_at_ms,updated_at_ms) VALUES(?,?,?,'desktop','development','active',?,?,?)",
-    ).run(sharedDeviceId,deviceOwnerId,"Shared Desktop","desktop","cc".repeat(32),now,now);
+    ).run(sharedDeviceId,deviceOwnerId,"Shared Desktop","cc".repeat(32),now,now);
 
     f.database.database.prepare(
       "INSERT INTO product_spaces(space_id,owner_user_id,name,state,created_at_ms,updated_at_ms) " +
