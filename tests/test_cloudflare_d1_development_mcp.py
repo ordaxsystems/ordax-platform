@@ -17,7 +17,9 @@ OWNER_AUTH_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0003_p
 OWNER_GRANT_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0004_owner_grant_and_client_projection.sql"
 DEPLOY_WORKFLOW = ROOT / ".github/workflows/ordax-mcp-d1-dev-deploy.yml"
 TARGET_PROJECTION_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0005_product_target_discovery_projection.sql"
-FORGE_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0006_forge_gateway.sql"\nPROJECT_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0007_project_onboarding.sql"\nPROJECT_STORE = ROOT / "control-plane/cloudflare/dev/project_onboarding_d1_store.ts"
+FORGE_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0006_forge_gateway.sql"
+PROJECT_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0007_project_onboarding.sql"
+PROJECT_STORE = ROOT / "control-plane/cloudflare/dev/project_onboarding_d1_store.ts"
 
 
 class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
@@ -287,6 +289,54 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
             )
         db.close()
 
+
+
+    def test_project_onboarding_migration_preserves_owner_space_and_project_constraints(self) -> None:
+        db = sqlite3.connect(":memory:")
+        db.execute("PRAGMA foreign_keys=ON")
+        db.executescript(MIGRATION.read_text(encoding="utf-8"))
+        db.executescript(OWNER_GRANT_MIGRATION.read_text(encoding="utf-8"))
+        db.executescript(PROJECT_MIGRATION.read_text(encoding="utf-8"))
+        owner = "123e4567-e89b-12d3-a456-426614174000"
+        space = "123e4567-e89b-12d3-a456-426614174001"
+        project = "123e4567-e89b-12d3-a456-426614174002"
+        db.execute("INSERT INTO product_owners VALUES(?,?,?,?,?,?)",
+                   (owner, "https://issuer.example/auth/v1", owner, "active", 1, 1))
+        db.execute(
+            "INSERT INTO product_spaces(space_id,owner_user_id,name,state,created_at_ms,updated_at_ms,kind) "
+            "VALUES(?,?,?,'active',1,1,'work')", (space, owner, "Workspace"))
+        db.execute(
+            "INSERT INTO product_projects(project_id,space_id,owner_user_id,name,state,created_at_ms,updated_at_ms) "
+            "VALUES(?,?,?,?,'active',1,1)", (project, space, owner, "Project"))
+        db.execute(
+            "INSERT INTO product_project_details(project_id,created_by_user_id,kind,metadata_json,created_at_ms) "
+            "VALUES(?,?,?,'{}',1)", (project, owner, "development"))
+        self.assertEqual(
+            db.execute("SELECT kind FROM product_project_details WHERE project_id=?", (project,)).fetchone()[0],
+            "development")
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.execute(
+                "INSERT INTO product_project_details(project_id,created_by_user_id,kind,metadata_json,created_at_ms) "
+                "VALUES(?,?,?,'{}',1)", (project, owner, "invalid"))
+        db.close()
+
+    def test_project_onboarding_store_fails_closed_and_repeats_authority_at_write(self) -> None:
+        source = PROJECT_STORE.read_text(encoding="utf-8")
+        self.assertIn("ON CONFLICT(issuer,subject_id) DO NOTHING", source)
+        self.assertIn("product_owner_auth_eligibility", source)
+        self.assertIn("account_exists=1", source)
+        self.assertIn("trusted_actor_auth_ineligible", source)
+        self.assertIn("s.owner_user_id", source)
+        self.assertIn("INSERT INTO product_projects", source)
+        self.assertIn("env.DB.batch([", source)
+        self.assertIn("WHERE s.space_id=? AND s.state='active'", source)
+        self.assertIn("m.role='admin'", source)
+        worker = WORKER.read_text(encoding="utf-8")
+        self.assertIn("authenticateProductRequest", worker)
+        self.assertIn("authorizeProductOwnerIdentity", worker)
+        self.assertIn('"/v3/owner/projects"', worker)
+        self.assertIn('"/v3/owner/projects/onboarding"', worker)
+        self.assertNotIn("payload.owner_user_id", worker)
 
 
 if __name__ == "__main__":
