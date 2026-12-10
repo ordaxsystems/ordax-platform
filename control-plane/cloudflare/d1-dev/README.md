@@ -61,9 +61,9 @@ The DEV-only `POST /v3/owner/projects/onboarding` and `POST /v3/owner/projects` 
 
 ## 48-RPC Store migration inventory
 
-The canonical inventory is the 48 entries in `product_postgres_store.ts`'s `RPC_SPECS`. The matrix in `product_store_d1_port_map.md` records the last chronological migration definition found for each RPC, separates the four proposal-only Workspace Resource functions, and groups the shared schema/authority dependencies. This is a source-to-D1 port map, not a claim that all 48 operations are already implemented in D1.
+The canonical inventory is the 48 entries in `product_postgres_store.ts`'s `RPC_SPECS`. The matrix in `product_store_d1_port_map.md` records the last chronological migration definition found for each RPC, separates the four Workspace Resource functions, ported from the proposal source, and groups the shared schema/authority dependencies. This is a source-to-D1 port map, not a claim that all 48 operations are already implemented in D1.
 
-Published Store slices currently port 12 of the 48 Product Store RPCs: Owner onboarding/Project creation (#1–2), Project↔Device binding (#3–5), GitHub authorization and signed revocation (#6–11), plus fenced Forge read authorization (#16). The other 36 RPCs remain pending; all Workspace Resource operations, grant administration, the remaining action lifecycle, heartbeat, usage and target discovery remain pending.
+Published Store slices currently port 16 of the 48 Product Store RPCs: Owner onboarding/Project creation (#1–2), Project↔Device binding (#3–5), GitHub authorization and signed revocation (#6–11), Workspace Resource authority (#12–15), plus fenced Forge read authorization (#16). The other 32 RPCs remain pending; grant administration, the remaining action lifecycle, heartbeat, usage and target discovery remain pending.
 
 
 ## Project↔Device binding (DEV only)
@@ -96,3 +96,16 @@ The webhook handler verifies HMAC-SHA256 over the raw request body before parsin
 DEV routes: `POST /v3/owner/github/authorization-challenges`, `POST /v3/owner/github/authorization-completions`, `GET /v3/owner/github/repository-candidates`, `POST /v3/owner/github/repository-selections`, and `POST /v3/github/webhook`.
 
 GitHub OAuth routes remain unavailable until `PRODUCT_GITHUB_APP_CLIENT_ID`, `PRODUCT_GITHUB_APP_CLIENT_SECRET`, `PRODUCT_GITHUB_APP_PKCE_SECRET` and `PRODUCT_GITHUB_APP_INSTALL_URL` are configured as Worker variables/secrets. Webhook ingress is hidden unless `PRODUCT_GITHUB_APP_WEBHOOK_ENABLED=enabled` and `PRODUCT_GITHUB_APP_WEBHOOK_SECRET` are configured. No secret values are committed.
+
+## Workspace Resource authority (DEV only)
+
+Migration `0011_project_workspace_resource_authority.sql` adds the Owner/client/lab authority, workspace resource binding and Owner intent tables. `dev/project_workspace_resource_d1_store.ts` ports `ordax_approve_project_workspace_resource_v1`, `ordax_commit_project_workspace_resource_v1`, `ordax_revoke_project_workspace_resource_v1` and `ordax_verify_project_workspace_resource_v1` (RPCs #12–15). Owner approval creates the authority and a five-minute intent; the Device commit binds the resource for at most one hour, capped by the parent grant's `valid_until`, and consumes the intent atomically in the same D1 batch. Verification is a read-only internal operation used by the Device proof route; it has no route of its own. Revocation revokes intents and bindings through the lab authority and does not require a live consent or grant. Project access is Space admin/owner membership plus an active Project owned by that Owner; Owner eligibility stays fail-closed.
+
+DEV-only routes:
+- `POST /v3/owner/workspace-resources/approvals`
+ - `DELETE /v3/owner/workspace-resources/{resourceId}?client_id=...`
+ - `POST /v3/device/transport/workspace-confirm`
+ - `POST /v3/device/transport/workspace-proof`
+
+ Do not apply this migration to remote D1 or redeploy the DEV Worker until the complete Store port and end-to-end parity checks are ready.
+ 
