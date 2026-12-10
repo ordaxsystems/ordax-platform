@@ -403,6 +403,34 @@ test("Owner Project grants require active admin, executable Space device and pro
     assert.equal(granted.ok, true);
     assert.equal(granted.scope_kind, "project");
 
+    // A Space Admin may grant a Device owned by another Owner after the
+    // canonical execute membership and project capability binding exist.
+    const collaboratorOwner = randomUUID();
+    const collaboratorDevice = randomUUID();
+    f.database.database.prepare(
+      "INSERT INTO product_owners(owner_user_id,issuer,subject_id,state,created_at_ms,updated_at_ms) " +
+      "VALUES(?,?,?,'active',?,?)",
+    ).run(collaboratorOwner,"https://ordax.example","collaborator",now,now);
+    f.database.database.prepare(
+      "INSERT INTO product_devices(device_id,owner_user_id,display_name,device_kind,channel,state," +
+      "token_sha256,created_at_ms,updated_at_ms) VALUES(?,?,?,'desktop','development','active',?,?,?)",
+    ).run(collaboratorDevice,collaboratorOwner,"Shared Desktop","de".repeat(32),now,now);
+    f.database.database.prepare(
+      "INSERT INTO product_space_devices(space_id,device_id,state,access_mode,created_at_ms) " +
+      "VALUES(?,?,'active','execute',?)",
+    ).run(spaceId,collaboratorDevice,now);
+    f.database.database.prepare(
+      "INSERT INTO product_project_device_bindings(project_id,device_id,state,allowed_capabilities_json,created_at_ms,updated_at_ms) " +
+      "VALUES(?,?,'active',?,?,?)",
+    ).run(projectId,collaboratorDevice,JSON.stringify(["computer.terminal"]),now,now);
+    const sharedGrant = await replaceOwnerMcpGrantGroupD1(f.database,{
+      ownerUserId:f.ownerId,spaceId,projectId,deviceId:collaboratorDevice,
+      clientId:f.clientId,profileKey:"shared-project",
+      capabilities:[{capability:"computer.terminal",accessMode:"write"}],
+      validUntilMs:null,
+    });
+    assert.equal(sharedGrant.ok,true);
+
     f.database.database.prepare(
       "UPDATE product_space_devices SET access_mode='observe' WHERE space_id=? AND device_id=?",
     ).run(spaceId, f.deviceId);
@@ -536,7 +564,7 @@ test("target discovery creates one public-client read grant and does not churn i
   const f = fixture();
   try {
     const first = await ensureProductMcpTargetDiscoveryD1(f.database,f.ownerId,f.clientId);
-    assert.equal(first.ok,true,JSON.stringify(first));
+    assert.equal(first.ok,true);
     assert.equal(first.devices_granted,1);
     assert.equal(first.grants_created,1);
 
