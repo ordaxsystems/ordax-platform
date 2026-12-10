@@ -43,9 +43,9 @@ The final-definition column is the last chronological migration in the checked-i
 | 31 | `ordax_revoke_owner_product_device_v1` | `20261130195000_owner_mcp_device_revoke_v2.sql` | **Ported in this slice** |
 | 32 | `ordax_replace_owner_mcp_grant_group_v1` | `20261130190000_owner_dev_full_computer_blender_v1.sql` | **Ported in this slice** |
 | 33 | `ordax_revoke_owner_mcp_grant_group_v1` | `20261016063000_owner_mcp_grant_authority_v1.sql` | **Ported in this slice** |
-| 34 | `ordax_bind_central_conversation_v1` | `20261007213500_central_durable_conversation_binding_v1.sql` | Pending |
-| 35 | `ordax_verify_central_conversation_v1` | `20261007213500_central_durable_conversation_binding_v1.sql` | Pending |
-| 36 | `ordax_revoke_central_conversation_v1` | `20261007213500_central_durable_conversation_binding_v1.sql` | Pending |
+| 34 | `ordax_bind_central_conversation_v1` | `20261007213500_central_durable_conversation_binding_v1.sql` | **Ported in this slice** |
+| 35 | `ordax_verify_central_conversation_v1` | `20261007213500_central_durable_conversation_binding_v1.sql` | **Ported in this slice** |
+| 36 | `ordax_revoke_central_conversation_v1` | `20261007213500_central_durable_conversation_binding_v1.sql` | **Ported in this slice** |
 | 37 | `ordax_list_product_targets_v1` | `20261208110000_product_target_metadata_projection_v1.sql` | Pending |
 | 38 | `ordax_record_product_heartbeat_v1` | `20261208100000_product_heartbeat_rpc_canonical_v1.sql` | Pending |
 | 39 | `ordax_authenticated_product_heartbeat_v1` | `20261208100000_product_heartbeat_rpc_canonical_v1.sql` | Pending |
@@ -80,8 +80,8 @@ The final-definition column is the last chronological migration in the checked-i
 - Eligibility remains fail-closed via the existing account-status projection. No identity table/bootstrap was added. No GitHub connection or Product grant is created by Project onboarding.
 - Workspace Resource authority (#12–15) is ported through migration `0011_project_workspace_resource_authority.sql` and the DEV-only D1 store/routes; the proposal source is not an applied PostgreSQL migration.
 - Owner grant/device administration (#29–33) is ported through the canonical Owner handler with D1 persistence in `dev/owner_grant_admin_d1_routes.ts`; the signed Owner JWT boundary, strict request schema and registered grant profiles are reused without duplicating authorization.
-- Generic grant-group RPCs (#27–28) are implemented by `replaceRemoteGrantGroupD1` and `revokeRemoteGrantGroupD1` in `dev/product_d1_action_store.ts`. Replacement rechecks Owner eligibility and Device/Space/Project authority, enforces the Project capability ceiling, atomically revokes the prior matching profile and inserts the new capability set. The baseline D1 `client_id NOT NULL` constraint is preserved with an internal reserved sentinel for the canonical nullable identity; accepted client IDs cannot collide with it. No new public route is mounted because the canonical PostgreSQL RPCs were storage boundaries, not public endpoints.
-- Remaining 15 RPCs are pending: central sessions, heartbeat, usage, target discovery and device enrollment/identity.
+- Generic grant-group RPCs (#27–28) are implemented by `replaceRemoteGrantGroupD1` and `revokeRemoteGrantGroupD1` in `dev/product_d1_action_store.ts`. Replacement rechecks Owner eligibility and Device/Space/Project authority, enforces the Project capability ceiling, atomically revokes the prior matching profile and inserts the new capability set. The baseline D1 `client_id NOT NULL` constraint is preserved with an internal reserved sentinel for the canonical nullable identity; accepted client IDs cannot collide with it. No new public route is mounted because the canonical PostgreSQL RPCs were storage boundaries, not public endpoints. Central conversation sessions (#34–36) are implemented by `bindProductCentralConversationD1`, `verifyProductCentralConversationD1` and `revokeProductCentralConversationD1` in `dev/product_d1_central_session_store.ts`, backed by migration `0012_central_conversation_bindings.sql`. Only the SHA-256 of the provider correlation marker is stored, never the marker itself. Bind and verify require the Owner to stay eligible (fail-closed) and a live `product-mcp` read grant for the exact client, device and scope, within 30 minutes; exact replay is idempotent. Revocation is never blocked by the eligibility gate, so the system can always revoke. These are trusted-server operations only: no model-facing route and no public HTTP route is mounted.
+- Remaining 12 RPCs are pending: heartbeat, usage, target discovery and device enrollment/identity.
 
 
 ## Project↔Device binding slice (DEV only)
