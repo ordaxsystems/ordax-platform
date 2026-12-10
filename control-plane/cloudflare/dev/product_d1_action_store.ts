@@ -755,7 +755,7 @@ export async function listOwnerMcpRemoteAuthorityD1(
   return { ok: true, device_id: deviceId, clients, grant_groups: grantGroups };
 }
 
-function canonicalActionPayload(value: unknown): string | null {
+export function canonicalActionPayload(value: unknown): string | null {
   const visit = (item: unknown, depth: number): string | null => {
     if (depth > 64) return null;
     if (typeof item === "string") return item.includes(String.fromCharCode(0)) ? null : JSON.stringify(item);
