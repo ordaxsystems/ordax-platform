@@ -24,6 +24,8 @@ import {
   listCanonicalProductTargetsD1,
 } from "../cloudflare/dev/product_d1_action_store.ts";
 import { handleProductD1DeviceTransport } from "../cloudflare/dev/product_d1_device_transport.ts";
+import { handleProductOwnerGrantAdminD1 } from "../cloudflare/dev/owner_grant_admin_d1_routes.ts";
+import { env as authEnv, owner as authOwner, token, withIssuer } from "./product_mcp_test_fixtures.mts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS = path.resolve(HERE, "../cloudflare/d1-dev/migrations");
@@ -72,10 +74,10 @@ class SqliteD1 {
 
 const sha256 = value => createHash("sha256").update(value, "utf8").digest("hex");
 
-function fixture() {
+function fixture(ownerUserId = randomUUID()) {
   const database = new SqliteD1();
   const now = Date.now();
-  const ownerId = randomUUID();
+  const ownerId = ownerUserId;
   const deviceId = randomUUID();
   const grantGroupId = randomUUID();
   const grantId = randomUUID();
@@ -937,4 +939,64 @@ test("expired queued actions and orphaned running attempts are retired safely", 
     ).get(orphan.requestId);
     assert.deepEqual({ ...audit }, { reason: "execution_outcome_unconfirmed", decision: "deny" });
   } finally { f.database.close(); }
+});
+
+
+test("Owner D1 grant administration reuses canonical JWT boundary and routes every admin operation to D1", async () => {
+  await withIssuer(async () => {
+    const f = fixture(authOwner);
+    try {
+      const bearer = await token({ client_id: null });
+      const routeEnv = { ...authEnv, DB: f.database };
+      const headers = { authorization: "Bearer " + bearer, "content-type": "application/json" };
+      const call = (url, init = {}) => handleProductOwnerGrantAdminD1(
+        new Request("https://mcp.example" + url, { headers, ...init }),
+        routeEnv,
+      );
+
+      const devices = await call("/v3/owner/devices");
+      assert.equal(devices.status, 200);
+      const devicesBody = await devices.json();
+      assert.equal(devicesBody.schema, "ordax.owner-mcp-devices/1");
+      assert.equal(devicesBody.devices[0].device_id, f.deviceId);
+
+      const authority = await call("/v3/owner/remote-authority?device_id=" + f.deviceId);
+      assert.equal(authority.status, 200);
+      const authorityBody = await authority.json();
+      assert.equal(authorityBody.device_id, f.deviceId);
+      assert.equal(authorityBody.grant_groups.length, 1);
+
+      const grant = await call("/v3/owner/remote-grant-groups", {
+        method: "POST",
+        body: JSON.stringify({
+          client_id: f.clientId,
+          device_id: f.deviceId,
+          profile_key: "full-computer-control",
+          space_id: null,
+          project_id: null,
+          valid_until: null,
+        }),
+      });
+      assert.equal(grant.status, 200);
+      const grantBody = await grant.json();
+      assert.equal(grantBody.ok, true);
+      assert.equal(grantBody.scope_kind, "device");
+
+      const revokedGrant = await call(
+        "/v3/owner/remote-grant-groups/" + grantBody.grant_group_id + "?client_id=" + f.clientId,
+        { method: "DELETE" },
+      );
+      assert.equal(revokedGrant.status, 200);
+      assert.equal((await revokedGrant.json()).ok, true);
+
+      const revokedDevice = await call("/v3/owner/devices/" + f.deviceId, { method: "DELETE" });
+      assert.equal(revokedDevice.status, 200);
+      assert.equal((await revokedDevice.json()).revoked, true);
+      assert.equal(f.database.database.prepare(
+        "SELECT state FROM product_devices WHERE device_id=?",
+      ).get(f.deviceId).state, "revoked");
+    } finally {
+      f.database.close();
+    }
+  });
 });

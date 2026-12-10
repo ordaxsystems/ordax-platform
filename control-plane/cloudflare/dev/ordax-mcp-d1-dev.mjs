@@ -29,6 +29,7 @@ import {
   handleProductD1DeviceTransport,
   PRODUCT_D1_DEVICE_TRANSPORT_PREFIX,
 } from "./product_d1_device_transport.ts";
+import { handleProductOwnerGrantAdminD1, isProductOwnerGrantAdminD1Path } from "./owner_grant_admin_d1_routes.ts";
 
 const PROTOCOL_VERSION = "2025-03-26";
 const MAX_BODY_BYTES = 64 * 1024;
@@ -514,6 +515,7 @@ export default {
       PRODUCT_OWNER_GITHUB_REPOSITORY_CANDIDATES_PATH,PRODUCT_OWNER_GITHUB_REPOSITORY_SELECTIONS_PATH].includes(url.pathname))
       return handleOwnerGithubAuthorizationD1(request,env);
     if (url.pathname === PRODUCT_GITHUB_WEBHOOK_PATH) return handleProductGithubWebhookD1(request,env);
+    if (isProductOwnerGrantAdminD1Path(url.pathname)) return handleProductOwnerGrantAdminD1(request,env);
     if (url.pathname === OWNER_PROJECTS_PATH) return handleOwnerProjectRequest(request, env, false);
     if (url.pathname === OWNER_PROJECT_ONBOARDING_PATH) return handleOwnerProjectRequest(request, env, true);
     if (url.pathname === PRODUCT_FORGE_RPC_PATH) return handleForgeRpc(request, env);

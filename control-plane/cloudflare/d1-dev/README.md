@@ -63,7 +63,7 @@ The DEV-only `POST /v3/owner/projects/onboarding` and `POST /v3/owner/projects` 
 
 The canonical inventory is the 48 entries in `product_postgres_store.ts`'s `RPC_SPECS`. The matrix in `product_store_d1_port_map.md` records the last chronological migration definition found for each RPC, separates the four Workspace Resource functions, ported from the proposal source, and groups the shared schema/authority dependencies. This is a source-to-D1 port map, not a claim that all 48 operations are already implemented in D1.
 
-Published Store slices currently port 16 of the 48 Product Store RPCs: Owner onboarding/Project creation (#1–2), Project↔Device binding (#3–5), GitHub authorization and signed revocation (#6–11), Workspace Resource authority (#12–15), plus fenced Forge read authorization (#16). The other 32 RPCs remain pending; grant administration, the remaining action lifecycle, heartbeat, usage and target discovery remain pending.
+Published Store slices currently port 21 of the 48 Product Store RPCs: Owner onboarding/Project creation (#1–2), Project↔Device binding (#3–5), GitHub authorization and signed revocation (#6–11), Workspace Resource authority (#12–15), fenced Forge read authorization (#16), and Owner grant/device administration (#29–33). The other 27 RPCs remain pending; generic grant-group operations (#27–28), remaining action lifecycle, central sessions, heartbeat, usage, target discovery and device enrollment/identity remain pending.
 
 
 ## Project↔Device binding (DEV only)
@@ -109,3 +109,19 @@ DEV-only routes:
 
  Do not apply this migration to remote D1 or redeploy the DEV Worker until the complete Store port and end-to-end parity checks are ready.
  
+
+
+## Owner grant and device administration (DEV only)
+
+`dev/owner_grant_admin_d1_routes.ts` injects the existing D1 Owner grant/device stores into the canonical `src/product_owner_grant_admin.ts`. The shared handler remains responsible for signed Supabase Owner JWT verification, pinned first-party Owner identity, strict request parsing, registered grant profiles and public response validation; the adapter replaces only persistence. It does not create a parallel Owner identity or duplicate authorization logic.
+
+DEV-only routes:
+- `GET /v3/owner/devices`
+- `DELETE /v3/owner/devices/:device_id`
+- `GET /v3/owner/remote-authority?device_id=...`
+- `POST /v3/owner/remote-grant-groups`
+- `DELETE /v3/owner/remote-grant-groups/:group_id?client_id=...`
+
+The adapter uses the existing `listOwnerMcpDevicesD1`, `listOwnerMcpRemoteAuthorityD1`, `replaceOwnerMcpGrantGroupD1`, `revokeOwnerMcpGrantGroupD1` and `revokeOwnerProductDeviceD1` functions in `product_d1_action_store.ts`. It converts the canonical validated ISO expiry into the D1 millisecond representation. Owner eligibility and active OAuth consent remain fail-closed; project grants still require active Space admin authority, executable Space-device access and the active Project binding capability ceiling. Device revocation atomically revokes its grant groups, retires the device and clears online presence.
+
+This slice uses the existing D1 schema from `0001` and `0004`; no new migration is required. The DEV Worker public MCP tool surface remains read-only, and production Worker/Hyperdrive are untouched.
