@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import re
+import sqlite3
 import tomllib
 import unittest
 from pathlib import Path
@@ -15,6 +17,7 @@ OWNER_AUTH_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0003_p
 OWNER_GRANT_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0004_owner_grant_and_client_projection.sql"
 DEPLOY_WORKFLOW = ROOT / ".github/workflows/ordax-mcp-d1-dev-deploy.yml"
 TARGET_PROJECTION_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0005_product_target_discovery_projection.sql"
+FORGE_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0006_forge_gateway.sql"
 
 
 class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
@@ -230,6 +233,60 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         self.assertIn("CREATE TABLE product_oauth_clients", migration)
         self.assertIn("client_id TEXT PRIMARY KEY", migration)
         self.assertIn("deleted_at_ms INTEGER", migration)
+
+
+    def test_forge_d1_schema_enforces_catalog_bound_and_idempotency(self) -> None:
+        db = sqlite3.connect(":memory:")
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("CREATE TABLE product_owners(owner_user_id TEXT PRIMARY KEY)")
+        db.executescript(FORGE_MIGRATION.read_text(encoding="utf-8"))
+        owner = "123e4567-e89b-12d3-a456-426614174000"
+        instance = "123e4567-e89b-12d3-a456-426614174001"
+        client = "123e4567-e89b-12d3-a456-426614174002"
+        db.execute("INSERT INTO product_owners VALUES(?)", (owner,))
+        catalog = json.dumps([{"name": f"forge_tool_{i}"} for i in range(128)])
+        db.execute(
+            "INSERT INTO product_forge_instances(instance_id,owner_user_id,display_name,app_version,"
+            "catalog_json,catalog_digest,reported_online,created_at_ms,updated_at_ms) "
+            "VALUES(?,?,?,?,?,?,1,1,1)",
+            (instance, owner, "DEV Forge", "1.0.0", catalog, "a" * 64),
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.execute(
+                "INSERT INTO product_forge_instances(instance_id,owner_user_id,display_name,app_version,"
+                "catalog_json,catalog_digest,reported_online,created_at_ms,updated_at_ms) "
+                "VALUES(?,?,?,?,?,?,1,1,1)",
+                ("123e4567-e89b-12d3-a456-426614174003", owner, "DEV Forge", "1.0.0",
+                 json.dumps([{} for _ in range(129)]), "b" * 64),
+            )
+        db.execute(
+            "INSERT INTO product_forge_mcp_bindings(owner_user_id,client_id,instance_id,bound_at_ms) "
+            "VALUES(?,?,?,1)",
+            (owner, client, instance),
+        )
+        action = (
+            "123e4567-e89b-12d3-a456-426614174004",
+            "123e4567-e89b-12d3-a456-426614174005",
+            owner, client, instance, "forge_ping", "read", "{}", "idempotency-key-0001",
+            "queued", 1000, 1,
+        )
+        db.execute(
+            "INSERT INTO product_forge_action_requests(request_id,effect_id,owner_user_id,client_id,"
+            "instance_id,tool_name,access_mode,arguments_json,idempotency_key,status,expires_at_ms,created_at_ms) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            action,
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.execute(
+                "INSERT INTO product_forge_action_requests(request_id,effect_id,owner_user_id,client_id,"
+                "instance_id,tool_name,access_mode,arguments_json,idempotency_key,status,expires_at_ms,created_at_ms) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                ("123e4567-e89b-12d3-a456-426614174006",
+                 "123e4567-e89b-12d3-a456-426614174007", owner, client, instance,
+                 "forge_ping", "read", "{}", "idempotency-key-0001", "queued", 1000, 2),
+            )
+        db.close()
+
 
 
 if __name__ == "__main__":
