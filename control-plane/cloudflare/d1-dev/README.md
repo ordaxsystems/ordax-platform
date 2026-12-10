@@ -28,6 +28,8 @@ The Runtime may coalesce identical presence writes for five minutes, while onlin
 
 `0003_product_owner_auth_eligibility.sql` adds the D1 predicates corresponding to trusted Owner eligibility and live OAuth-client deletion state. Both tables start empty and are deliberately fail-closed; action-store mutations remain unmounted until the D1 authentication/bootstrap path and Owner grant issuance/revocation are implemented and tested.
 
+The action lifecycle implementation is maintained under `dev/product_d1_action_store.ts`, outside the canonical Worker source tree. It is not imported by the D1 MCP Worker or exposed as a public tool; this separation keeps the production release guard strict while the D1 adapter is being validated.
+
 ## Relationship to production
 
 This does **not** replace the current canonical `ordax-mcp` Worker or move `mcp.ordax.com.br`. Production deployment remains untouched until the complete D1 data adapter, device transport, Forge operations, and end-to-end checks are ported. This separation prevents an incomplete D1 adapter from taking down the installed Runtime.
