@@ -450,7 +450,12 @@ test("enables the meter only in shadow mode with a long fingerprint key", () => 
 test("worker self-read without a bearer token returns 401", async () => {
   const f = fixture();
   try {
-    const response = await worker.fetch(new Request("https://dev.example/v3/product/usage"), { DB: f.database });
+    const response = await worker.fetch(new Request("https://dev.example/v3/product/usage"), {
+      DB: f.database,
+      PRODUCT_AUTH_ISSUER: "https://auth.example",
+      PRODUCT_AUTH_AUDIENCE: "ordax-product",
+      PRODUCT_AUTH_WKS_URL: "https://auth.example/.well-known/jwks.json",
+    });
     assert.equal(response.status, 401);
     assert.deepEqual(await response.json(), { ok: false, error: "product_auth_required" });
   } finally {
@@ -479,6 +484,17 @@ test("worker returns 404 for a path below the usage route", async () => {
     });
     assert.equal(response.status, 404);
     assert.deepEqual(await response.json(), { error: "not_found" });
+  } finally {
+    f.database.close();
+  }
+});
+
+test("worker self-read without product auth configured returns 503", async () => {
+  const f = fixture();
+  try {
+    const response = await worker.fetch(new Request("https://dev.example/v3/product/usage"), { DB: f.database });
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { ok: false, error: "product_auth_unconfigured" });
   } finally {
     f.database.close();
   }
