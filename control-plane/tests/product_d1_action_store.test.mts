@@ -81,7 +81,7 @@ function authorizedDb() {
 test("claim cleanup, live grant revalidation, capacity and fencing run in one D1 batch", async () => {
   const db = authorizedDb();
   const job = claimJob();
-  db.batchResult = [{}, {}, {}, {}, {}, { results: [job] }];
+  db.batchResult = [{}, {}, {}, {}, {}, {}, { results: [job] }];
   const result = await claimProductActionD1(db as any, {
     deviceId, tokenSha256, agentInstanceId, bootId: "desktop-boot-20261210", leaseSeconds: 120,
   });
@@ -90,7 +90,7 @@ test("claim cleanup, live grant revalidation, capacity and fencing run in one D1
   assert.equal(result.job.request_id, job.request_id);
   assert.deepEqual(result.job.payload, { operation: "inspect" });
   assert.equal(db.batches.length, 1);
-  assert.equal(db.batches[0].length, 6);
+  assert.equal(db.batches[0].length, 7);
 
   const cleanupAndClaim = db.batches[0].map(call => call.sql).join("\n");
   for (const required of [
@@ -104,9 +104,10 @@ test("claim cleanup, live grant revalidation, capacity and fencing run in one D1
     "execution_epoch=execution_epoch+1",
     "product_device_presence",
     "last_seen_at_ms>?",
+    "remote_capacity_reported_at_ms>?",
     "status='running'",
   ]) assert.ok(cleanupAndClaim.includes(required), "missing SQL authority: " + required);
-  assert.equal(db.batches[0][5].values.length, 15);
+  assert.equal(db.batches[0][5].values.length, 17);
 });
 
 test("claim rejects malformed identity and never touches D1", async () => {
@@ -126,7 +127,7 @@ test("start keeps the full execution fence, grant and runtime provenance", async
     deviceId, tokenSha256, context, ...provenance,
   });
   assert.deepEqual(result, { ok: true });
-  const call = db.firstCalls[1];
+  const call = db.runCalls[0];
   for (const required of [
     "request_id=?",
     "effect_id=?",
@@ -147,14 +148,13 @@ test("start keeps the full execution fence, grant and runtime provenance", async
 test("lease renewal revalidates the grant and exact fence without changing attempt identity", async () => {
   const db = authorizedDb();
   const leaseExpiry = Date.now() + 180000;
-  db.firstResults.push({ lease_expires_at_ms: leaseExpiry });
   const result = await renewProductActionLeaseD1(db as any, {
     deviceId, tokenSha256, context, leaseSeconds: 180,
   });
   assert.equal(result.ok, true);
   if (!result.ok) throw new Error("expected lease renewal");
-  assert.equal(result.lease_expires_at, new Date(leaseExpiry).toISOString());
-  const call = db.firstCalls[1];
+  const call = db.runCalls[0];
+  assert.equal(result.lease_expires_at, new Date(Number(call.values[0])).toISOString());
   for (const required of [
     "effect_id=?",
     "attempt_id=?",
@@ -192,7 +192,7 @@ test("progress is accepted only for the exact active attempt and cannot bypass d
 
 test("terminal report writes receipt and audit atomically and remains retryable", async () => {
   const db = authorizedDb();
-  db.batchResult = [{ results: [{ request_id: context.requestId }] }, {}, {}];
+  db.batchResult = [{ meta: { changes: 1 } }, {}, {}];
   const result = await reportProductActionD1(db as any, {
     deviceId, tokenSha256, context, ...provenance,
     reportId: uuid(),
@@ -233,7 +233,7 @@ test("report accepts an exact terminal replay and rejects conflicting terminal r
     resultSha256: "e".repeat(64), errorCode: null,
   };
   const replayDb = authorizedDb();
-  replayDb.batchResult = [{}, {}, { results: [{
+  replayDb.batchResult = [{ meta: { changes: 0 } }, {}, { results: [{
     status: "succeeded", report_id: reportId, result_json: "{\"ok\":true,\"value\":2}",
     result_sha256: "e".repeat(64), error_code: null,
     execution_runtime_kind: null, execution_agent_version: null,
@@ -242,7 +242,7 @@ test("report accepts an exact terminal replay and rejects conflicting terminal r
   assert.deepEqual(replay, { ok: true, replayed: true, status: "succeeded" });
 
   const conflictDb = authorizedDb();
-  conflictDb.batchResult = [{}, {}, { results: [{
+  conflictDb.batchResult = [{ meta: { changes: 0 } }, {}, { results: [{
     status: "failed", report_id: reportId, result_json: "{\"ok\":true,\"value\":2}",
     result_sha256: "e".repeat(64), error_code: null,
     execution_runtime_kind: null, execution_agent_version: null,
