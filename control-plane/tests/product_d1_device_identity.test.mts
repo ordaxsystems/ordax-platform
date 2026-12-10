@@ -545,7 +545,7 @@ test("worker identify with an unknown token returns 401 device_token_invalid", a
     const response = await worker.fetch(
       setupRequest(
         { operation: "identify", machine_binding_sha256: MACHINE_A },
-        { headers: { "X-Ordax-Device-Token": "another-device-token-0123456789" } },
+        { headers: { "X-Ordax-Device-Token": "another-device-token-01234567890" } },
       ),
       { DB: f.database },
     );
