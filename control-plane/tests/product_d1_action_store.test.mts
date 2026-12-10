@@ -37,6 +37,7 @@ class SqliteD1 {
     this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0001_product_state.sql"), "utf8"));
     this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0002_product_action_capacity_attestation.sql"), "utf8"));
     this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0003_product_owner_auth_eligibility.sql"), "utf8"));
+    this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0004_owner_grant_and_client_projection.sql"), "utf8"));
   }
   prepare(sql) { return new SqliteStatement(this.database, sql); }
   async batch(statements) {
