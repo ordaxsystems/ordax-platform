@@ -33,11 +33,11 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         config = tomllib.loads(CONFIG.read_text(encoding="utf-8"))
         self.assertNotRegex(
             source,
-            r"(?i)\\bimport\\s+.*(?:from\\s+)?['\\"](?:pg|postgres|@supabase/)",
+            r"(?i)\bimport\s+.*(?:from\s+)?['\"](?:pg|postgres|@supabase/)",
         )
         self.assertNotRegex(
             source,
-            r"(?i)\\b(?:env\\s*\\??\\.\\s*POSTGRES|FORGE_SUPABASE|PRODUCT_AUTH_ISSUER|PRODUCT_AUTH_JWKS_URL)\\b",
+            r"(?i)\b(?:env\s*\??\.\s*POSTGRES|FORGE_SUPABASE|PRODUCT_AUTH_ISSUER|PRODUCT_AUTH_JWKS_URL)\b",
         )
         self.assertFalse(any("hyperdrive" in key.lower() for key in config))
         self.assertFalse(any(
