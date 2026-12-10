@@ -59,7 +59,7 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         self.assertEqual(bindings[0]["migrations_dir"], "d1-dev/migrations")
         self.assertFalse(any("hyperdrive" in key.lower() for key in config))
 
-    def test_development_worker_has_no_postgres_or_supabase_dependency(self) -> None:
+    def test_development_worker_has_no_postgres_or_supabase_rpc_dependency(self) -> None:
         source = WORKER.read_text(encoding="utf-8")
         config = tomllib.loads(CONFIG.read_text(encoding="utf-8"))
         self.assertNotRegex(
@@ -68,13 +68,19 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         )
         self.assertNotRegex(
             source,
-            r"(?i)\b(?:env\s*\??\.\s*POSTGRES|FORGE_SUPABASE|PRODUCT_AUTH_ISSUER|PRODUCT_AUTH_JWKS_URL)\b",
+            r"(?i)\b(?:env\s*\??\.\s*POSTGRES|FORGE_SUPABASE|ordax_forge_http_rpc_v1|/rest/v1/rpc)\b",
         )
+        self.assertIn("authenticateProductMcpClientRequest", source)
+        self.assertIn("PRODUCT_AUTH_ISSUER", source)
+        self.assertIn("PRODUCT_AUTH_JWKS_URL", config["vars"])
+        self.assertEqual(config["vars"]["PRODUCT_AUTH_AUDIENCE"], "authenticated")
         self.assertFalse(any("hyperdrive" in key.lower() for key in config))
         self.assertFalse(any(
             isinstance(value, str) and "supabase.co" in value.lower()
-            for value in config.values()
+            for key, value in config.items()
+            if key != "vars"
         ))
+        self.assertNotIn("FORGE_SUPABASE_PUBLISHABLE_KEY", config["vars"])
 
     def test_d1_reads_and_token_bound_heartbeat_write(self) -> None:
         source = WORKER.read_text(encoding="utf-8")
