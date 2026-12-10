@@ -20,6 +20,8 @@ TARGET_PROJECTION_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations
 FORGE_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0006_forge_gateway.sql"
 PROJECT_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0007_project_onboarding.sql"
 PROJECT_STORE = ROOT / "control-plane/cloudflare/dev/project_onboarding_d1_store.ts"
+BINDING_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0008_project_device_binding.sql"
+BINDING_STORE = ROOT / "control-plane/cloudflare/dev/project_device_binding_d1_store.ts"
 
 
 class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
@@ -339,6 +341,69 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         self.assertIn('"/v3/owner/projects/onboarding"', worker)
         self.assertNotIn("payload.owner_user_id", worker)
 
+
+
+    def test_project_device_binding_migration_preserves_rows_and_adds_canonical_authority(self) -> None:
+        db = sqlite3.connect(":memory:")
+        db.execute("PRAGMA foreign_keys=ON")
+        for migration in (MIGRATION, OWNER_AUTH_MIGRATION, OWNER_GRANT_MIGRATION, PROJECT_MIGRATION):
+            db.executescript(migration.read_text(encoding="utf-8"))
+        owner = "123e4567-e89b-12d3-a456-426614174000"
+        device = "123e4567-e89b-12d3-a456-426614174001"
+        space = "123e4567-e89b-12d3-a456-426614174002"
+        project = "123e4567-e89b-12d3-a456-426614174003"
+        db.execute("INSERT INTO product_owners VALUES(?,?,?,?,?,?)",
+                   (owner, "https://issuer.example/auth/v1", owner, "active", 1, 1))
+        db.execute("INSERT INTO product_devices(device_id,owner_user_id,display_name,device_kind,channel,state,token_sha256,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?,?,?,?)",
+                   (device, owner, "DEV", "desktop", "development", "active", "a" * 64, 1, 1))
+        db.execute("INSERT INTO product_spaces(space_id,owner_user_id,name,state,created_at_ms,updated_at_ms) VALUES(?,?,?,'active',1,1)",
+                   (space, owner, "Space"))
+        db.execute("INSERT INTO product_projects(project_id,space_id,owner_user_id,name,state,created_at_ms,updated_at_ms) VALUES(?,?,?,?,'active',1,1)",
+                   (project, space, owner, "Project"))
+        db.execute("INSERT INTO product_space_devices(space_id,device_id,state,access_mode,created_at_ms) VALUES(?,?,'active','execute',1)",
+                   (space, device))
+        db.execute("INSERT INTO product_project_device_bindings(project_id,device_id,state,allowed_capabilities_json,created_at_ms,updated_at_ms) VALUES(?,?,'active','[]',1,1)",
+                   (project, device))
+        db.executescript(BINDING_MIGRATION.read_text(encoding="utf-8"))
+        columns = {row[1] for row in db.execute("PRAGMA table_info(product_project_device_bindings)")}
+        self.assertTrue({"binding_id", "local_project_ref", "allowed_capabilities"} <= columns)
+        binding = db.execute("SELECT binding_id,local_project_ref,state,allowed_capabilities FROM product_project_device_bindings").fetchone()
+        self.assertTrue(binding[0])
+        self.assertIsNone(binding[1])
+        self.assertEqual(binding[2:], ("active", "[]"))
+        space_columns = {row[1] for row in db.execute("PRAGMA table_info(product_space_devices)")}
+        self.assertTrue({"granted_by_user_id", "updated_at_ms"} <= space_columns)
+        granted = db.execute("SELECT granted_by_user_id,updated_at_ms FROM product_space_devices").fetchone()
+        self.assertEqual(granted, (owner, 1))
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.execute("INSERT INTO product_project_device_bindings(binding_id,project_id,device_id,local_project_ref,state,allowed_capabilities,created_at_ms,updated_at_ms) VALUES(?,?,?,?,'active','[]',2,2)",
+                       ("123e4567-e89b-12d3-a456-426614174004", project, device, "project-2"))
+        db.close()
+
+    def test_project_device_binding_store_and_routes_preserve_two_party_authority(self) -> None:
+        source = BINDING_STORE.read_text(encoding="utf-8")
+        worker = WORKER.read_text(encoding="utf-8")
+        migration = BINDING_MIGRATION.read_text(encoding="utf-8")
+        for rpc in ("createProjectDeviceBindingIntentD1", "readProjectDeviceBindingIntentsD1",
+                    "confirmProjectDeviceBindingD1"):
+            self.assertIn(rpc, source)
+        for invariant in ("product_owner_auth_eligibility", "confirmed_at_ms IS NOT NULL",
+                          "is_anonymous=0", "banned_until_ms<=?", "product_project_connections",
+                          "project_device_binding_authority_changed", "ready_without_grants",
+                          "updated_at_ms=updated_at_ms", "expires_at_ms>?", "300000"):
+            self.assertIn(invariant, source)
+        self.assertIn("product_project_device_binding_intents_pending_uq", migration)
+        self.assertIn("product_project_device_bindings_one_active_uq", migration)
+        self.assertIn("local_project_ref", migration)
+        self.assertIn("allowed_capabilities", migration)
+        self.assertIn("granted_by_user_id", migration)
+        self.assertIn('"/v3/owner/projects/device-binding-intents"', worker)
+        self.assertIn('"/v3/device/transport/project-binding-intents"', worker)
+        self.assertIn('"/v3/device/transport/project-binding-confirm"', worker)
+        self.assertIn("authenticateProductRequest", worker)
+        self.assertIn("x-ordax-device-token", worker)
+        self.assertNotIn("supabase.rpc", source)
+        self.assertNotIn("INSERT INTO product_remote_grant_groups", source)
 
 if __name__ == "__main__":
     unittest.main()
