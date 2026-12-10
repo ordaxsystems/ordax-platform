@@ -107,7 +107,7 @@ async function handleDeviceProjectBinding(request,env,confirm=false) {
   if(request.method!=="POST")return json({ok:false,error:"method_not_allowed"},405);
   const deviceId=(request.headers.get("x-ordax-device-id")??"").trim().toLowerCase();
   const token=request.headers.get("x-ordax-device-token")??"";
-  if(!isCanonicalUuid(deviceId)||token.length<32||token.length>512||/[\\r\\n]/.test(token))
+  if(!isCanonicalUuid(deviceId)||token.length<32||token.length>512||/[\r\n]/.test(token))
     return json({ok:false,error:"device_auth_required"},401);
   const tokenSha256=await sha256Hex(token);
   const body=confirm?await readBoundedJsonObject(request,16*1024):{};
