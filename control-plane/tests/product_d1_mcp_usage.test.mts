@@ -454,7 +454,7 @@ test("worker self-read without a bearer token returns 401", async () => {
       DB: f.database,
       PRODUCT_AUTH_ISSUER: "https://auth.example",
       PRODUCT_AUTH_AUDIENCE: "ordax-product",
-      PRODUCT_AUTH_WKS_URL: "https://auth.example/.well-known/jwks.json",
+      PRODUCT_AUTH_JWKS_URL: "https://auth.example/.well-known/jwks.json",
     });
     assert.equal(response.status, 401);
     assert.deepEqual(await response.json(), { ok: false, error: "product_auth_required" });
