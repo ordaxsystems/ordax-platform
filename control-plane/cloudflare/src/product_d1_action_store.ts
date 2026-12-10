@@ -49,6 +49,11 @@ function validProvenance(p: ProductD1RuntimeProvenance): boolean {
 function resultRows<T>(value: D1Result<T> | undefined): T[] {
   return Array.isArray(value?.results) ? value.results : [];
 }
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
 function auth(alias: string): string {
   return "EXISTS (SELECT 1 FROM product_devices ad " +
     "JOIN product_owners ao ON ao.owner_user_id=ad.owner_user_id " +
@@ -96,8 +101,8 @@ function fence(alias: string): string {
     "AND " + alias + ".attempt_id=? AND " + alias + ".lease_id=? AND " + alias + ".execution_epoch=? " +
     "AND " + alias + ".agent_instance_id=? AND " + alias + ".boot_id=?";
 }
-function fenceValues(c: ProductD1ExecutionContext): unknown[] {
-  return [c.requestId,c.deviceId,c.effectId,c.attemptId,c.leaseId,c.executionEpoch,c.agentInstanceId,c.bootId];
+function fenceValues(c: ProductD1ExecutionContext, deviceId: string): unknown[] {
+  return [c.requestId,deviceId,c.effectId,c.attemptId,c.leaseId,c.executionEpoch,c.agentInstanceId,c.bootId];
 }
 
 export type ProductD1ClaimInput = {
@@ -217,13 +222,13 @@ export async function startProductActionD1(
     "AND lease_expires_at_ms>=? AND " + grant("product_action_requests",now) +
     " AND (? IS NULL OR (execution_runtime_kind IS NULL AND execution_agent_version IS NULL) " +
     "OR (execution_runtime_kind=? AND execution_agent_version=?)) AND " + auth("product_action_requests");
-  const updated = await db.prepare(query).bind(now,input.runtimeKind,input.agentVersion,...fenceValues(input.context),
+  const updated = await db.prepare(query).bind(now,input.runtimeKind,input.agentVersion,...fenceValues(input.context,input.deviceId),
     now,input.runtimeKind,input.runtimeKind,input.agentVersion,input.tokenSha256).run();
   if (Number(updated.meta?.changes ?? 0) === 1) return { ok: true };
   const current = await db.prepare("SELECT execution_runtime_kind,execution_agent_version FROM product_action_requests WHERE " +
     fence("product_action_requests") + " AND status IN ('leased','running') AND report_id IS NULL " +
     "AND lease_expires_at_ms>=? AND " + grant("product_action_requests",now) + " AND " + auth("product_action_requests") + " LIMIT 1")
-    .bind(...fenceValues(input.context),now,input.tokenSha256)
+    .bind(...fenceValues(input.context,input.deviceId),now,input.tokenSha256)
     .first<{execution_runtime_kind:string|null;execution_agent_version:string|null}>();
   if (current && input.runtimeKind !== null && current.execution_runtime_kind !== null &&
       (current.execution_runtime_kind !== input.runtimeKind || current.execution_agent_version !== input.agentVersion)) {
@@ -245,7 +250,7 @@ export async function renewProductActionLeaseD1(
   const row = await db.prepare("UPDATE product_action_requests SET lease_expires_at_ms=? WHERE " +
     fence("product_action_requests") + " AND status IN ('leased','running') AND report_id IS NULL AND " +
     grant("product_action_requests",now) + " AND " + auth("product_action_requests"))
-    .bind(expires,...fenceValues(input.context),input.tokenSha256).run();
+    .bind(expires,...fenceValues(input.context,input.deviceId),input.tokenSha256).run();
   if (Number(row.meta?.changes ?? 0) === 1) return { ok: true, lease_expires_at: new Date(expires).toISOString() };
   if (!(await authorized(db,input.deviceId,input.tokenSha256))) return { ok: false, error: "invalid_device_token" };
   return { ok: false, error: "lease_not_active" };
@@ -263,25 +268,12 @@ export async function progressProductActionD1(
   const result = await db.prepare("INSERT INTO product_action_events(request_id,stage,message,progress_percent,created_at_ms) " +
     "SELECT r.request_id,?,?,?,? FROM product_action_requests r WHERE " + fence("r") +
     " AND r.status IN ('leased','running') AND r.report_id IS NULL AND " + auth("r"))
-    .bind(input.stage.trim(),input.message,input.progressPercent,Date.now(),...fenceValues(input.context),input.tokenSha256).run();
+    .bind(input.stage.trim(),input.message,input.progressPercent,Date.now(),...fenceValues(input.context,input.deviceId),input.tokenSha256).run();
   if (Number(result.meta?.changes ?? 0) === 1) return { ok: true };
   if (!(await authorized(db,input.deviceId,input.tokenSha256))) return { ok: false, error: "invalid_device_token" };
   return { ok: false, error: "lease_not_active" };
 }
 
-function stableJson(value: unknown): string {
-  if (value === null || typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) throw new Error("invalid_number");
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) return "[" + value.map(stableJson).join(",") + "]";
-  if (value && typeof value === "object") {
-    const object = value as Record<string,unknown>;
-    return "{" + Object.keys(object).sort().map(key => JSON.stringify(key) + ":" + stableJson(object[key])).join(",") + "}";
-  }
-  throw new Error("invalid_json");
-}
 export function isProductD1ReportJsonSafe(value: unknown): boolean {
   if (typeof value === "string") return !value.includes(String.fromCharCode(0));
   if (Array.isArray(value)) return value.every(isProductD1ReportJsonSafe);
@@ -291,8 +283,11 @@ export function isProductD1ReportJsonSafe(value: unknown): boolean {
 }
 
 export type ProductD1ReportInput = Fenced & ProductD1RuntimeProvenance & {
-  reportId: string; status: "succeeded"|"failed"|"cancelled"; result: Record<string,unknown>;
-  resultSha256: string; errorCode: string|null;
+  reportId: string;
+  status: "succeeded"|"failed"|"cancelled";
+  resultJsonCanonical: string;
+  resultSha256: string;
+  errorCode: string|null;
 };
 
 /** Atomic terminal receipt + result audit. A late same-fence report remains
@@ -304,14 +299,20 @@ export async function reportProductActionD1(
       !isUuid(input.reportId) || !TERMINAL.has(input.status) || !validProvenance(input) ||
       !isDigest(input.resultSha256) || (input.errorCode !== null &&
       (typeof input.errorCode !== "string" || input.errorCode.length > 120)) ||
-      !input.result || typeof input.result !== "object" || Array.isArray(input.result) ||
-      !isProductD1ReportJsonSafe(input.result)) return { ok: false, error: "report_invalid" };
+      typeof input.resultJsonCanonical !== "string" ||
+      !input.resultJsonCanonical.length ||
+      new TextEncoder().encode(input.resultJsonCanonical).byteLength > 524288) {
+    return { ok: false, error: "report_invalid" };
+  }
   if (!(await authorized(db,input.deviceId,input.tokenSha256))) return { ok: false, error: "invalid_device_token" };
-  let resultJson: string;
-  try {
-    resultJson = stableJson(input.result);
-    if (new TextEncoder().encode(resultJson).byteLength > 524288) return { ok: false, error: "report_invalid" };
-  } catch { return { ok: false, error: "report_invalid" }; }
+  const resultJson = input.resultJsonCanonical;
+  if (await sha256Hex(resultJson) !== input.resultSha256.toLowerCase()) {
+    return { ok: false, error: "result_digest_mismatch" };
+  }
+  let parsedResult: unknown;
+  try { parsedResult = JSON.parse(resultJson); } catch { return { ok: false, error: "report_invalid" }; }
+  if (!parsedResult || typeof parsedResult !== "object" || Array.isArray(parsedResult)
+      || !isProductD1ReportJsonSafe(parsedResult)) return { ok: false, error: "report_invalid" };
 
   const now = Date.now();
   const update = "UPDATE product_action_requests SET status=?,report_id=?,result_json=?,result_sha256=?," +
@@ -333,11 +334,11 @@ export async function reportProductActionD1(
 
   const batch = await db.batch([
     db.prepare(update).bind(input.status,input.reportId,resultJson,input.resultSha256.toLowerCase(),input.errorCode,now,
-      input.runtimeKind,input.agentVersion,...fenceValues(input.context),input.runtimeKind,input.runtimeKind,
+      input.runtimeKind,input.agentVersion,...fenceValues(input.context,input.deviceId),input.runtimeKind,input.runtimeKind,
       input.agentVersion,input.tokenSha256),
-    db.prepare(audit).bind(now,...fenceValues(input.context),input.reportId,input.status,
+    db.prepare(audit).bind(now,...fenceValues(input.context,input.deviceId),input.reportId,input.status,
       input.resultSha256.toLowerCase(),input.tokenSha256),
-    db.prepare(lookup).bind(...fenceValues(input.context),input.tokenSha256)
+    db.prepare(lookup).bind(...fenceValues(input.context,input.deviceId),input.tokenSha256)
   ]);
   if (Number(batch[0]?.meta?.changes ?? 0) === 1) return { ok: true, replayed: false, status: input.status };
   const current = resultRows(batch[2])[0] as Record<string,unknown>|undefined;
@@ -349,8 +350,7 @@ export async function reportProductActionD1(
       (current.execution_runtime_kind !== input.runtimeKind || current.execution_agent_version !== input.agentVersion)) {
     return { ok: false, error: "runtime_provenance_conflict" };
   }
-  let sameResult = false;
-  try { sameResult = typeof current.result_json === "string" && stableJson(JSON.parse(current.result_json)) === resultJson; } catch {}
+  const sameResult = typeof current.result_json === "string" && current.result_json === resultJson;
   if (TERMINAL.has(String(current.status))) {
     if (current.report_id === input.reportId && current.status === input.status &&
         current.result_sha256 === input.resultSha256.toLowerCase() && current.error_code === input.errorCode && sameResult) {
