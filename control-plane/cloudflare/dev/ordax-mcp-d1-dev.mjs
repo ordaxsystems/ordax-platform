@@ -4,6 +4,8 @@ import {
   parseDesktopInstance,
 } from "../src/product_device_presence_contract.ts";
 import { canonicalDesktopSession } from "../src/product_desktop_session.ts";
+import { isCanonicalUuid } from "../src/product_remote_grant_contract.ts";
+import { readBoundedJsonObject } from "../src/request_json.ts";
 
 const PROTOCOL_VERSION = "2025-03-26";
 const MAX_BODY_BYTES = 64 * 1024;
@@ -64,7 +66,6 @@ async function readD1Status(db) {
 }
 
 const PRODUCT_DEVICE_HEARTBEAT_PATH = "/v3/device/transport/heartbeat";
-const DEVICE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DEVICE_RUNTIME_KINDS = new Set(["ordax-os", "desktop-agent", "mobile-client", "other"]);
 
 async function sha256Hex(value) {
@@ -81,6 +82,18 @@ async function deviceTokenAccepted(db, deviceId, tokenSha256) {
   return row?.accepted === 1;
 }
 
+async function authenticatedHeartbeatError(db, deviceId, tokenSha256, error = "heartbeat_invalid", status = 400) {
+  let accepted;
+  try {
+    accepted = await deviceTokenAccepted(db, deviceId, tokenSha256);
+  } catch {
+    return json({ ok: false, error: "product_capacity_unavailable" }, 503);
+  }
+  return accepted
+    ? json({ ok: false, error }, status)
+    : json({ ok: false, error: "invalid_device_token" }, 401);
+}
+
 async function handleDeviceHeartbeat(request, db) {
   if (request.method !== "POST") {
     return json({ ok: false, error: "method_not_allowed" }, 405);
@@ -88,44 +101,17 @@ async function handleDeviceHeartbeat(request, db) {
 
   const deviceId = (request.headers.get("x-ordax-device-id") ?? "").trim().toLowerCase();
   const token = request.headers.get("x-ordax-device-token") ?? "";
-  if (!DEVICE_UUID_RE.test(deviceId) || token.length < 32 || token.length > 512 ||
-      !/^[\x21-\x7e]+$/.test(token)) {
+  if (!isCanonicalUuid(deviceId) || token.length < 32 || token.length > 512 ||
+      /[\r\n]/.test(token)) {
     return json({ ok: false, error: "device_auth_required" }, 401);
   }
 
   const tokenSha256 = await sha256Hex(token);
-  const mediaType = (request.headers.get("content-type") ?? "")
-    .split(";", 1)[0].trim().toLowerCase();
-  if (mediaType !== "application/json") {
-    return json({ ok: false, error: "content_type_invalid" }, 415);
-  }
-
   const maxBytes = 196 * 1024;
-  const declaredLength = Number(request.headers.get("content-length") ?? "0");
-  if (declaredLength > maxBytes) {
-    return json({ ok: false, error: "request_too_large" }, 413);
-  }
-
-  let body;
-  try {
-    const raw = await request.text();
-    if (new TextEncoder().encode(raw).byteLength > maxBytes) {
-      return json({ ok: false, error: "request_too_large" }, 413);
-    }
-    body = JSON.parse(raw);
-  } catch {
-    const accepted = await deviceTokenAccepted(db, deviceId, tokenSha256).catch(() => false);
-    return accepted
-      ? json({ ok: false, error: "heartbeat_invalid" }, 400)
-      : json({ ok: false, error: "invalid_device_token" }, 401);
-  }
-
-  const invalid = async () => {
-    const accepted = await deviceTokenAccepted(db, deviceId, tokenSha256).catch(() => false);
-    return accepted
-      ? json({ ok: false, error: "heartbeat_invalid" }, 400)
-      : json({ ok: false, error: "invalid_device_token" }, 401);
-  };
+  const body = await readBoundedJsonObject(request, maxBytes);
+  const invalid = async (error = "heartbeat_invalid", status = 400) =>
+    authenticatedHeartbeatError(db, deviceId, tokenSha256, error, status);
+  if (!body) return invalid();
 
   if (!isObject(body)) return invalid();
 
