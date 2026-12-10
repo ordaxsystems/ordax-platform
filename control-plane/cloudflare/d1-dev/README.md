@@ -43,4 +43,10 @@ This does **not** replace the current canonical `ordax-mcp` Worker or move `mcp.
 ## Local deploy
 
 Use the account's existing Cloudflare CLI workflow with `wrangler.d1-dev.toml`. Do not deploy with `wrangler.mcp.toml`; that remains the current production target during this migration.
-\n\n## Forge gateway on D1 (DEV only)\n\n`d1-dev/migrations/0006_forge_gateway.sql` adds the Forge instance registry, per-client binding and action receipt tables. `dev/forge_d1_store.ts` ports the 12 operations: registration, presence, resolve, list, select, prune, enqueue, claim, start, renew, report and get. Idempotency is unique per `(owner_user_id, client_id, idempotency_key)`; claims are atomic D1 batches with attempt/lease/agent/boot fencing; expired leases are recovered or terminalized according to execution state. Catalogs retain the 128-entry ceiling.\n\nThe authenticated JSON dispatcher is `POST /v3/forge/rpc`; identity is taken only from the verified bearer JWT and never from request payload fields. The public `/mcp` diagnostic surface remains read-only. This route and schema are DEV-only and do not change the canonical Worker.\n
+
+
+## Forge gateway on D1 (DEV only)
+
+`d1-dev/migrations/0006_forge_gateway.sql` adds the Forge instance registry, per-client binding and action receipt tables. `dev/forge_d1_store.ts` ports the 12 operations: registration, presence, resolve, list, select, prune, enqueue, claim, start, renew, report and get. Idempotency is unique per `(owner_user_id, client_id, idempotency_key)`; claims use atomic D1 batches with attempt/lease/agent/boot fencing; expired leases are recovered or terminalized according to execution state. Catalogs retain the 128-entry ceiling.
+
+The authenticated JSON dispatcher is `POST /v3/forge/rpc`; identity is taken only from the verified bearer JWT and never from request payload fields. The public `/mcp` diagnostic surface remains read-only. This route and schema are DEV-only and do not change the canonical Worker.
