@@ -1,9 +1,4 @@
-import {
-  applyGithubAuthorityRevocation,
-  ProductPostgresError,
-  type GithubAuthorityRevocationResult,
-  type ProductPostgresEnv,
-} from "./product_postgres_store.ts";
+import type { GithubAuthorityRevocationResult, ProductPostgresEnv } from "./product_postgres_store.ts";
 
 type Json = Record<string, unknown>;
 type Revocation = Readonly<{
@@ -19,8 +14,17 @@ export interface ProductGithubWebhookEnv extends ProductPostgresEnv {
   PRODUCT_GITHUB_APP_WEBHOOK_SECRET?: string;
 }
 
-type Dependencies = Readonly<{
-  applyRevocation?: typeof applyGithubAuthorityRevocation;
+type ApplyRevocationInput = {
+  deliveryId:string;
+  event:"github_app_authorization"|"installation"|"installation_repositories"|"repository";
+  action:string;
+  installationId:string|null;
+  githubUserId:string|null;
+  repositoryIds:readonly string[];
+  payloadSha256:string;
+};
+export type ProductGithubWebhookDependencies = Readonly<{
+  applyRevocation?: (env:ProductPostgresEnv,input:ApplyRevocationInput)=>Promise<GithubAuthorityRevocationResult>;
 }>;
 
 export const PRODUCT_GITHUB_WEBHOOK_PATH = "/v3/github/webhook";
@@ -201,9 +205,9 @@ function validResult(
 
 export function createProductGithubWebhookHandler(
   env: ProductGithubWebhookEnv,
-  deps: Dependencies = {},
+  deps: ProductGithubWebhookDependencies = {},
 ) {
-  const applyRevocation = deps.applyRevocation ?? applyGithubAuthorityRevocation;
+  const applyRevocation = deps.applyRevocation ?? (async () => { throw new Error("product_postgres_unavailable"); });
 
   return async function handleGithubWebhook(request: Request): Promise<Response> {
     const url = new URL(request.url);
@@ -282,9 +286,6 @@ export function createProductGithubWebhookHandler(
       }
       return json({ ok: true, accepted: true, replayed: result.replayed });
     } catch (error) {
-      if (error instanceof ProductPostgresError) {
-        return json({ ok: false, error: "github_webhook_unavailable" }, 503);
-      }
       return json({ ok: false, error: "github_webhook_unavailable" }, 503);
     }
   };
@@ -293,6 +294,7 @@ export function createProductGithubWebhookHandler(
 export function handleProductGithubWebhook(
   request: Request,
   env: ProductGithubWebhookEnv,
+  deps: ProductGithubWebhookDependencies,
 ): Promise<Response> {
-  return createProductGithubWebhookHandler(env)(request);
+  return createProductGithubWebhookHandler(env,deps)(request);
 }
