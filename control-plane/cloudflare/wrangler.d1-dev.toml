@@ -8,6 +8,11 @@ compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 preview_urls = false
 
+[vars]
+PRODUCT_AUTH_ISSUER = "https://jhfphsjptrpmtnzkpwud.supabase.co/auth/v1"
+PRODUCT_AUTH_AUDIENCE = "authenticated"
+PRODUCT_AUTH_JWKS_URL = "https://jhfphsjptrpmtnzkpwud.supabase.co/auth/v1/.well-known/jwks.json"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "ordax-product-state"
