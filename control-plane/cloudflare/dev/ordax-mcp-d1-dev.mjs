@@ -201,22 +201,21 @@ async function callTool(db, name) {
 
   if (name === "ordax_dev_targets") {
     const result = await db.prepare(
-      "SELECT d.device_id, d.display_name, d.device_kind, d.channel, d.state, " +
-        "p.online, p.last_seen_at_ms, p.runtime_kind, p.agent_version " +
+      "SELECT d.state, COUNT(*) AS total, " +
+        "SUM(CASE WHEN p.online = 1 THEN 1 ELSE 0 END) AS online " +
         "FROM product_devices d " +
         "LEFT JOIN product_device_presence p ON p.device_id = d.device_id " +
-        "ORDER BY d.display_name LIMIT 100",
+        "GROUP BY d.state ORDER BY d.state",
     ).all();
-    return { devices: result.results ?? [], read_only: true };
+    return { states: result.results ?? [], read_only: true };
   }
 
   if (name === "ordax_dev_recent_actions") {
     const result = await db.prepare(
-      "SELECT request_id, device_id, capability, access_mode, status, " +
-        "created_at_ms, started_at_ms, finished_at_ms, error_code " +
-        "FROM product_action_requests ORDER BY created_at_ms DESC LIMIT 20",
+      "SELECT status, COUNT(*) AS count " +
+        "FROM product_action_requests GROUP BY status ORDER BY status",
     ).all();
-    return { actions: result.results ?? [], read_only: true };
+    return { status_counts: result.results ?? [], read_only: true };
   }
 
   if (name === "ordax_dev_schema") {
