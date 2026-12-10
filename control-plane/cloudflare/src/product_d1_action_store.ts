@@ -54,12 +54,25 @@ async function sha256Hex(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
+/**
+ * Device-token predicate only. This is NOT the source Owner-authentication
+ * contract: the current D1 snapshot has no auth.users deleted/anonymous/
+ * confirmed/banned fields or OAuth client registry. Do not expose this
+ * module to the Worker until trusted-actor eligibility and live OAuth-client
+ * status are represented in D1 and tested against the source migrations.
+ */
 function auth(alias: string): string {
   return "EXISTS (SELECT 1 FROM product_devices ad " +
     "JOIN product_owners ao ON ao.owner_user_id=ad.owner_user_id " +
     "WHERE ad.device_id=" + alias + ".device_id AND ad.token_sha256=? " +
     "AND ad.state='active' AND ao.state='active')";
 }
+/**
+ * Defense-in-depth snapshot check only. It does not yet prove the complete
+ * PostgreSQL trusted-actor predicate or deleted_at on auth.oauth_clients.
+ * Keep every exported mutation unmounted until D1 owns those authorities
+ * and Owner grant create/revoke + enqueue have been ported end-to-end.
+ */
 function grant(alias: string, now: number): string {
   const sql = [
     "EXISTS (SELECT 1 FROM product_remote_grant_capabilities gc",
