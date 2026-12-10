@@ -1453,7 +1453,8 @@ export async function ensureProductMcpTargetDiscoveryD1(
         ownerUserId, oauthClientId,
       ),
       db.prepare(groupInsertSql).bind(
-        ...requestedValues, oauthClientId, now, now, ownerUserId, oauthClientId, oauthClientId,
+        ...requestedValues, oauthClientId, now, now, ownerUserId, oauthClientId,
+        oauthClientId, oauthClientId,
       ),
       db.prepare(capabilityInsertSql).bind(...requestedValues, ownerUserId, oauthClientId),
     ];
