@@ -22,6 +22,8 @@ PROJECT_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0007_proj
 PROJECT_STORE = ROOT / "control-plane/cloudflare/dev/project_onboarding_d1_store.ts"
 BINDING_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0008_project_device_binding.sql"
 BINDING_STORE = ROOT / "control-plane/cloudflare/dev/project_device_binding_d1_store.ts"
+FORGE_READ_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0009_forge_read_authorization.sql"
+FORGE_READ_STORE = ROOT / "control-plane/cloudflare/dev/forge_read_authorization_d1_store.ts"
 
 
 class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
@@ -404,6 +406,37 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         self.assertIn("x-ordax-device-token", worker)
         self.assertNotIn("supabase.rpc", source)
         self.assertNotIn("INSERT INTO product_remote_grant_groups", source)
+
+
+    def test_forge_read_authorization_is_fenced_and_uses_only_d1_authority(self) -> None:
+        db = sqlite3.connect(":memory:")
+        db.execute("PRAGMA foreign_keys=ON")
+        db.executescript(MIGRATION.read_text(encoding="utf-8"))
+        migration = FORGE_READ_MIGRATION.read_text(encoding="utf-8")
+        db.executescript(migration)
+        indexes = {row[0] for row in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='index'"
+        )}
+        self.assertIn("product_action_forge_read_fence_idx", indexes)
+        self.assertIn("product_grants_forge_read_lookup_idx", indexes)
+        store = FORGE_READ_STORE.read_text(encoding="utf-8")
+        for invariant in (
+            "r.request_id=?", "r.effect_id=?", "r.attempt_id=?", "r.lease_id=?",
+            "r.execution_epoch=?", "r.agent_instance_id=?", "r.boot_id=?",
+            "r.status='running'", "r.capability='forge.app_read'",
+            "g.profile_key='forge-app-read'", "g.approved_by_user_id=r.owner_user_id",
+            "product_owner_auth_eligibility", "product_client_consents",
+            "product_oauth_clients", "d.token_sha256=?", "d.state='active'",
+            "now + 300000", "ordax.forge-read-authorization/1",
+        ):
+            self.assertIn(invariant, store)
+        self.assertNotIn("input.ownerUserId", store)
+        self.assertNotIn("input.clientId", store)
+        worker = WORKER.read_text(encoding="utf-8")
+        self.assertIn('"/v3/device/transport/forge-read-authorization"', worker)
+        self.assertIn("forgeReadAuthorizationD1", worker)
+        self.assertIn("x-ordax-device-token", worker)
+        db.close()
 
 if __name__ == "__main__":
     unittest.main()
