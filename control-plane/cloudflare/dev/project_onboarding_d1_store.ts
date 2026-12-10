@@ -88,7 +88,7 @@ export async function createOwnerProjectD1(
   const results = await env.DB.batch([
     env.DB.prepare(
       "INSERT INTO product_projects(project_id,space_id,owner_user_id,name,state,created_at_ms,updated_at_ms) " +
-      "SELECT ?,s.space_id,?,?,'active',?,? FROM product_spaces s " +
+      "SELECT ?,s.space_id,s.owner_user_id,?,'active',?,? FROM product_spaces s " +
       "WHERE s.space_id=? AND s.state='active' " +
       "AND EXISTS (SELECT 1 FROM product_owners o WHERE o.owner_user_id=? AND o.issuer=? " +
       "AND o.subject_id=? AND o.state='active') " +
@@ -97,7 +97,7 @@ export async function createOwnerProjectD1(
       "AND (e.banned_until_ms IS NULL OR e.banned_until_ms<=?) AND e.account_exists=1) " +
       "AND (s.owner_user_id=? OR EXISTS (SELECT 1 FROM product_space_members m " +
       "WHERE m.space_id=s.space_id AND m.user_id=? AND m.state='active' AND m.role='admin'))",
-    ).bind(projectId, principal.ownerUserId, input.name, t, t, input.spaceId,
+    ).bind(projectId, input.name, t, t, input.spaceId,
       principal.ownerUserId, principal.issuer, principal.ownerUserId, principal.ownerUserId,
       t, principal.ownerUserId, principal.ownerUserId),
     env.DB.prepare(
