@@ -70,24 +70,34 @@ export async function confirmProjectDeviceBindingD1(env:BindingEnv,input:{device
  const intent=await env.DB.prepare("SELECT * FROM product_project_device_binding_intents WHERE intent_id=? AND device_id=? AND consumed_at_ms IS NULL AND expires_at_ms>?").bind(input.intentId,input.deviceId,t).first<Record<string,unknown>>();
  if(!intent)return bad("project_device_binding_intent_not_active");
  const owner=String(intent.owner_user_id),space=String(intent.space_id),project=String(intent.project_id),connection=String(intent.connection_id);
- const bindingId=crypto.randomUUID(),caps=JSON.stringify(CAPABILITIES);
+ const existing=await env.DB.prepare("SELECT binding_id,local_project_ref FROM product_project_device_bindings WHERE project_id=? AND device_id=? AND state='active'").bind(project,input.deviceId).first<{binding_id:string;local_project_ref:string|null}>();
+ if(existing&&existing.local_project_ref!==input.localProjectRef)return bad("project_device_binding_conflict");
+ const bindingId=existing?.binding_id??crypto.randomUUID(),caps=JSON.stringify(CAPABILITIES);
  const auth="EXISTS(SELECT 1 FROM product_devices d WHERE d.device_id=? AND d.owner_user_id=? AND d.token_sha256=? AND d.state='active')";
  const eligible="EXISTS(SELECT 1 FROM product_owner_auth_eligibility e WHERE e.owner_user_id=? AND e.deleted_at_ms IS NULL AND e.is_anonymous=0 AND e.confirmed_at_ms IS NOT NULL AND (e.banned_until_ms IS NULL OR e.banned_until_ms<=?) AND e.account_exists=1)";
  const ownerRow="EXISTS(SELECT 1 FROM product_owners o WHERE o.owner_user_id=? AND o.state='active')";
- const authority="EXISTS(SELECT 1 FROM product_spaces s WHERE s.space_id=? AND s.state='active' AND "+adminPredicate+")";
+ const authority="EXISTS(SELECT 1 FROM product_spaces s WHERE s.space_id=? AND s.state='active' AND (s.owner_user_id=? OR EXISTS(SELECT 1 FROM product_space_members m WHERE m.space_id=s.space_id AND m.user_id=? AND m.state='active' AND m.role='admin')))";
  const repo="EXISTS(SELECT 1 FROM product_project_connections c WHERE c.connection_id=? AND c.project_id=? AND c.space_id=? AND c.owner_user_id=? AND c.provider='github' AND c.state='active' AND c.repository_id=? AND lower(c.repository_full_name)=?)";
+ const intentActive="EXISTS(SELECT 1 FROM product_project_device_binding_intents i WHERE i.intent_id=? AND i.device_id=? AND i.owner_user_id=? AND i.consumed_at_ms IS NULL AND i.expires_at_ms>?)";
+ const base=[input.deviceId,owner,input.tokenSha256,owner,t,owner,space,space,owner,owner,connection,project,space,owner,Number(intent.repository_id),String(intent.repository_full_name),input.intentId,input.deviceId,owner,t];
+ const lock=env.DB.prepare("UPDATE product_projects SET updated_at_ms=updated_at_ms WHERE project_id=? AND space_id=? AND state='active'").bind(project,space);
+ const spaceUpsert=env.DB.prepare("INSERT INTO product_space_devices(space_id,device_id,access_mode,state,granted_by_user_id,created_at_ms,updated_at_ms) SELECT ?,?,'execute','active',?,?,? WHERE "+auth+" AND "+eligible+" AND "+ownerRow+" AND EXISTS(SELECT 1 FROM product_projects p WHERE p.project_id=? AND p.space_id=? AND p.state='active') AND "+authority+" AND "+repo+" AND "+intentActive+" ON CONFLICT(space_id,device_id) DO UPDATE SET access_mode='execute',state='active',granted_by_user_id=excluded.granted_by_user_id,updated_at_ms=excluded.updated_at_ms")
+  .bind(space,input.deviceId,owner,t,t,...base.slice(0,6),project,space,...base.slice(6));
+ const bindingSql=existing
+  ? "UPDATE product_project_device_bindings SET allowed_capabilities=?,updated_at_ms=? WHERE binding_id=? AND project_id=? AND device_id=? AND state='active' AND local_project_ref=? AND "+auth+" AND "+eligible+" AND "+ownerRow+" AND EXISTS(SELECT 1 FROM product_projects p WHERE p.project_id=? AND p.space_id=? AND p.state='active') AND "+authority+" AND "+repo+" AND "+intentActive
+  : "INSERT INTO product_project_device_bindings(binding_id,project_id,device_id,local_project_ref,state,allowed_capabilities,created_at_ms,updated_at_ms) SELECT ?,?,?,?,'active',?,?,? WHERE "+auth+" AND "+eligible+" AND "+ownerRow+" AND EXISTS(SELECT 1 FROM product_projects p WHERE p.project_id=? AND p.space_id=? AND p.state='active') AND "+authority+" AND "+repo+" AND "+intentActive;
+ const bindingValues=existing
+  ? [caps,t,bindingId,project,input.deviceId,input.localProjectRef,...base.slice(0,6),project,space,...base.slice(6)]
+  : [bindingId,project,input.deviceId,input.localProjectRef,caps,t,t,...base];
  const results=await env.DB.batch([
-  env.DB.prepare("UPDATE product_projects SET updated_at_ms=updated_at_ms WHERE project_id=? AND space_id=?").bind(project,space),
-  env.DB.prepare("UPDATE product_space_devices SET access_mode='execute',state='active',granted_by_user_id=?,updated_at_ms=? WHERE space_id=? AND device_id=? AND EXISTS(SELECT 1 FROM product_devices d WHERE d.device_id=? AND d.owner_user_id=? AND d.token_sha256=? AND d.state='active')").bind(owner,t,space,input.deviceId,input.deviceId,owner,input.tokenSha256),
-  env.DB.prepare("INSERT INTO product_space_devices(space_id,device_id,access_mode,state,granted_by_user_id,created_at_ms,updated_at_ms) SELECT ?,?,'execute','active',?,?,? WHERE NOT EXISTS(SELECT 1 FROM product_space_devices WHERE space_id=? AND device_id=?) AND "+auth+" AND "+eligible+" AND "+ownerRow+" AND "+authority)
-   .bind(space,input.deviceId,owner,t,t,space,input.deviceId,input.deviceId,owner,input.tokenSha256,owner,t,owner,owner),
-  env.DB.prepare("INSERT INTO product_project_device_bindings(binding_id,project_id,device_id,local_project_ref,state,allowed_capabilities,created_at_ms,updated_at_ms) SELECT ?,?,?,?,'active',?,?,? WHERE "+auth+" AND "+eligible+" AND "+ownerRow+" AND EXISTS(SELECT 1 FROM product_projects p WHERE p.project_id=? AND p.space_id=? AND p.state='active') AND "+authority+" AND "+repo+" AND EXISTS(SELECT 1 FROM product_project_device_binding_intents i WHERE i.intent_id=? AND i.device_id=? AND i.owner_user_id=? AND i.consumed_at_ms IS NULL AND i.expires_at_ms>?)")
-   .bind(bindingId,project,input.deviceId,input.localProjectRef,caps,t,t,input.deviceId,owner,input.tokenSha256,owner,t,owner,space,owner,repo,connection,project,space,owner,Number(intent.repository_id),String(intent.repository_full_name),input.intentId,input.deviceId,owner,t),
+  lock,
+  spaceUpsert,
+  env.DB.prepare(bindingSql).bind(...bindingValues),
   env.DB.prepare("UPDATE product_project_device_binding_intents SET consumed_at_ms=? WHERE intent_id=? AND device_id=? AND owner_user_id=? AND consumed_at_ms IS NULL AND expires_at_ms>?").bind(t,input.intentId,input.deviceId,owner,t)
  ]);
  if(changed(results[0])!==1)return bad("project_device_binding_intent_not_active");
- if(changed(results[1])+changed(results[2])!==1)return bad("project_device_binding_authority_changed");
- if(changed(results[3])!==1)return bad("project_device_binding_authority_changed");
- if(changed(results[4])!==1)return bad("project_device_binding_intent_not_active");
+ if(changed(results[1])!==1)return bad("project_device_binding_authority_changed");
+ if(changed(results[2])!==1)return bad("project_device_binding_authority_changed");
+ if(changed(results[3])!==1)return bad("project_device_binding_intent_not_active");
  return {ok:true,binding_id:bindingId,project_id:project,space_id:space,device_id:input.deviceId,state:"active",next_state:"ready_without_grants"};
 }
