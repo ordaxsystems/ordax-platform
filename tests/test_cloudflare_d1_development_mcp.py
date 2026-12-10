@@ -29,7 +29,7 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         self.assertIn("workers.dev", workflow)
         self.assertIn("wrangler d1 migrations list", workflow)
         self.assertIn("tools/list", workflow)
-        self.assertIn("device_auth_required", workflow)
+        self.assertIn("assert error.code == 401", workflow)
         self.assertNotIn("mcp.ordax.com.br", workflow)
         self.assertNotIn("name: ordax-mcp", workflow.replace("ordax-mcp-d1-dev", ""))
         self.assertNotIn("computer_terminal_exec", workflow)
