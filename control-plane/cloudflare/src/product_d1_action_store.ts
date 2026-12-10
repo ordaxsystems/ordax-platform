@@ -99,7 +99,7 @@ function grant(alias: string, now: number): string {
     "AND gs.state='active' AND gp.state='active' AND sd.state='active' AND sd.access_mode='execute'",
     "AND pb.state='active' AND EXISTS (SELECT 1 FROM json_each(pb.allowed_capabilities_json) ac",
     "WHERE ac.value={A}.capability))) )"
-  ].join("\\n");
+  ].join("\n");
   return sql.replaceAll("{A}", alias).replaceAll("{N}", String(now));
 }
 async function authorized(db: ProductD1Database, deviceId: string, tokenSha256: string): Promise<boolean> {
