@@ -25,7 +25,7 @@ The final-definition column is the last chronological migration in the checked-i
 | 13 | `ordax_commit_project_workspace_resource_v1` | `proposals/project_workspace_resource_authority_v1.sql` | Proposal-only; pending |
 | 14 | `ordax_revoke_project_workspace_resource_v1` | `proposals/project_workspace_resource_authority_v1.sql` | Proposal-only; pending |
 | 15 | `ordax_verify_project_workspace_resource_v1` | `proposals/project_workspace_resource_authority_v1.sql` | Proposal-only; pending |
-| 16 | `ordax_forge_read_authorization_v1` | `20261107133613_forge_read_authorization_v1.sql` | Pending |
+| 16 | `ordax_forge_read_authorization_v1` | `20261107133613_forge_read_authorization_v1.sql` | **Ported in this slice** |
 | 17 | `ordax_enqueue_product_action_v1` | `20261119221101_product_device_attested_capacity_v1.sql` | Pending |
 | 18 | `ordax_claim_product_action_v1` | `20261119221101_product_device_attested_capacity_v1.sql` | Pending |
 | 19 | `ordax_authenticated_claim_product_action_v1` | `20261121031500_product_authenticated_claim_v1.sql` | Pending |
@@ -93,3 +93,12 @@ DEV routes:
 - `POST /v3/device/transport/project-binding-confirm`
 
 These routes are DEV-only. No D1 remote migration or Worker redeploy is implied by the source change.
+
+
+## Forge read authorization slice (DEV only)
+
+`0009_forge_read_authorization.sql` adds indexes for the complete action fence and the existing `forge-app-read` grant projection. `dev/forge_read_authorization_d1_store.ts` ports `ordax_forge_read_authorization_v1` as a read-only operation. It derives Owner, client and grant only from the active action row and D1 grant/consent records; the caller supplies only the enrolled Device token and complete execution fence. It rechecks Owner eligibility, live OAuth consent/client status, active Device ownership, grant profile/capability/access mode, running status and both lease/operation expiry clocks. The authorization expiry is bounded by the lease, action expiry, grant expiry and five-minute maximum.
+
+DEV route: `POST /v3/device/transport/forge-read-authorization`.
+
+This is RPC #16 only; it does not enqueue work, create grants, accept client-supplied Owner/client IDs, or change the public read-only MCP tool surface.
