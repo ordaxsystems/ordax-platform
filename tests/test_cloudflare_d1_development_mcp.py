@@ -12,6 +12,8 @@ CONFIG = ROOT / "control-plane/cloudflare/wrangler.d1-dev.toml"
 MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0001_product_state.sql"
 CAPACITY_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0002_product_action_capacity_attestation.sql"
 OWNER_AUTH_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0003_product_owner_auth_eligibility.sql"
+OWNER_GRANT_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0004_owner_grant_and_client_projection.sql"
+TARGET_PROJECTION_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0005_product_target_discovery_projection.sql"
 
 
 class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
@@ -28,6 +30,7 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
             bindings[0]["database_id"],
             "2225c711-1a0d-49a4-8dcb-fc7e92367d79",
         )
+        self.assertEqual(bindings[0]["migrations_dir"], "d1-dev/migrations")
         self.assertFalse(any("hyperdrive" in key.lower() for key in config))
 
     def test_development_worker_has_no_postgres_or_supabase_dependency(self) -> None:
@@ -149,7 +152,7 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         self.assertIn("authenticatedHeartbeatError(db, deviceId, tokenSha256", source)
         self.assertIn("D.TOKEN_SHA256=?", source.upper())
         self.assertIn("D.STATE IN ('PENDING_OWNER','ACTIVE')", source.upper())
-        self.assertIn("UPDATE PRODUCT_DEVICE_PRESENCE SET CAPABILITIES_JSON=?", source.upper())
+        self.assertIn("UPDATE PRODUCT_DEVICE_PRESENCE SET CAPABILITIES_JSON=?,CAPABILITY_MANIFEST_DIGEST=?", source.upper())
         self.assertIn("UPDATE PRODUCT_DEVICE_PRESENCE SET MAX_CONCURRENT_JOBS=?,REMOTE_CAPACITY_REPORTED_AT_MS=?", source.upper())
         self.assertIn("ELSE LAST_SEEN_AT_MS END", source.upper())
         self.assertIn("/v3/device/transport/heartbeat", source)
@@ -166,6 +169,20 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         self.assertIn("now - 300000", source)
         self.assertIn("now - 360000", source)
         self.assertIn("ELSE last_seen_at_ms END", source)
+
+    def test_d1_target_projection_schema_is_versioned(self) -> None:
+        migration = TARGET_PROJECTION_MIGRATION.read_text(encoding="utf-8")
+        self.assertIn("capability_manifest_digest TEXT", migration)
+        self.assertIn("client_type TEXT NOT NULL DEFAULT 'unknown'", migration)
+        self.assertIn("client_type IN ('public','confidential','unknown')", migration)
+
+    def test_d1_owner_grant_projection_schema_is_versioned(self) -> None:
+        migration = OWNER_GRANT_MIGRATION.read_text(encoding="utf-8")
+        self.assertIn("CREATE TABLE product_space_members", migration)
+        self.assertIn("role IN ('owner','admin','member','viewer')", migration)
+        self.assertIn("ALTER TABLE product_oauth_clients ADD COLUMN client_name", migration)
+        self.assertIn("ALTER TABLE product_client_consents", migration)
+        self.assertIn("scopes_json TEXT NOT NULL DEFAULT '[]'", migration)
 
     def test_d1_owner_and_oauth_eligibility_schema_is_versioned(self) -> None:
         migration = OWNER_AUTH_MIGRATION.read_text(encoding="utf-8")

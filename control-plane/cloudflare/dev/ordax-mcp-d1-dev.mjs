@@ -148,8 +148,8 @@ async function handleDeviceHeartbeat(request, db) {
   const insertSql =
     "INSERT INTO product_device_presence " +
       "(device_id,online,last_seen_at_ms,runtime_kind,agent_version,capability_digest," +
-      "instance_id,catalog_digest,desktop_session_json,updated_at_ms) " +
-      "SELECT d.device_id,?,?,?,?,?,?,?,?,? FROM product_devices d " +
+      "capability_manifest_digest,instance_id,catalog_digest,desktop_session_json,updated_at_ms) " +
+      "SELECT d.device_id,?,?,?,?,?,?,?,?,?,? FROM product_devices d " +
       "WHERE d.device_id=? AND d.token_sha256=? AND d.state IN ('pending_owner','active') " +
       "ON CONFLICT(device_id) DO NOTHING";
   const updateSql =
@@ -172,7 +172,7 @@ async function handleDeviceHeartbeat(request, db) {
   const statements = [
     db.prepare(insertSql).bind(
       online, online === 1 ? now : null, runtimeKind, agentVersion, capabilityDigest,
-      desktopInstance.instanceId, desktopInstance.catalogDigest, desktopSessionJson, now,
+      null, desktopInstance.instanceId, desktopInstance.catalogDigest, desktopSessionJson, now,
       deviceId, tokenSha256,
     ),
     db.prepare(updateSql).bind(
@@ -191,13 +191,13 @@ async function handleDeviceHeartbeat(request, db) {
   }
   if (actions !== undefined && online === 1) {
     statements.push(db.prepare(
-      "UPDATE product_device_presence SET capabilities_json=? " +
+      "UPDATE product_device_presence SET capabilities_json=?,capability_manifest_digest=? " +
       "WHERE device_id=? AND online=1 AND capability_digest=? " +
       "AND last_seen_at_ms<=? AND last_seen_at_ms>? " +
       "AND EXISTS (SELECT 1 FROM product_devices d WHERE d.device_id=? AND d.token_sha256=? " +
       "AND d.state IN ('pending_owner','active'))",
     ).bind(
-      JSON.stringify(actions), deviceId, capabilityDigest, now, now - 360000, deviceId, tokenSha256,
+      JSON.stringify(actions), capabilityDigest, deviceId, capabilityDigest, now, now - 360000, deviceId, tokenSha256,
     ));
   }
 
