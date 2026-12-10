@@ -64,7 +64,8 @@ async function readD1Status(db) {
     database: "ordax-product-state",
     backend: "cloudflare-d1",
     postgres_dependency: false,
-    supabase_auth_dependency: true,\n    supabase_database_dependency: false,
+    supabase_auth_dependency: true,
+    supabase_database_dependency: false,
     schema_tables: Number(tableCount?.count ?? 0),
     counts: {
       devices: Number(counts?.devices ?? 0),
