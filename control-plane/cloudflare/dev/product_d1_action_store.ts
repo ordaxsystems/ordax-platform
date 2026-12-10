@@ -11,6 +11,7 @@ export type ProductD1Database = {
 type D1Statement = {
   bind(...values: unknown[]): D1Statement;
   first<T = Record<string, unknown>>(column?: string): Promise<T | null>;
+  all<T = Record<string, unknown>>(): Promise<D1Result<T>>;
   run(): Promise<D1Result>;
 };
 type D1Result<T = Record<string, unknown>> = { results?: T[]; meta?: { changes?: number } };
@@ -574,6 +575,7 @@ export async function replaceOwnerMcpGrantGroupD1(
     "UPDATE product_remote_grant_groups SET state='revoked',updated_at_ms=? " +
     "WHERE owner_user_id=? AND device_id=? AND client_kind='product-mcp' AND client_id=? " +
     "AND profile_key=? AND space_id IS ? AND project_id IS ? AND state='active' " +
+    "AND grant_group_id<>? " +
     "AND EXISTS (SELECT 1 FROM product_remote_grant_groups created " +
     "WHERE created.grant_group_id=? AND created.owner_user_id=? AND created.state='active')";
 
@@ -581,7 +583,7 @@ export async function replaceOwnerMcpGrantGroupD1(
     db.prepare(insertGroupSql).bind(...baseValues, ...scopeValues),
     db.prepare(revokePreviousSql).bind(
       now, input.ownerUserId, input.deviceId, input.clientId, input.profileKey,
-      input.spaceId, input.projectId, groupId, input.ownerUserId,
+      input.spaceId, input.projectId, groupId, groupId, input.ownerUserId,
     ),
     ...input.capabilities.map(item => db.prepare(
       "INSERT INTO product_remote_grant_capabilities(grant_id,grant_group_id,capability,access_mode) " +
