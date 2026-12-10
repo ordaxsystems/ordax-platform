@@ -31,6 +31,7 @@ import {
 } from "./product_d1_device_transport.ts";
 import { handleProductOwnerGrantAdminD1, isProductOwnerGrantAdminD1Path } from "./owner_grant_admin_d1_routes.ts";
 import { handleProductD1McpActionRoutes } from "./product_d1_mcp_action_routes.ts";
+import { handleProductMcpUsageD1Routes } from "./product_d1_mcp_usage_routes.ts";
 import { handleProductOwnerActionD1Routes } from "./product_action_d1_routes.ts";
 
 const PROTOCOL_VERSION = "2025-03-26";
@@ -495,7 +496,7 @@ async function callTool(db, name) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
     if (url.pathname === "/health") {
@@ -532,6 +533,8 @@ export default {
     if (actionRoutes) return actionRoutes;
     const workspaceResource = await handleProjectWorkspaceResourceD1Routes(request, env);
     if (workspaceResource) return workspaceResource;
+    const mcpUsageRoutes = await handleProductMcpUsageD1Routes(request, env, ctx);
+    if (mcpUsageRoutes) return mcpUsageRoutes;
     if (url.pathname.startsWith(PRODUCT_D1_DEVICE_TRANSPORT_PREFIX + "/")) {
       return handleProductD1DeviceTransport(request, env.DB);
     }
