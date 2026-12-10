@@ -151,7 +151,7 @@ export async function handleProductDeviceSetupD1Routes(
       return requestInvalid();
     }
     const auth = await authenticateProductRequest(request, env);
-    if (!auth.ok) return auth.response;
+    if (!auth.ok) return error(auth.status, auth.error);
     const subjectId = auth.claims.sub;
     if (!isUuid(subjectId)) {
       return error(403, "device_owner_invalid");
