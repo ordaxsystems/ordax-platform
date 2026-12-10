@@ -19,6 +19,8 @@ The unauthenticated MCP endpoint exposes aggregate reads only. The `POST /v3/dev
 
 `d1-dev/migrations/0001_product_state.sql` is the checked-in baseline for a fresh development D1 database. It was exported from the existing `ordax-product-state` schema. Cloudflare's internal `_cf_KV` and SQLite internal tables are intentionally excluded.
 
+`d1-dev/migrations/0002_runtime_capacity_attestation.sql` adds the separate timestamp used to expire Runtime capacity attestations. Apply it once to an existing D1 database before deploying a Worker version that reads or writes `remote_capacity_reported_at_ms`.
+
 The existing D1 database is currently the development store; its existing test records are not reseeded by this worker or migration. Heartbeats are accepted only for devices in `pending_owner` or `active` state whose `token_sha256` matches the supplied device token.
 
 `0002_product_action_capacity_attestation.sql` adds a separate capacity-attestation timestamp. The Runtime may coalesce identical presence writes for five minutes, while online capacity is refreshed independently and expires after six minutes. Offline heartbeats must not renew either online last-seen time or capacity attestation.
