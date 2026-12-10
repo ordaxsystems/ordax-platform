@@ -73,6 +73,10 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
 
     def test_development_tools_do_not_dispatch_device_actions(self) -> None:
         source = WORKER.read_text(encoding="utf-8")
+        self.assertNotIn("product_d1_action_store", source)
+        self.assertNotIn("claimProductActionD1", source)
+        self.assertNotIn("startProductActionD1", source)
+        self.assertNotIn("reportProductActionD1", source)
         for tool in (
             "ordax_dev_status",
             "ordax_dev_targets",
