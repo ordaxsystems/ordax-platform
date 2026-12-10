@@ -104,7 +104,7 @@ export async function completeOwnerGithubAuthorizationD1(env:GithubD1Env,input:{
   if(!await ownerEligible(env.DB,env.PRODUCT_AUTH_ISSUER,input.ownerUserId))return fail("product_owner_auth_ineligible");
   const now=stamp();
   const challenge=await env.DB.prepare("SELECT c.project_id,c.space_id,c.expires_at_ms FROM product_owner_github_authorization_challenges c JOIN product_projects p ON p.project_id=c.project_id AND p.space_id=c.space_id AND p.state='active' JOIN product_spaces s ON s.space_id=c.space_id AND s.state='active' WHERE c.challenge_id=? AND c.owner_user_id=? AND c.status='verifying' AND c.expires_at_ms>? AND "+adminSql)
-    .bind(input.challengeId,input.ownerUserId,input.ownerUserId,now).first<{project_id:string;space_id:string;expires_at_ms:number}>();
+    .bind(input.challengeId,input.ownerUserId,now,input.ownerUserId,input.ownerUserId).first<{project_id:string;space_id:string;expires_at_ms:number}>();
   if(!challenge)return fail("github_authorization_challenge_invalid");
   const json=JSON.stringify(normalized);
   const results=await env.DB.batch([
@@ -124,7 +124,7 @@ export async function readOwnerGithubRepositoryCandidatesD1(env:GithubD1Env,inpu
   if(!UUID.test(input.ownerUserId)||!UUID.test(input.challengeId))return fail("github_repository_candidates_unavailable");
   const now=stamp();
   const challenge=await env.DB.prepare("SELECT c.project_id,c.expires_at_ms FROM product_owner_github_authorization_challenges c JOIN product_projects p ON p.project_id=c.project_id AND p.space_id=c.space_id AND p.state='active' JOIN product_spaces s ON s.space_id=c.space_id AND s.state='active' WHERE c.challenge_id=? AND c.owner_user_id=? AND c.status='verified' AND c.expires_at_ms>? AND "+adminSql)
-    .bind(input.challengeId,input.ownerUserId,input.ownerUserId,now).first<{project_id:string;expires_at_ms:number}>();
+    .bind(input.challengeId,input.ownerUserId,now,input.ownerUserId,input.ownerUserId).first<{project_id:string;expires_at_ms:number}>();
   if(!challenge)return fail("github_repository_candidates_unavailable");
   const candidates=await env.DB.prepare("SELECT repository_id,repository_full_name,default_branch,installation_account_login FROM product_owner_github_repository_candidates WHERE challenge_id=? AND expires_at_ms>? ORDER BY lower(repository_full_name),repository_id")
     .bind(input.challengeId,now).all<Record<string,unknown>>();
@@ -140,7 +140,7 @@ export async function selectOwnerGithubRepositoryD1(env:GithubD1Env,input:{
   if(!await ownerEligible(env.DB,env.PRODUCT_AUTH_ISSUER,input.ownerUserId))return fail("product_owner_auth_ineligible");
   const now=stamp();
   const challenge=await env.DB.prepare("SELECT c.project_id,c.space_id,c.verified_at_ms,c.github_user_id FROM product_owner_github_authorization_challenges c JOIN product_projects p ON p.project_id=c.project_id AND p.space_id=c.space_id AND p.state='active' JOIN product_spaces s ON s.space_id=c.space_id AND s.state='active' WHERE c.challenge_id=? AND c.owner_user_id=? AND c.status='verified' AND c.expires_at_ms>? AND "+adminSql)
-    .bind(input.challengeId,input.ownerUserId,input.ownerUserId,now).first<{project_id:string;space_id:string;verified_at_ms:number|null;github_user_id:number|null}>();
+    .bind(input.challengeId,input.ownerUserId,now,input.ownerUserId,input.ownerUserId).first<{project_id:string;space_id:string;verified_at_ms:number|null;github_user_id:number|null}>();
   if(!challenge||challenge.verified_at_ms===null||challenge.github_user_id===null)return fail("github_authorization_challenge_invalid");
   const candidate=await env.DB.prepare("SELECT installation_id,installation_account_id,repository_id,repository_full_name,default_branch FROM product_owner_github_repository_candidates WHERE challenge_id=? AND repository_id=? AND expires_at_ms>?")
     .bind(input.challengeId,repositoryId,now).first<{installation_id:number;installation_account_id:number;repository_id:number;repository_full_name:string;default_branch:string|null}>();
