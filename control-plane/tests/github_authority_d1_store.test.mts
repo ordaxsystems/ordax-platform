@@ -132,7 +132,6 @@ test("Signed GitHub user revocation cascades atomically and exact delivery repla
     const selected=await selectOwnerGithubRepositoryD1({DB:f.d1,PRODUCT_AUTH_ISSUER:f.issuer},{ownerUserId:f.owner,challengeId:challenge,repositoryId:"701"});
     assert.equal(selected.ok,true);
     const connection=selected.connection_id,grantGroup=randomUUID(),binding=randomUUID(),intent=randomUUID(),request=randomUUID();
-    f.db.prepare("INSERT INTO product_space_devices(space_id,device_id,state,access_mode,created_at_ms,granted_by_user_id,updated_at_ms) VALUES(?,?,'active','execute',?,?,?)").run(f.space,f.device,f.owner,f.now,f.now);
     f.db.prepare("INSERT INTO product_project_device_bindings(binding_id,project_id,device_id,local_project_ref,state,allowed_capabilities,created_at_ms,updated_at_ms) VALUES(?,?,?,?,'active','[]',?,?)").run(binding,f.project,f.device,"project-1",f.now,f.now);
     f.db.prepare("INSERT INTO product_remote_grant_groups(grant_group_id,owner_user_id,space_id,project_id,device_id,client_kind,client_id,scope_kind,profile_key,state,approved_by_user_id,valid_until_ms,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,'product-mcp','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','project','project-workspace-read','active',?,?,?,?)")
       .run(grantGroup,f.owner,f.space,f.project,f.device,f.owner,f.now+600000,f.now,f.now);
