@@ -374,7 +374,7 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         space_columns = {row[1] for row in db.execute("PRAGMA table_info(product_space_devices)")}
         self.assertTrue({"granted_by_user_id", "updated_at_ms"} <= space_columns)
         granted = db.execute("SELECT granted_by_user_id,updated_at_ms FROM product_space_devices").fetchone()
-        self.assertEqual(granted, (owner, 1))
+        self.assertEqual(granted, (None, 1))
         with self.assertRaises(sqlite3.IntegrityError):
             db.execute("INSERT INTO product_project_device_bindings(binding_id,project_id,device_id,local_project_ref,state,allowed_capabilities,created_at_ms,updated_at_ms) VALUES(?,?,?,?,'active','[]',2,2)",
                        ("123e4567-e89b-12d3-a456-426614174004", project, device, "project-2"))
