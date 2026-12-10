@@ -102,8 +102,8 @@ export async function createOwnerProjectD1(
       t, principal.ownerUserId, principal.ownerUserId),
     env.DB.prepare(
       "INSERT INTO product_project_details(project_id,created_by_user_id,kind,metadata_json,created_at_ms) " +
-      "SELECT project_id,? ,?,'{}',? FROM product_projects WHERE project_id=? AND owner_user_id=?",
-    ).bind(principal.ownerUserId, input.kind, t, projectId, principal.ownerUserId),
+      "SELECT project_id,? ,?,'{}',? FROM product_projects WHERE project_id=? AND space_id=?",
+    ).bind(principal.ownerUserId, input.kind, t, projectId, input.spaceId),
   ]);
   if (changed(results[0]) !== 1) {
     if (!await projectOwnerEligible(env.DB, principal))
