@@ -23,6 +23,7 @@ import {
   ensureProductMcpTargetDiscoveryD1,
   listCanonicalProductTargetsD1,
 } from "../cloudflare/dev/product_d1_action_store.ts";
+import { handleProductD1DeviceTransport } from "../cloudflare/dev/product_d1_device_transport.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS = path.resolve(HERE, "../cloudflare/d1-dev/migrations");
@@ -126,7 +127,7 @@ function enqueue(f, options = {}) {
     "capability,access_mode,payload_json,payload_sha256,idempotency_key,effect_id,status,expires_at_ms,created_at_ms) " +
     "VALUES(?,?,?,?,?,?,'computer.terminal','write',?,?,?,?,?,?,?)",
   ).run(requestId, f.ownerId, f.deviceId, f.grantId, "product-mcp", f.clientId,
-    JSON.stringify({ command: "echo hello" }), "ef".repeat(32),
+    JSON.stringify({ command: "echo hello" }), sha256(JSON.stringify({ command: "echo hello" })),
     "idem-" + requestId.slice(0, 24), effectId, options.status ?? "queued",
     options.expiresAtMs ?? now + 3600000, options.createdAtMs ?? now);
   return { requestId, effectId };
@@ -146,6 +147,117 @@ function contextFrom(job) {
     agentInstanceId: job.agent_instance_id, bootId: job.boot_id,
   };
 }
+
+test("Device HTTP transport is token-authenticated and preserves the full action fence", async () => {
+  const f = fixture();
+  try {
+    const rawToken = "d1-runtime-token-credential-0123456789abcdef";
+    const tokenSha256 = sha256(rawToken);
+    f.database.database.prepare(
+      "UPDATE product_devices SET token_sha256=? WHERE device_id=?",
+    ).run(tokenSha256, f.deviceId);
+    f.tokenSha256 = tokenSha256;
+    const { requestId } = enqueue(f);
+
+    const call = async (route, body, token = rawToken) => handleProductD1DeviceTransport(
+      new Request("https://d1-dev.example" + route, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-ordax-device-id": f.deviceId,
+          "x-ordax-device-token": token,
+        },
+        body: JSON.stringify(body),
+      }),
+      f.database,
+    );
+    const runtime = {
+      agent_instance_id: randomUUID(),
+      boot_id: "desktop-boot-00000001",
+    };
+
+    const denied = await call("/v3/device/transport/claim", runtime, "wrong-device-token-credential-0123456789");
+    assert.equal(denied.status, 401);
+    const beforeClaim = f.database.database.prepare(
+      "SELECT status FROM product_action_requests WHERE request_id=?",
+    ).get(requestId);
+    assert.equal(beforeClaim.status, "queued");
+
+    const claimedResponse = await call("/v3/device/transport/claim", runtime);
+    assert.equal(claimedResponse.status, 200);
+    const claimed = await claimedResponse.json();
+    assert.equal(claimed.ok, true);
+    assert.equal(claimed.job.job_id, requestId);
+    assert.equal(claimed.job.payload_sha256, sha256('{"command":"echo hello"}'));
+    assert.deepEqual(
+      JSON.parse(Buffer.from(claimed.job.payload_canonical_b64, "base64").toString("utf8")),
+      { command: "echo hello" },
+    );
+
+    const context = {
+      job_id: claimed.job.job_id,
+      effect_id: claimed.job.effect_id,
+      attempt_id: claimed.job.attempt_id,
+      lease_id: claimed.job.lease_id,
+      execution_epoch: claimed.job.execution_epoch,
+      agent_instance_id: claimed.job.agent_instance_id,
+      boot_id: claimed.job.boot_id,
+    };
+    const provenance = { runtime_kind: "desktop-agent", agent_version: "1.31.0" };
+
+    const started = await call("/v3/device/transport/start", { ...context, ...provenance });
+    assert.equal(started.status, 200);
+    assert.deepEqual(await started.json(), { ok: true });
+
+    const renewed = await call("/v3/device/transport/lease", {
+      ...context, lease_seconds: 90,
+    });
+    assert.equal(renewed.status, 200);
+    const renewalReceipt = await renewed.json();
+    assert.equal(renewalReceipt.ok, true);
+    assert.equal(typeof renewalReceipt.lease_expires_at, "string");
+
+    const progressed = await call("/v3/device/transport/progress", {
+      ...context, stage: "command-running", message: "Running command", progress_percent: 75,
+    });
+    assert.equal(progressed.status, 200);
+    assert.deepEqual(await progressed.json(), { ok: true });
+
+    const resultJsonCanonical = '{"ok":true,"output":"transport-test"}';
+    const reportInput = {
+      ...context,
+      ...provenance,
+      report_id: randomUUID(),
+      status: "succeeded",
+      result_canonical_b64: Buffer.from(resultJsonCanonical, "utf8").toString("base64"),
+      result_sha256: sha256(resultJsonCanonical),
+      error_code: null,
+    };
+    const reported = await call("/v3/device/transport/report", reportInput);
+    assert.equal(reported.status, 200);
+    assert.deepEqual(await reported.json(), {
+      ok: true, replayed: false, status: "succeeded",
+    });
+    const replayed = await call("/v3/device/transport/report", reportInput);
+    assert.equal(replayed.status, 200);
+    assert.deepEqual(await replayed.json(), {
+      ok: true, replayed: true, status: "succeeded",
+    });
+
+    const finalRow = f.database.database.prepare(
+      "SELECT status,report_id,result_json,result_sha256,execution_runtime_kind,execution_agent_version " +
+      "FROM product_action_requests WHERE request_id=?",
+    ).get(requestId);
+    assert.deepEqual({ ...finalRow }, {
+      status: "succeeded",
+      report_id: reportInput.report_id,
+      result_json: resultJsonCanonical,
+      result_sha256: reportInput.result_sha256,
+      execution_runtime_kind: "desktop-agent",
+      execution_agent_version: "1.31.0",
+    });
+  } finally { f.database.close(); }
+});
 
 test("claim revalidates Owner, device token, client consent and live grant", async () => {
   const f = fixture();
