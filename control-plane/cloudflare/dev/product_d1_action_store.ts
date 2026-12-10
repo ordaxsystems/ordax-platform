@@ -375,3 +375,724 @@ export async function reportProductActionD1(
   }
   return { ok: false, error: "lease_not_active" };
 }
+
+
+function ownerEligibilitySql(ownerExpression: string, now: number): string {
+  return "EXISTS (SELECT 1 FROM product_owners owner_row " +
+    "JOIN product_owner_auth_eligibility eligibility " +
+    "ON eligibility.owner_user_id=owner_row.owner_user_id " +
+    "WHERE owner_row.owner_user_id=" + ownerExpression +
+    " AND owner_row.state='active' AND eligibility.deleted_at_ms IS NULL " +
+    "AND eligibility.is_anonymous=0 AND eligibility.confirmed_at_ms IS NOT NULL " +
+    "AND (eligibility.banned_until_ms IS NULL OR eligibility.banned_until_ms<=" + now + ") " +
+    "AND eligibility.account_exists=1)";
+}
+
+async function ownerEligible(db: ProductD1Database, ownerUserId: string, now = Date.now()): Promise<boolean> {
+  if (!isUuid(ownerUserId)) return false;
+  const row = await db.prepare(
+    "SELECT 1 AS accepted WHERE " + ownerEligibilitySql("?", now),
+  ).bind(ownerUserId).first<{ accepted: number }>();
+  return row?.accepted === 1;
+}
+
+async function ownerClientConsentActive(
+  db: ProductD1Database,
+  ownerUserId: string,
+  clientId: string,
+): Promise<boolean> {
+  const row = await db.prepare(
+    "SELECT 1 AS accepted FROM product_client_consents consent " +
+    "JOIN product_oauth_clients client ON client.client_id=consent.client_id " +
+    "WHERE consent.owner_user_id=? AND consent.client_kind='product-mcp' " +
+    "AND consent.client_id=? AND consent.consent_state='active' " +
+    "AND consent.revoked_at_ms IS NULL AND client.deleted_at_ms IS NULL LIMIT 1",
+  ).bind(ownerUserId, clientId).first<{ accepted: number }>();
+  return row?.accepted === 1;
+}
+
+export type ProductD1OwnerGrantInput = Readonly<{
+  ownerUserId: string;
+  spaceId: string | null;
+  projectId: string | null;
+  deviceId: string;
+  clientId: string;
+  profileKey: string;
+  capabilities: readonly Readonly<{ capability: string; accessMode: "read" | "write" }>[];
+  validUntilMs: number | null;
+}>;
+
+export type ProductD1OwnerGrantResult =
+  | { ok: true; grant_group_id: string; capability_count: number; scope_kind: "device" | "project" }
+  | { ok: false; error: string };
+
+function validOwnerGrantInput(input: ProductD1OwnerGrantInput, now: number): boolean {
+  if (!isUuid(input.ownerUserId) || !isUuid(input.deviceId) || !isUuid(input.clientId)
+      || (input.spaceId !== null && !isUuid(input.spaceId))
+      || (input.projectId !== null && !isUuid(input.projectId))
+      || ((input.projectId === null) !== (input.spaceId === null))
+      || typeof input.profileKey !== "string"
+      || input.profileKey.length < 2 || input.profileKey.length > 80
+      || !/^[a-z][a-z0-9._-]+$/.test(input.profileKey)
+      || !Array.isArray(input.capabilities)
+      || input.capabilities.length < 1 || input.capabilities.length > 128
+      || (input.validUntilMs !== null && (!Number.isSafeInteger(input.validUntilMs)
+        || input.validUntilMs <= now))) return false;
+  const seen = new Set<string>();
+  for (const item of input.capabilities) {
+    if (!item || typeof item.capability !== "string"
+        || item.capability.length < 2 || item.capability.length > 120
+        || !/^[a-z][a-z0-9._-]+$/.test(item.capability)
+        || (item.accessMode !== "read" && item.accessMode !== "write")
+        || seen.has(item.capability)) return false;
+    seen.add(item.capability);
+  }
+  return true;
+}
+
+async function validateOwnerGrantScope(
+  db: ProductD1Database,
+  input: ProductD1OwnerGrantInput,
+): Promise<string | null> {
+  const device = await db.prepare(
+    "SELECT 1 AS accepted FROM product_devices WHERE device_id=? " +
+    "AND owner_user_id=? AND state='active' LIMIT 1",
+  ).bind(input.deviceId, input.ownerUserId).first<{ accepted: number }>();
+  if (!device) return "device_not_owned";
+
+  if (input.projectId === null) {
+    return input.spaceId === null ? null : "device_grant_space_not_allowed";
+  }
+  if (input.spaceId === null) return "project_grant_space_required";
+
+  const space = await db.prepare(
+    "SELECT 1 AS accepted FROM product_spaces s WHERE s.space_id=? AND s.state='active' " +
+    "AND (s.owner_user_id=? OR EXISTS (SELECT 1 FROM product_space_members member " +
+    "WHERE member.space_id=s.space_id AND member.user_id=? AND member.state='active' " +
+    "AND member.role IN ('owner','admin'))) LIMIT 1",
+  ).bind(input.spaceId, input.ownerUserId, input.ownerUserId).first<{ accepted: number }>();
+  if (!space) return "space_admin_required";
+
+  const project = await db.prepare(
+    "SELECT 1 AS accepted FROM product_projects WHERE project_id=? AND space_id=? " +
+    "AND state='active' LIMIT 1",
+  ).bind(input.projectId, input.spaceId).first<{ accepted: number }>();
+  if (!project) return "project_not_found";
+
+  const spaceDevice = await db.prepare(
+    "SELECT 1 AS accepted FROM product_space_devices WHERE space_id=? AND device_id=? " +
+    "AND state='active' AND access_mode='execute' LIMIT 1",
+  ).bind(input.spaceId, input.deviceId).first<{ accepted: number }>();
+  if (!spaceDevice) return "space_device_execute_required";
+
+  const binding = await db.prepare(
+    "SELECT allowed_capabilities_json FROM product_project_device_bindings " +
+    "WHERE project_id=? AND device_id=? AND state='active' LIMIT 1",
+  ).bind(input.projectId, input.deviceId)
+    .first<{ allowed_capabilities_json: string }>();
+  if (!binding) return "project_device_binding_required";
+
+  let allowed: unknown;
+  try { allowed = JSON.parse(binding.allowed_capabilities_json); } catch { return "project_device_binding_invalid"; }
+  if (!Array.isArray(allowed) || !input.capabilities.every(item => allowed.includes(item.capability))) {
+    return "capability_not_bound_to_project";
+  }
+  return null;
+}
+
+/**
+ * Owner-authorized replacement of one exact Product MCP grant profile.
+ * Creating the new group, revoking the old matching profile, and adding all
+ * capabilities are one D1 batch. Missing Owner identity/client consent denies.
+ */
+export async function replaceOwnerMcpGrantGroupD1(
+  db: ProductD1Database,
+  input: ProductD1OwnerGrantInput,
+): Promise<ProductD1OwnerGrantResult> {
+  const now = Date.now();
+  if (!validOwnerGrantInput(input, now)) return { ok: false, error: "remote_grant_invalid" };
+  if (!(await ownerEligible(db, input.ownerUserId, now))) {
+    return { ok: false, error: "product_owner_auth_ineligible" };
+  }
+  if (!(await ownerClientConsentActive(db, input.ownerUserId, input.clientId))) {
+    return { ok: false, error: "product_mcp_oauth_consent_required" };
+  }
+  const scopeError = await validateOwnerGrantScope(db, input);
+  if (scopeError) return { ok: false, error: scopeError };
+
+  const groupId = crypto.randomUUID();
+  const scopeKind = input.projectId === null ? "device" : "project";
+  const scopeClause = scopeKind === "device"
+    ? "AND ?='device' AND ? IS NULL AND ? IS NULL " +
+      "AND EXISTS (SELECT 1 FROM product_devices d WHERE d.device_id=? " +
+      "AND d.owner_user_id=? AND d.state='active')"
+    : "AND ?='project' " +
+      "AND EXISTS (SELECT 1 FROM product_spaces s WHERE s.space_id=? AND s.state='active' " +
+      "AND (s.owner_user_id=? OR EXISTS (SELECT 1 FROM product_space_members member " +
+      "WHERE member.space_id=s.space_id AND member.user_id=? AND member.state='active' " +
+      "AND member.role IN ('owner','admin')))) " +
+      "AND EXISTS (SELECT 1 FROM product_projects p WHERE p.project_id=? AND p.space_id=? AND p.state='active') " +
+      "AND EXISTS (SELECT 1 FROM product_space_devices sd WHERE sd.space_id=? AND sd.device_id=? " +
+      "AND sd.state='active' AND sd.access_mode='execute') " +
+      "AND EXISTS (SELECT 1 FROM product_project_device_bindings b WHERE b.project_id=? " +
+      "AND b.device_id=? AND b.state='active' AND NOT EXISTS (SELECT 1 FROM json_each(?) requested " +
+      "WHERE NOT EXISTS (SELECT 1 FROM json_each(b.allowed_capabilities_json) allowed " +
+      "WHERE allowed.value=requested.value)))";
+
+  const insertGroupSql =
+    "INSERT INTO product_remote_grant_groups(" +
+    "grant_group_id,owner_user_id,space_id,project_id,device_id,client_kind,client_id," +
+    "scope_kind,profile_key,state,approved_by_user_id,valid_until_ms,created_at_ms,updated_at_ms) " +
+    "SELECT ?,?,?,?,?, 'product-mcp',?,?,?,'active',?,?,?,? " +
+    "WHERE " + ownerEligibilitySql("?", now) +
+    " AND EXISTS (SELECT 1 FROM product_client_consents cc " +
+    "JOIN product_oauth_clients oc ON oc.client_id=cc.client_id " +
+    "WHERE cc.owner_user_id=? AND cc.client_kind='product-mcp' AND cc.client_id=? " +
+    "AND cc.consent_state='active' AND cc.revoked_at_ms IS NULL AND oc.deleted_at_ms IS NULL) " +
+    scopeClause;
+
+  const baseValues: unknown[] = [
+    groupId, input.ownerUserId, input.spaceId, input.projectId, input.deviceId,
+    input.clientId, scopeKind, input.profileKey, input.ownerUserId,
+    input.validUntilMs, now, now,
+    input.ownerUserId, now,
+    input.ownerUserId, input.clientId,
+  ];
+  const scopeValues: unknown[] = scopeKind === "device"
+    ? [scopeKind, input.spaceId, input.projectId, input.deviceId, input.ownerUserId]
+    : [
+      scopeKind, input.spaceId, input.ownerUserId, input.ownerUserId,
+      input.projectId, input.spaceId, input.spaceId, input.deviceId,
+      input.projectId, input.deviceId,
+      JSON.stringify(input.capabilities.map(item => item.capability)),
+    ];
+
+  const revokePreviousSql =
+    "UPDATE product_remote_grant_groups SET state='revoked',updated_at_ms=? " +
+    "WHERE owner_user_id=? AND device_id=? AND client_kind='product-mcp' AND client_id=? " +
+    "AND profile_key=? AND space_id IS ? AND project_id IS ? AND state='active' " +
+    "AND EXISTS (SELECT 1 FROM product_remote_grant_groups created " +
+    "WHERE created.grant_group_id=? AND created.owner_user_id=? AND created.state='active')";
+
+  const statements = [
+    db.prepare(insertGroupSql).bind(...baseValues, ...scopeValues),
+    db.prepare(revokePreviousSql).bind(
+      now, input.ownerUserId, input.deviceId, input.clientId, input.profileKey,
+      input.spaceId, input.projectId, groupId, input.ownerUserId,
+    ),
+    ...input.capabilities.map(item => db.prepare(
+      "INSERT INTO product_remote_grant_capabilities(grant_id,grant_group_id,capability,access_mode) " +
+      "SELECT ?,grant_group_id,?,? FROM product_remote_grant_groups " +
+      "WHERE grant_group_id=? AND owner_user_id=? AND state='active'",
+    ).bind(crypto.randomUUID(), groupId && item.capability, item.accessMode, groupId, input.ownerUserId)),
+  ];
+
+  const results = await db.batch(statements);
+  if (Number(results[0]?.meta?.changes ?? 0) !== 1) {
+    if (!(await ownerEligible(db, input.ownerUserId))) return { ok: false, error: "product_owner_auth_ineligible" };
+    if (!(await ownerClientConsentActive(db, input.ownerUserId, input.clientId))) {
+      return { ok: false, error: "product_mcp_oauth_consent_required" };
+    }
+    const latestScopeError = await validateOwnerGrantScope(db, input);
+    return { ok: false, error: latestScopeError ?? "remote_grant_invalid" };
+  }
+  if (results.slice(2).some(result => Number(result?.meta?.changes ?? 0) !== 1)) {
+    throw new Error("product_d1_grant_capability_batch_incomplete");
+  }
+  return {
+    ok: true,
+    grant_group_id: groupId,
+    capability_count: input.capabilities.length,
+    scope_kind: scopeKind,
+  };
+}
+
+export async function revokeOwnerMcpGrantGroupD1(
+  db: ProductD1Database,
+  ownerUserId: string,
+  clientId: string,
+  grantGroupId: string,
+): Promise<Record<string, unknown>> {
+  if (!isUuid(ownerUserId) || !isUuid(clientId) || !isUuid(grantGroupId)) {
+    return { ok: false, error: "owner_mcp_grant_revoke_invalid" };
+  }
+  const now = Date.now();
+  if (!(await ownerEligible(db, ownerUserId, now))) {
+    return { ok: false, error: "product_owner_auth_ineligible" };
+  }
+  const results = await db.batch([
+    db.prepare(
+      "SELECT COUNT(*) AS count FROM product_remote_grant_capabilities gc " +
+      "JOIN product_remote_grant_groups gg ON gg.grant_group_id=gc.grant_group_id " +
+      "WHERE gg.owner_user_id=? AND gg.client_kind='product-mcp' AND gg.client_id=? " +
+      "AND gg.grant_group_id=? AND gg.state='active'",
+    ).bind(ownerUserId, clientId, grantGroupId),
+    db.prepare(
+      "UPDATE product_remote_grant_groups SET state='revoked',updated_at_ms=? " +
+      "WHERE owner_user_id=? AND client_kind='product-mcp' AND client_id=? " +
+      "AND grant_group_id=? AND state='active' AND " + ownerEligibilitySql("owner_user_id", now),
+    ).bind(now, ownerUserId, clientId, grantGroupId),
+  ]);
+  if (Number(results[1]?.meta?.changes ?? 0) !== 1) {
+    if (!(await ownerEligible(db, ownerUserId))) return { ok: false, error: "product_owner_auth_ineligible" };
+    return { ok: false, error: "remote_grant_group_not_found" };
+  }
+  const count = resultRows(results[0] as D1Result<{ count: number }>)[0]?.count ?? 0;
+  return { ok: true, grant_group_id: grantGroupId, revoked_capabilities: Number(count) };
+}
+
+export async function listOwnerMcpDevicesD1(
+  db: ProductD1Database,
+  ownerUserId: string,
+): Promise<Record<string, unknown>> {
+  if (!isUuid(ownerUserId)) return { ok: false, error: "owner_devices_invalid" };
+  const now = Date.now();
+  if (!(await ownerEligible(db, ownerUserId, now))) {
+    return { ok: false, error: "owner_auth_ineligible" };
+  }
+  const count = await db.prepare(
+    "SELECT COUNT(*) AS count FROM (SELECT 1 FROM product_devices WHERE owner_user_id=? LIMIT 201)",
+  ).bind(ownerUserId).first<{ count: number }>();
+  if (Number(count?.count ?? 0) > 200) {
+    return { ok: false, error: "owner_devices_limit_exceeded" };
+  }
+  const records = await db.prepare(
+    "SELECT d.device_id,d.display_name,d.device_kind,d.channel,d.state," +
+    "CASE WHEN p.online=1 AND p.last_seen_at_ms<=? AND p.last_seen_at_ms>? THEN 1 ELSE 0 END AS online," +
+    "p.last_seen_at_ms,p.agent_version,p.capability_digest " +
+    "FROM product_devices d LEFT JOIN product_device_presence p ON p.device_id=d.device_id " +
+    "WHERE d.owner_user_id=? ORDER BY d.display_name,d.device_id",
+  ).bind(now, now - SIX_MINUTES, ownerUserId).first<{ device_id: string }>();
+  const result = await db.prepare(
+    "SELECT d.device_id,d.display_name,d.device_kind,d.channel,d.state," +
+    "CASE WHEN p.online=1 AND p.last_seen_at_ms<=? AND p.last_seen_at_ms>? THEN 1 ELSE 0 END AS online," +
+    "p.last_seen_at_ms,p.agent_version,p.capability_digest " +
+    "FROM product_devices d LEFT JOIN product_device_presence p ON p.device_id=d.device_id " +
+    "WHERE d.owner_user_id=? ORDER BY d.display_name,d.device_id",
+  ).bind(now, now - SIX_MINUTES, ownerUserId).all<Record<string, unknown>>();
+  const devices = (result.results ?? []).map(item => ({
+    device_id: item.device_id,
+    name: item.display_name,
+    kind: item.device_kind,
+    channel: item.channel,
+    state: item.state,
+    online: Number(item.online) === 1,
+    last_seen_at: item.last_seen_at_ms == null ? null : new Date(Number(item.last_seen_at_ms)).toISOString(),
+    runtime_ready: Number(item.online) === 1 && typeof item.agent_version === "string"
+      && typeof item.capability_digest === "string" && isDigest(item.capability_digest),
+  }));
+  return { ok: true, schema: "ordax.owner-mcp-devices/1", devices, count: devices.length };
+}
+
+export async function listOwnerMcpRemoteAuthorityD1(
+  db: ProductD1Database,
+  ownerUserId: string,
+  deviceId: string,
+): Promise<Record<string, unknown>> {
+  if (!isUuid(ownerUserId) || !isUuid(deviceId)) {
+    return { ok: false, error: "owner_remote_authority_invalid" };
+  }
+  const now = Date.now();
+  if (!(await ownerEligible(db, ownerUserId, now))) {
+    return { ok: false, error: "product_owner_auth_ineligible" };
+  }
+  const device = await db.prepare(
+    "SELECT 1 AS accepted FROM product_devices WHERE device_id=? AND owner_user_id=? AND state='active' LIMIT 1",
+  ).bind(deviceId, ownerUserId).first<{ accepted: number }>();
+  if (!device) return { ok: false, error: "device_not_owned" };
+
+  const clientRows = await db.prepare(
+    "SELECT client.client_id,client.client_name,client.client_uri,consent.scopes_json,consent.granted_at_ms " +
+    "FROM product_client_consents consent JOIN product_oauth_clients client ON client.client_id=consent.client_id " +
+    "WHERE consent.owner_user_id=? AND consent.client_kind='product-mcp' " +
+    "AND consent.consent_state='active' AND consent.revoked_at_ms IS NULL AND client.deleted_at_ms IS NULL " +
+    "ORDER BY consent.granted_at_ms DESC",
+  ).bind(ownerUserId).all<Record<string, unknown>>();
+
+  const groupRows = await db.prepare(
+    "SELECT gg.grant_group_id,gg.client_id,client.client_name," +
+    "CASE WHEN client.deleted_at_ms IS NULL AND EXISTS (SELECT 1 FROM product_client_consents consent " +
+    "WHERE consent.owner_user_id=gg.owner_user_id AND consent.client_kind='product-mcp' " +
+    "AND consent.client_id=gg.client_id AND consent.consent_state='active' AND consent.revoked_at_ms IS NULL) " +
+    "THEN 1 ELSE 0 END AS client_consent_active," +
+    "gg.profile_key,gg.scope_kind,gg.space_id,gg.project_id,gg.device_id,MAX(gg.valid_until_ms) AS valid_until_ms," +
+    "json_group_array(json_object('capability',gc.capability,'access_mode',gc.access_mode)) AS capabilities_json " +
+    "FROM product_remote_grant_groups gg JOIN product_remote_grant_capabilities gc " +
+    "ON gc.grant_group_id=gg.grant_group_id " +
+    "LEFT JOIN product_oauth_clients client ON client.client_id=gg.client_id " +
+    "WHERE gg.owner_user_id=? AND gg.device_id=? AND gg.client_kind='product-mcp' " +
+    "AND gg.state='active' AND (gg.valid_until_ms IS NULL OR gg.valid_until_ms>?) " +
+    "GROUP BY gg.grant_group_id,gg.client_id,client.client_name,client.deleted_at_ms,gg.profile_key," +
+    "gg.scope_kind,gg.space_id,gg.project_id,gg.device_id ORDER BY MIN(gg.created_at_ms) DESC",
+  ).bind(ownerUserId, deviceId, now).all<Record<string, unknown>>();
+
+  const clients = (clientRows.results ?? []).map(item => {
+    let scopes: unknown = [];
+    try { scopes = JSON.parse(String(item.scopes_json)); } catch {}
+    return {
+      client_id: item.client_id,
+      client_name: item.client_name ?? null,
+      client_uri: item.client_uri ?? null,
+      scopes,
+      granted_at: item.granted_at_ms == null ? null : new Date(Number(item.granted_at_ms)).toISOString(),
+    };
+  });
+  const grantGroups = (groupRows.results ?? []).map(item => {
+    let capabilities: unknown = [];
+    try { capabilities = JSON.parse(String(item.capabilities_json)); } catch {}
+    return {
+      grant_group_id: item.grant_group_id,
+      client_id: item.client_id,
+      client_name: item.client_name ?? null,
+      client_consent_active: Number(item.client_consent_active) === 1,
+      profile_key: item.profile_key,
+      scope_kind: item.scope_kind,
+      space_id: item.space_id,
+      project_id: item.project_id,
+      device_id: item.device_id,
+      valid_until: item.valid_until_ms == null ? null : new Date(Number(item.valid_until_ms)).toISOString(),
+      capabilities,
+    };
+  });
+  return { ok: true, device_id: deviceId, clients, grant_groups: grantGroups };
+}
+
+function canonicalActionPayload(value: unknown): string | null {
+  const visit = (item: unknown, depth: number): string | null => {
+    if (depth > 64) return null;
+    if (item === null || typeof item === "string" || typeof item === "boolean") return JSON.stringify(item);
+    if (typeof item === "number") {
+      if (!Number.isFinite(item)) return null;
+      return JSON.stringify(Object.is(item, -0) ? 0 : item);
+    }
+    if (Array.isArray(item)) {
+      const values = item.map(child => visit(child, depth + 1));
+      return values.some(child => child === null) ? null : "[" + (values as string[]).join(",") + "]";
+    }
+    if (item && typeof item === "object") {
+      const object = item as Record<string, unknown>;
+      const keys = Object.keys(object).sort();
+      const values: string[] = [];
+      for (const key of keys) {
+        const child = visit(object[key], depth + 1);
+        if (child === null) return null;
+        values.push(JSON.stringify(key) + ":" + child);
+      }
+      return "{" + values.join(",") + "}";
+    }
+    return null;
+  };
+  return value && typeof value === "object" && !Array.isArray(value) ? visit(value, 0) : null;
+}
+
+export type ProductD1EnqueueInput = Readonly<{
+  ownerUserId: string;
+  spaceId: string | null;
+  projectId: string | null;
+  deviceId: string;
+  clientKind: "ordax-web" | "ordax-mobile" | "product-mcp";
+  clientId: string;
+  capability: string;
+  accessMode: "read" | "write";
+  payload: Record<string, unknown>;
+  idempotencyKey: string;
+  expiresAtMs: number;
+}>;
+
+export type ProductD1EnqueueResult =
+  | { ok: true; replayed: boolean; request_id: string; effect_id: string; status: string }
+  | { ok: false; error: string };
+
+async function resolveProductD1GrantId(
+  db: ProductD1Database,
+  input: ProductD1EnqueueInput,
+  now: number,
+): Promise<string | null> {
+  const sql =
+    "WITH request_input(owner_user_id,space_id,project_id,device_id,client_kind,client_id,capability,access_mode) " +
+    "AS (VALUES(?,?,?,?,?,?,?,?)), candidates AS (" +
+    "SELECT i.*,gc.grant_id,gg.valid_until_ms,gg.created_at_ms " +
+    "FROM request_input i JOIN product_remote_grant_capabilities gc " +
+    "ON gc.capability=i.capability AND gc.access_mode=i.access_mode " +
+    "JOIN product_remote_grant_groups gg ON gg.grant_group_id=gc.grant_group_id " +
+    "WHERE gg.owner_user_id=i.owner_user_id AND gg.space_id IS i.space_id AND gg.project_id IS i.project_id " +
+    "AND gg.device_id=i.device_id AND gg.client_kind=i.client_kind AND gg.client_id=i.client_id " +
+    "AND gg.state='active' AND (gg.valid_until_ms IS NULL OR gg.valid_until_ms>?)" +
+    ") SELECT r.grant_id FROM candidates r WHERE " + grant("r", now) +
+    " ORDER BY r.valid_until_ms IS NULL DESC,r.valid_until_ms DESC,r.created_at_ms DESC LIMIT 1";
+  const row = await db.prepare(sql).bind(
+    input.ownerUserId,input.spaceId,input.projectId,input.deviceId,
+    input.clientKind,input.clientId,input.capability,input.accessMode,now,
+  ).first<{ grant_id: string }>();
+  return row?.grant_id ?? null;
+}
+
+async function logProductActionDecision(
+  db: ProductD1Database,
+  input: ProductD1EnqueueInput,
+  grantId: string | null,
+  reason: string,
+  now: number,
+  requestId: string | null = null,
+): Promise<void> {
+  await db.prepare(
+    "INSERT INTO product_action_audit(audit_id,request_id,owner_user_id,space_id,project_id,device_id," +
+    "grant_id,client_kind,client_id,capability,access_mode,phase,decision,reason,created_at_ms) " +
+    "VALUES(lower(hex(randomblob(16))),?,?,?,?,?,?,?,?,?,?,'decision','deny',?,?)",
+  ).bind(
+    requestId,input.ownerUserId,input.spaceId,input.projectId,input.deviceId,grantId,
+    input.clientKind,input.clientId,input.capability,input.accessMode,reason,now,
+  ).run();
+}
+
+function enqueueCleanupStatements(
+  db: ProductD1Database,
+  deviceId: string,
+  now: number,
+): D1Statement[] {
+  const expire = "UPDATE product_action_requests SET status='expired',error_code='action_expired'," +
+    "finished_at_ms=?,lease_expires_at_ms=NULL WHERE device_id=? AND expires_at_ms<=? " +
+    "AND (status='queued' OR (status='leased' AND started_at_ms IS NULL AND report_id IS NULL " +
+    "AND lease_expires_at_ms IS NOT NULL AND lease_expires_at_ms<?))";
+  const revokedAudit = "INSERT INTO product_action_audit(audit_id,request_id,owner_user_id,space_id,project_id," +
+    "device_id,grant_id,client_kind,client_id,capability,access_mode,phase,decision,reason,result_ok,created_at_ms) " +
+    "SELECT lower(hex(randomblob(16))),r.request_id,r.owner_user_id,r.space_id,r.project_id,r.device_id," +
+    "r.grant_id,r.client_kind,r.client_id,r.capability,r.access_mode,'result','deny'," +
+    "'action_authority_revoked',0,? FROM product_action_requests r WHERE r.device_id=? AND r.status='queued' " +
+    "AND r.expires_at_ms>? AND r.attempt_id IS NULL AND r.lease_id IS NULL AND r.started_at_ms IS NULL " +
+    "AND r.report_id IS NULL AND NOT (" + grant("r", now) + ")";
+  const revoke = "UPDATE product_action_requests SET status='cancelled',error_code='action_authority_revoked'," +
+    "finished_at_ms=?,lease_expires_at_ms=NULL WHERE device_id=? AND status='queued' AND expires_at_ms>? " +
+    "AND attempt_id IS NULL AND lease_id IS NULL AND started_at_ms IS NULL AND report_id IS NULL " +
+    "AND NOT (" + grant("product_action_requests", now) + ")";
+  const orphanAudit = "INSERT INTO product_action_audit(audit_id,request_id,owner_user_id,space_id,project_id," +
+    "device_id,grant_id,client_kind,client_id,capability,access_mode,phase,decision,reason,result_ok,created_at_ms) " +
+    "SELECT lower(hex(randomblob(16))),r.request_id,r.owner_user_id,r.space_id,r.project_id,r.device_id," +
+    "r.grant_id,r.client_kind,r.client_id,r.capability,r.access_mode,'result','deny'," +
+    "'execution_outcome_unconfirmed',0,? FROM product_action_requests r WHERE r.device_id=? " +
+    "AND r.status='running' AND r.report_id IS NULL AND r.lease_expires_at_ms IS NOT NULL " +
+    "AND r.lease_expires_at_ms<?";
+  const orphan = "UPDATE product_action_requests SET status='failed',error_code='execution_outcome_unconfirmed'," +
+    "finished_at_ms=?,lease_expires_at_ms=NULL WHERE device_id=? AND status='running' AND report_id IS NULL " +
+    "AND lease_expires_at_ms IS NOT NULL AND lease_expires_at_ms<?";
+  return [
+    db.prepare(expire).bind(now,deviceId,now,now),
+    db.prepare(revokedAudit).bind(now,deviceId,now),
+    db.prepare(revoke).bind(now,deviceId,now),
+    db.prepare(orphanAudit).bind(now,deviceId,now),
+    db.prepare(orphan).bind(now,deviceId,now),
+  ];
+}
+
+async function productDeviceOnline(db: ProductD1Database, deviceId: string, now: number): Promise<boolean> {
+  const row = await db.prepare(
+    "SELECT 1 AS online FROM product_device_presence p WHERE p.device_id=? AND p.online=1 " +
+    "AND p.last_seen_at_ms<=? AND p.last_seen_at_ms>? LIMIT 1",
+  ).bind(deviceId,now,now-SIX_MINUTES).first<{ online: number }>();
+  return row?.online === 1;
+}
+
+async function productActionCapacity(db: ProductD1Database, deviceId: string, now: number): Promise<number> {
+  const row = await db.prepare(
+    "SELECT max_concurrent_jobs FROM product_device_presence p WHERE p.device_id=? AND p.online=1 " +
+    "AND p.last_seen_at_ms<=? AND p.last_seen_at_ms>? " +
+    "AND p.remote_capacity_reported_at_ms<=? AND p.remote_capacity_reported_at_ms>? " +
+    "AND p.max_concurrent_jobs BETWEEN 1 AND 32 LIMIT 1",
+  ).bind(deviceId,now,now-SIX_MINUTES,now,now-SIX_MINUTES).first<{ max_concurrent_jobs: number }>();
+  return row ? Number(row.max_concurrent_jobs) : 4;
+}
+
+async function pendingProductActionCount(db: ProductD1Database, deviceId: string, now: number): Promise<number> {
+  const row = await db.prepare(
+    "SELECT COUNT(*) AS count FROM product_action_requests r WHERE r.device_id=? AND (" +
+    "(r.status='queued' AND r.expires_at_ms>?) OR " +
+    "(r.status='leased' AND (r.expires_at_ms>? OR r.lease_expires_at_ms>=?)) OR " +
+    "(r.status='running' AND r.lease_expires_at_ms>=?))",
+  ).bind(deviceId,now,now,now,now).first<{ count: number }>();
+  return Number(row?.count ?? 0);
+}
+
+async function replayProductEnqueue(
+  db: ProductD1Database,
+  input: ProductD1EnqueueInput,
+  payloadSha256: string,
+  existing: Record<string, unknown>,
+  now: number,
+): Promise<ProductD1EnqueueResult> {
+  const same = existing.space_id === input.spaceId
+    && existing.project_id === input.projectId
+    && existing.device_id === input.deviceId
+    && existing.client_kind === input.clientKind
+    && existing.client_id === input.clientId
+    && existing.capability === input.capability
+    && existing.access_mode === input.accessMode
+    && existing.payload_sha256 === payloadSha256;
+  if (same) {
+    return {
+      ok: true,
+      replayed: true,
+      request_id: String(existing.request_id),
+      effect_id: String(existing.effect_id),
+      status: String(existing.status),
+    };
+  }
+  await logProductActionDecision(
+    db,input,existing.grant_id === null ? null : String(existing.grant_id),
+    "idempotency_conflict",now,String(existing.request_id),
+  );
+  return { ok: false, error: "idempotency_conflict" };
+}
+
+/**
+ * Owner-side D1 enqueue. Idempotency is resolved before grant/device/capacity
+ * admission, then the final INSERT rechecks the live grant and capacity inside
+ * the same atomic D1 batch that performs cleanup and writes the audit receipt.
+ */
+export async function enqueueProductActionD1(
+  db: ProductD1Database,
+  input: ProductD1EnqueueInput,
+): Promise<ProductD1EnqueueResult> {
+  const now = Date.now();
+  if (!isUuid(input.ownerUserId) || !isUuid(input.deviceId)
+      || (input.spaceId !== null && !isUuid(input.spaceId))
+      || (input.projectId !== null && !isUuid(input.projectId))
+      || ((input.spaceId === null) !== (input.projectId === null))
+      || !["ordax-web","ordax-mobile","product-mcp"].includes(input.clientKind)
+      || typeof input.clientId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{7,159}$/.test(input.clientId)
+      || typeof input.capability !== "string" || input.capability.length < 2
+      || input.capability.length > 120 || !/^[a-z][a-z0-9._-]+$/.test(input.capability)
+      || (input.accessMode !== "read" && input.accessMode !== "write")
+      || typeof input.idempotencyKey !== "string" || input.idempotencyKey.length < 8
+      || input.idempotencyKey.length > 128 || !/^[A-Za-z0-9][A-Za-z0-9._:-]+$/.test(input.idempotencyKey)
+      || !Number.isSafeInteger(input.expiresAtMs) || input.expiresAtMs <= now
+      || input.expiresAtMs > now + 24 * 60 * 60 * 1000) {
+    return { ok: false, error: "product_action_invalid" };
+  }
+
+  if (!(await ownerEligible(db,input.ownerUserId,now))) {
+    return { ok: false, error: "product_owner_auth_ineligible" };
+  }
+  const payloadJson = canonicalActionPayload(input.payload);
+  if (payloadJson === null || new TextEncoder().encode(payloadJson).byteLength > 131072) {
+    return { ok: false, error: "product_action_invalid" };
+  }
+  const payloadSha256 = await sha256Hex(payloadJson);
+
+  const existing = await db.prepare(
+    "SELECT request_id,space_id,project_id,device_id,client_kind,client_id,capability,access_mode," +
+    "payload_sha256,effect_id,status,grant_id FROM product_action_requests " +
+    "WHERE owner_user_id=? AND idempotency_key=? LIMIT 1",
+  ).bind(input.ownerUserId,input.idempotencyKey).first<Record<string, unknown>>();
+  if (existing) return replayProductEnqueue(db,input,payloadSha256,existing,now);
+
+  const grantId = await resolveProductD1GrantId(db,input,now);
+  if (!grantId) {
+    await logProductActionDecision(db,input,null,"product_grant_not_resolved",now);
+    return { ok: false, error: "product_grant_not_resolved" };
+  }
+
+  if (!(await productDeviceOnline(db,input.deviceId,now))) {
+    await logProductActionDecision(db,input,grantId,"product_device_offline",now);
+    return { ok: false, error: "product_device_offline" };
+  }
+
+  const requestId = crypto.randomUUID();
+  const effectId = crypto.randomUUID();
+
+  const inputCte =
+    "WITH request_input(request_id,owner_user_id,space_id,project_id,device_id,client_kind,client_id," +
+    "capability,access_mode,payload_json,payload_sha256,idempotency_key,effect_id,expires_at_ms,created_at_ms) " +
+    "AS (VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)), resolved AS (" +
+    "SELECT r.*,(SELECT gc.grant_id FROM product_remote_grant_capabilities gc " +
+    "JOIN product_remote_grant_groups gg ON gg.grant_group_id=gc.grant_group_id " +
+    "WHERE gg.owner_user_id=r.owner_user_id AND gg.space_id IS r.space_id AND gg.project_id IS r.project_id " +
+    "AND gg.device_id=r.device_id AND gg.client_kind=r.client_kind AND gg.client_id=r.client_id " +
+    "AND gc.capability=r.capability AND gc.access_mode=r.access_mode AND gg.state='active' " +
+    "AND (gg.valid_until_ms IS NULL OR gg.valid_until_ms> " + now + ") " +
+    "ORDER BY gg.valid_until_ms IS NULL DESC,gg.valid_until_ms DESC,gg.created_at_ms DESC LIMIT 1) AS grant_id " +
+    "FROM request_input r) ";
+  const insertSql = inputCte +
+    "INSERT INTO product_action_requests(request_id,owner_user_id,space_id,project_id,device_id,grant_id," +
+    "client_kind,client_id,capability,access_mode,payload_json,payload_sha256,idempotency_key,effect_id,status,expires_at_ms,created_at_ms) " +
+    "SELECT r.request_id,r.owner_user_id,r.space_id,r.project_id,r.device_id,r.grant_id,r.client_kind,r.client_id," +
+    "r.capability,r.access_mode,r.payload_json,r.payload_sha256,r.idempotency_key,r.effect_id,'queued',r.expires_at_ms,r.created_at_ms " +
+    "FROM resolved r WHERE r.grant_id IS NOT NULL AND " + grant("r",now) +
+    " AND EXISTS (SELECT 1 FROM product_device_presence p WHERE p.device_id=r.device_id AND p.online=1 " +
+    "AND p.last_seen_at_ms<=" + now + " AND p.last_seen_at_ms>" + (now-SIX_MINUTES) + ") " +
+    " AND (SELECT COUNT(*) FROM product_action_requests active WHERE active.device_id=r.device_id AND (" +
+    "(active.status='queued' AND active.expires_at_ms>" + now + ") OR " +
+    "(active.status='leased' AND (active.expires_at_ms>" + now + " OR active.lease_expires_at_ms>=" + now + ")) OR " +
+    "(active.status='running' AND active.lease_expires_at_ms>=" + now + "))) " +
+    " < COALESCE((SELECT p.max_concurrent_jobs FROM product_device_presence p WHERE p.device_id=r.device_id " +
+    "AND p.online=1 AND p.last_seen_at_ms<=" + now + " AND p.last_seen_at_ms>" + (now-SIX_MINUTES) +
+    " AND p.max_concurrent_jobs BETWEEN 1 AND 32 AND p.remote_capacity_reported_at_ms<=" + now +
+    " AND p.remote_capacity_reported_at_ms>" + (now-SIX_MINUTES) + "),4) " +
+    "RETURNING request_id,effect_id,status";
+
+  const auditSuccessSql =
+    "INSERT INTO product_action_audit(audit_id,request_id,owner_user_id,space_id,project_id,device_id," +
+    "grant_id,client_kind,client_id,capability,access_mode,phase,decision,reason,created_at_ms) " +
+    "SELECT lower(hex(randomblob(16))),request_id,owner_user_id,space_id,project_id,device_id,grant_id," +
+    "client_kind,client_id,capability,access_mode,'decision','allow','grant_resolved'," + now +
+    " FROM product_action_requests WHERE request_id=? AND owner_user_id=? AND status='queued'";
+
+  const statements = [
+    ...enqueueCleanupStatements(db,input.deviceId,now),
+    db.prepare(insertSql).bind(
+      requestId,input.ownerUserId,input.spaceId,input.projectId,input.deviceId,input.clientKind,input.clientId,
+      input.capability,input.accessMode,payloadJson,payloadSha256,input.idempotencyKey,effectId,input.expiresAtMs,now,
+    ),
+    db.prepare(auditSuccessSql).bind(requestId,input.ownerUserId),
+  ];
+
+  let batch: D1Result<Record<string, unknown>>[];
+  try {
+    batch = await db.batch(statements);
+  } catch (error) {
+    const raced = await db.prepare(
+      "SELECT request_id,space_id,project_id,device_id,client_kind,client_id,capability,access_mode," +
+      "payload_sha256,effect_id,status,grant_id FROM product_action_requests " +
+      "WHERE owner_user_id=? AND idempotency_key=? LIMIT 1",
+    ).bind(input.ownerUserId,input.idempotencyKey).first<Record<string, unknown>>();
+    if (raced) return replayProductEnqueue(db,input,payloadSha256,raced,Date.now());
+    if (String(error).includes("UNIQUE constraint failed")) {
+      return { ok: false, error: "product_action_enqueue_unique_race" };
+    }
+    return { ok: false, error: "product_action_unavailable" };
+  }
+
+  const inserted = resultRows(batch[5] as D1Result<Record<string, unknown>>)[0];
+  if (inserted) {
+    return {
+      ok: true, replayed: false,
+      request_id: String(inserted.request_id),
+      effect_id: String(inserted.effect_id),
+      status: String(inserted.status),
+    };
+  }
+
+  const raced = await db.prepare(
+    "SELECT request_id,space_id,project_id,device_id,client_kind,client_id,capability,access_mode," +
+    "payload_sha256,effect_id,status,grant_id FROM product_action_requests " +
+    "WHERE owner_user_id=? AND idempotency_key=? LIMIT 1",
+  ).bind(input.ownerUserId,input.idempotencyKey).first<Record<string, unknown>>();
+  if (raced) return replayProductEnqueue(db,input,payloadSha256,raced,Date.now());
+
+  const latestGrantId = await resolveProductD1GrantId(db,input,Date.now());
+  if (!latestGrantId) {
+    await logProductActionDecision(db,input,null,"product_grant_not_resolved",Date.now());
+    return { ok: false, error: "product_grant_not_resolved" };
+  }
+  if (!(await productDeviceOnline(db,input.deviceId,Date.now()))) {
+    await logProductActionDecision(db,input,latestGrantId,"product_device_offline",Date.now());
+    return { ok: false, error: "product_device_offline" };
+  }
+  const currentNow = Date.now();
+  const pending = await pendingProductActionCount(db,input.deviceId,currentNow);
+  const capacity = await productActionCapacity(db,input.deviceId,currentNow);
+  if (pending >= capacity) {
+    await logProductActionDecision(db,input,latestGrantId,"product_device_busy",currentNow);
+    return { ok: false, error: "product_device_busy" };
+  }
+  return { ok: false, error: "product_action_unavailable" };
+}
