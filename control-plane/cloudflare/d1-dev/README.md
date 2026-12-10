@@ -11,11 +11,11 @@ This is an **isolated development-only MCP** used while the operational data lay
 - Public development endpoint: `https://ordax-mcp-d1-dev.ordaxsystems.workers.dev/mcp`
 - Health endpoint: `https://ordax-mcp-d1-dev.ordaxsystems.workers.dev/health`
 
-This worker has **no Supabase, PostgreSQL, Hyperdrive, OAuth, or user-auth dependency**. Its currently published tool surface is deliberately read-only: status, device inventory, recent action receipts (redacted fields only), and schema inventory. It never dispatches commands or writes to devices.
+This worker has no PostgreSQL or Hyperdrive dependency. Supabase Auth is used only to verify signed user/client identity through issuer, audience and JWKS; all Forge operational state, client projections and consent checks for the DEV Forge endpoint are read from D1. Its public MCP tool surface remains read-only: status, device inventory, recent action receipts (redacted fields only), and schema inventory.
 
 The unauthenticated MCP endpoint exposes aggregate reads only; it has no model-facing tool that enqueues or executes a computer action. Device Runtime HTTP transport is separate and requires `x-ordax-device-id` plus `x-ordax-device-token`, hashed and checked inside D1.
 
-The token-authenticated transport accepts heartbeat, claim, start, lease renewal, progress and terminal report operations. Each action mutation is fenced by request/effect/attempt/lease/execution-epoch/agent-instance/boot identity and revalidates the device credential and live grant in D1. The transport does not create grants or enqueue jobs. Owner OAuth bootstrap, grant issuance and enqueue remain separate authority work; empty/missing Owner identity data fails closed.
+The token-authenticated transport accepts heartbeat, claim, start, lease renewal, progress and terminal report operations. Each action mutation is fenced by request/effect/attempt/lease/execution-epoch/agent-instance/boot identity and revalidates the device credential and live grant in D1. The transport does not create grants or enqueue jobs. Forge operations are exposed only at the authenticated DEV endpoint `/v3/forge/rpc`. The JWT-verified `(issuer, subject)` is projected into `product_owners`; the signed `client_id` must exist in `product_oauth_clients` and have active `product-mcp` consent in `product_client_consents`. No native Owner login or independent identity bootstrap exists. Missing Owner/client/consent rows fail closed.
 
 ## D1 schema
 
@@ -43,3 +43,4 @@ This does **not** replace the current canonical `ordax-mcp` Worker or move `mcp.
 ## Local deploy
 
 Use the account's existing Cloudflare CLI workflow with `wrangler.d1-dev.toml`. Do not deploy with `wrangler.mcp.toml`; that remains the current production target during this migration.
+\n\n## Forge gateway on D1 (DEV only)\n\n`d1-dev/migrations/0006_forge_gateway.sql` adds the Forge instance registry, per-client binding and action receipt tables. `dev/forge_d1_store.ts` ports the 12 operations: registration, presence, resolve, list, select, prune, enqueue, claim, start, renew, report and get. Idempotency is unique per `(owner_user_id, client_id, idempotency_key)`; claims are atomic D1 batches with attempt/lease/agent/boot fencing; expired leases are recovered or terminalized according to execution state. Catalogs retain the 128-entry ceiling.\n\nThe authenticated JSON dispatcher is `POST /v3/forge/rpc`; identity is taken only from the verified bearer JWT and never from request payload fields. The public `/mcp` diagnostic surface remains read-only. This route and schema are DEV-only and do not change the canonical Worker.\n
