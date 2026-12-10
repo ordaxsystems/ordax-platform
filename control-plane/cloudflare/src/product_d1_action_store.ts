@@ -161,9 +161,15 @@ export async function claimProductActionD1(db: ProductD1Database, input: Product
     "(a.status='running' OR (a.status='leased' AND a.lease_expires_at_ms>=?))) " +
     "< COALESCE((SELECT p.max_concurrent_jobs FROM product_device_presence p WHERE p.device_id=? " +
     "AND p.online=1 AND p.last_seen_at_ms<=? AND p.last_seen_at_ms>? " +
-    "AND p.max_concurrent_jobs BETWEEN 1 AND 32),4) AND " + deviceAuth +
-    " RETURNING request_id,device_id,project_id,capability,payload_json,payload_sha256,effect_id," +
-    "attempt_id,lease_id,execution_epoch,agent_instance_id,boot_id,lease_expires_at_ms";
+    "AND p.max_concurrent_jobs BETWEEN 1 AND 32 " +
+    "AND p.remote_capacity_reported_at_ms<=? AND p.remote_capacity_reported_at_ms>? " +
+    "),4) AND " + deviceAuth +
+    "";
+
+  const readClaim = "SELECT request_id,device_id,project_id,capability,payload_json,payload_sha256,effect_id," +
+    "attempt_id,lease_id,execution_epoch,agent_instance_id,boot_id,lease_expires_at_ms " +
+    "FROM product_action_requests r WHERE r.device_id=? AND r.attempt_id=? AND r.lease_id=? " +
+    "AND r.agent_instance_id=? AND r.boot_id=? AND r.status='leased' AND " + auth("r") + " LIMIT 1";
 
   const batch = await db.batch([
     db.prepare(expire).bind(now,input.deviceId,now,now,input.tokenSha256),
@@ -172,9 +178,11 @@ export async function claimProductActionD1(db: ProductD1Database, input: Product
     db.prepare(orphanAudit).bind(now,input.deviceId,now,input.tokenSha256),
     db.prepare(orphan).bind(now,input.deviceId,now,input.tokenSha256),
     db.prepare(claim).bind(attemptId,leaseId,input.agentInstanceId,input.bootId,expires,
-      input.deviceId,now,now,input.deviceId,input.deviceId,now,input.deviceId,now,now-SIX_MINUTES,input.tokenSha256)
+      input.deviceId,now,now,input.deviceId,input.deviceId,now,input.deviceId,
+      now,now-SIX_MINUTES,now,now-SIX_MINUTES,input.tokenSha256),
+    db.prepare(readClaim).bind(input.deviceId,attemptId,leaseId,input.agentInstanceId,input.bootId,input.tokenSha256)
   ]);
-  const claimed = resultRows(batch[5])[0];
+  const claimed = resultRows(batch[6])[0];
   if (!claimed) return { ok: true, job: null };
   let payload: unknown;
   try { payload = JSON.parse(String(claimed.payload_json)); } catch { return { ok: false, error: "product_action_payload_corrupt" }; }
@@ -208,11 +216,10 @@ export async function startProductActionD1(
     "WHERE " + fence("product_action_requests") + " AND status IN ('leased','running') AND report_id IS NULL " +
     "AND lease_expires_at_ms>=? AND " + grant("product_action_requests",now) +
     " AND (? IS NULL OR (execution_runtime_kind IS NULL AND execution_agent_version IS NULL) " +
-    "OR (execution_runtime_kind=? AND execution_agent_version=?)) AND " + auth("product_action_requests") +
-    " RETURNING request_id";
+    "OR (execution_runtime_kind=? AND execution_agent_version=?)) AND " + auth("product_action_requests");
   const updated = await db.prepare(query).bind(now,input.runtimeKind,input.agentVersion,...fenceValues(input.context),
-    now,input.runtimeKind,input.runtimeKind,input.agentVersion,input.tokenSha256).first<{request_id:string}>();
-  if (updated) return { ok: true };
+    now,input.runtimeKind,input.runtimeKind,input.agentVersion,input.tokenSha256).run();
+  if (Number(updated.meta?.changes ?? 0) === 1) return { ok: true };
   const current = await db.prepare("SELECT execution_runtime_kind,execution_agent_version FROM product_action_requests WHERE " +
     fence("product_action_requests") + " AND status IN ('leased','running') AND report_id IS NULL " +
     "AND lease_expires_at_ms>=? AND " + grant("product_action_requests",now) + " AND " + auth("product_action_requests") + " LIMIT 1")
@@ -237,9 +244,9 @@ export async function renewProductActionLeaseD1(
   const now = Date.now(), expires = now + input.leaseSeconds * 1000;
   const row = await db.prepare("UPDATE product_action_requests SET lease_expires_at_ms=? WHERE " +
     fence("product_action_requests") + " AND status IN ('leased','running') AND report_id IS NULL AND " +
-    grant("product_action_requests",now) + " AND " + auth("product_action_requests") + " RETURNING lease_expires_at_ms")
-    .bind(expires,...fenceValues(input.context),input.tokenSha256).first<{lease_expires_at_ms:number}>();
-  if (row) return { ok: true, lease_expires_at: new Date(row.lease_expires_at_ms).toISOString() };
+    grant("product_action_requests",now) + " AND " + auth("product_action_requests"))
+    .bind(expires,...fenceValues(input.context),input.tokenSha256).run();
+  if (Number(row.meta?.changes ?? 0) === 1) return { ok: true, lease_expires_at: new Date(expires).toISOString() };
   if (!(await authorized(db,input.deviceId,input.tokenSha256))) return { ok: false, error: "invalid_device_token" };
   return { ok: false, error: "lease_not_active" };
 }
@@ -312,8 +319,7 @@ export async function reportProductActionD1(
     "execution_runtime_kind=COALESCE(execution_runtime_kind,?),execution_agent_version=COALESCE(execution_agent_version,?) " +
     "WHERE " + fence("product_action_requests") + " AND status IN ('leased','running') AND report_id IS NULL " +
     "AND (? IS NULL OR (execution_runtime_kind IS NULL AND execution_agent_version IS NULL) " +
-    "OR (execution_runtime_kind=? AND execution_agent_version=?)) AND " + auth("product_action_requests") +
-    " RETURNING request_id";
+    "OR (execution_runtime_kind=? AND execution_agent_version=?)) AND " + auth("product_action_requests");
   const audit = "INSERT INTO product_action_audit(audit_id,request_id,owner_user_id,space_id,project_id,device_id," +
     "grant_id,client_kind,client_id,capability,access_mode,phase,decision,reason,result_ok,created_at_ms) " +
     "SELECT lower(hex(randomblob(16))),r.request_id,r.owner_user_id,r.space_id,r.project_id,r.device_id," +
@@ -333,7 +339,7 @@ export async function reportProductActionD1(
       input.resultSha256.toLowerCase(),input.tokenSha256),
     db.prepare(lookup).bind(...fenceValues(input.context),input.tokenSha256)
   ]);
-  if (resultRows(batch[0]).length) return { ok: true, replayed: false, status: input.status };
+  if (Number(batch[0]?.meta?.changes ?? 0) === 1) return { ok: true, replayed: false, status: input.status };
   const current = resultRows(batch[2])[0] as Record<string,unknown>|undefined;
   if (!current) {
     if (!(await authorized(db,input.deviceId,input.tokenSha256))) return { ok: false, error: "invalid_device_token" };
