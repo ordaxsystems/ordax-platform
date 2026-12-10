@@ -32,6 +32,7 @@ import {
 import { handleProductOwnerGrantAdminD1, isProductOwnerGrantAdminD1Path } from "./owner_grant_admin_d1_routes.ts";
 import { handleProductD1McpActionRoutes } from "./product_d1_mcp_action_routes.ts";
 import { handleProductMcpUsageD1Routes } from "./product_d1_mcp_usage_routes.ts";
+import { handleProductDeviceSetupD1Routes } from "./product_d1_device_setup_routes.ts";
 import { handleProductOwnerActionD1Routes } from "./product_action_d1_routes.ts";
 
 const PROTOCOL_VERSION = "2025-03-26";
@@ -535,6 +536,8 @@ export default {
     if (workspaceResource) return workspaceResource;
     const mcpUsageRoutes = await handleProductMcpUsageD1Routes(request, env, ctx);
     if (mcpUsageRoutes) return mcpUsageRoutes;
+      const deviceSetupRoutes = await handleProductDeviceSetupD1Routes(request, env);
+      if (deviceSetupRoutes) return deviceSetupRoutes;
     if (url.pathname.startsWith(PRODUCT_D1_DEVICE_TRANSPORT_PREFIX + "/")) {
       return handleProductD1DeviceTransport(request, env.DB);
     }
