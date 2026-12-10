@@ -63,7 +63,7 @@ The DEV-only `POST /v3/owner/projects/onboarding` and `POST /v3/owner/projects` 
 
 The canonical inventory is the 48 entries in `product_postgres_store.ts`'s `RPC_SPECS`. The matrix in `product_store_d1_port_map.md` records the last chronological migration definition found for each RPC, separates the four proposal-only Workspace Resource functions, and groups the shared schema/authority dependencies. This is a source-to-D1 port map, not a claim that all 48 operations are already implemented in D1.
 
-The first published Store slice is deliberately limited to `ordax_owner_project_onboarding_state_v1` and `ordax_create_project_v1`. It adds the corresponding DEV-only D1 projection and authenticated Owner routes. The other 36 RPCs remain pending; all Workspace Resource operations, grant administration, the remaining action lifecycle, heartbeat, usage and target discovery remain pending.
+Published Store slices currently port 12 of the 48 Product Store RPCs: Owner onboarding/Project creation (#1–2), Project↔Device binding (#3–5), GitHub authorization and signed revocation (#6–11), plus fenced Forge read authorization (#16). The other 36 RPCs remain pending; all Workspace Resource operations, grant administration, the remaining action lifecycle, heartbeat, usage and target discovery remain pending.
 
 
 ## Project↔Device binding (DEV only)
