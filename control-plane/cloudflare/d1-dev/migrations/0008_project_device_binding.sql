@@ -2,7 +2,7 @@
 -- legacy rows receive a generated ID and NULL local ref because the opaque
 -- local catalog reference cannot be reconstructed from prior D1 data.
 CREATE UNIQUE INDEX product_projects_project_space_uq ON product_projects(project_id,space_id);
-ALTER TABLE product_project_device_bindings RENAME TO product_project_device_bindings_legacy;
+ALTER TABLE product_project_device_bindings RENAME TO product_project_device_bindings_migration_source;
 CREATE TABLE product_project_device_bindings (
   binding_id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES product_projects(project_id) ON DELETE CASCADE,
@@ -23,8 +23,8 @@ INSERT INTO product_project_device_bindings(
 SELECT lower(hex(randomblob(4)))||'-'||lower(hex(randomblob(2)))||'-4'||substr(lower(hex(randomblob(2))),2)||
  '-'||substr('89ab',abs(random())%4+1,1)||substr(lower(hex(randomblob(2))),2)||'-'||lower(hex(randomblob(6))),
  project_id,device_id,NULL,state,allowed_capabilities_json,created_at_ms,updated_at_ms
-FROM product_project_device_bindings_legacy;
-DROP TABLE product_project_device_bindings_legacy;
+FROM product_project_device_bindings_migration_source;
+DROP TABLE product_project_device_bindings_migration_source;
 CREATE UNIQUE INDEX product_project_device_bindings_one_active_uq
  ON product_project_device_bindings(project_id,device_id) WHERE state='active';
 CREATE UNIQUE INDEX product_project_device_bindings_local_ref_uq
@@ -64,7 +64,7 @@ CREATE INDEX product_project_device_binding_intents_device_idx
  ON product_project_device_binding_intents(device_id,created_at_ms,intent_id)
  WHERE consumed_at_ms IS NULL;
 
--- The legacy Space-device rows are backfilled above. Triggers retain the
+-- The existing Space-device rows are backfilled above. Triggers retain the
 -- canonical non-null grant actor and update timestamp for every new write.
 CREATE TRIGGER product_space_devices_require_authority_insert
 BEFORE INSERT ON product_space_devices
