@@ -28,6 +28,8 @@ The Runtime may coalesce identical presence writes for five minutes, while onlin
 
 `0003_product_owner_auth_eligibility.sql` adds the D1 predicates corresponding to trusted Owner eligibility and live OAuth-client deletion state. Both tables start empty and are deliberately fail-closed; action-store mutations remain unmounted until the D1 authentication/bootstrap path and Owner grant issuance/revocation are implemented and tested.
 
+`0004_owner_grant_and_client_projection.sql` adds the canonical Space-member admin boundary, OAuth client metadata, and consent scopes used by Owner grant administration and authority projections. The D1 schema history is tracked by Wrangler's native `d1_migrations` table; the existing `0001` baseline was registered as already present before applying `0002` and `0003`.
+
 The action lifecycle implementation is maintained under `dev/product_d1_action_store.ts`, outside the canonical Worker source tree. It is not imported by the D1 MCP Worker or exposed as a public tool; this separation keeps the production release guard strict while the D1 adapter is being validated.
 
 ## Relationship to production
