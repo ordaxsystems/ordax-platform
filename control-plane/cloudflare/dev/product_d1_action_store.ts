@@ -98,7 +98,7 @@ function grant(alias: string, now: number): string {
     "AND {A}.space_id IS NULL AND {A}.project_id IS NULL AND gd.owner_user_id={A}.owner_user_id)",
     "OR (gg.scope_kind='project' AND gg.space_id={A}.space_id AND gg.project_id={A}.project_id",
     "AND gs.state='active' AND gp.state='active' AND sd.state='active' AND sd.access_mode='execute'",
-    "AND pb.state='active' AND EXISTS (SELECT 1 FROM json_each(pb.allowed_capabilities_json) ac",
+    "AND pb.state='active' AND EXISTS (SELECT 1 FROM json_each(pb.allowed_capabilities) ac",
     "WHERE ac.value={A}.capability))) )"
   ].join("\n");
   return sql.replaceAll("{A}", alias).replaceAll("{N}", String(now));
@@ -488,14 +488,14 @@ async function validateOwnerGrantScope(
   if (!spaceDevice) return "space_device_execute_required";
 
   const binding = await db.prepare(
-    "SELECT allowed_capabilities_json FROM product_project_device_bindings " +
+    "SELECT allowed_capabilities FROM product_project_device_bindings " +
     "WHERE project_id=? AND device_id=? AND state='active' LIMIT 1",
   ).bind(input.projectId, input.deviceId)
-    .first<{ allowed_capabilities_json: string }>();
+    .first<{ allowed_capabilities: string }>();
   if (!binding) return "project_device_binding_required";
 
   let allowed: unknown;
-  try { allowed = JSON.parse(binding.allowed_capabilities_json); } catch { return "project_device_binding_invalid"; }
+  try { allowed = JSON.parse(binding.allowed_capabilities); } catch { return "project_device_binding_invalid"; }
   if (!Array.isArray(allowed) || !input.capabilities.every(item => allowed.includes(item.capability))) {
     return "capability_not_bound_to_project";
   }
@@ -539,7 +539,7 @@ export async function replaceOwnerMcpGrantGroupD1(
       "AND sd.state='active' AND sd.access_mode='execute') " +
       "AND EXISTS (SELECT 1 FROM product_project_device_bindings b WHERE b.project_id=? " +
       "AND b.device_id=? AND b.state='active' AND NOT EXISTS (SELECT 1 FROM json_each(?) requested " +
-      "WHERE NOT EXISTS (SELECT 1 FROM json_each(b.allowed_capabilities_json) allowed " +
+      "WHERE NOT EXISTS (SELECT 1 FROM json_each(b.allowed_capabilities) allowed " +
       "WHERE allowed.value=requested.value)))";
 
   const insertGroupSql =
