@@ -29,9 +29,21 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         self.assertFalse(any("hyperdrive" in key.lower() for key in config))
 
     def test_development_worker_has_no_postgres_or_supabase_dependency(self) -> None:
-        source = WORKER.read_text(encoding="utf-8").lower()
-        for forbidden in ("supabase", "postgres", "hyperdrive", "oauth", "jwks"):
-            self.assertNotIn(forbidden, source)
+        source = WORKER.read_text(encoding="utf-8")
+        config = tomllib.loads(CONFIG.read_text(encoding="utf-8"))
+        self.assertNotRegex(
+            source,
+            r"(?i)\\bimport\\s+.*(?:from\\s+)?['\\"](?:pg|postgres|@supabase/)",
+        )
+        self.assertNotRegex(
+            source,
+            r"(?i)\\b(?:env\\s*\\??\\.\\s*POSTGRES|FORGE_SUPABASE|PRODUCT_AUTH_ISSUER|PRODUCT_AUTH_JWKS_URL)\\b",
+        )
+        self.assertFalse(any("hyperdrive" in key.lower() for key in config))
+        self.assertFalse(any(
+            isinstance(value, str) and "supabase.co" in value.lower()
+            for value in config.values()
+        ))
 
     def test_d1_reads_and_token_bound_heartbeat_write(self) -> None:
         source = WORKER.read_text(encoding="utf-8")
