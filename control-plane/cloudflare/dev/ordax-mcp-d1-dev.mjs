@@ -9,6 +9,7 @@ import { readBoundedJsonObject } from "../src/request_json.ts";
 import { authenticateProductMcpClientRequest, authenticateProductRequest, authorizeProductOwnerIdentity } from "../src/product_auth.ts";
 import { createOwnerProjectD1, readOwnerProjectOnboardingStateD1 } from "./project_onboarding_d1_store.ts";
 import { createProjectDeviceBindingIntentD1, readProjectDeviceBindingIntentsD1, confirmProjectDeviceBindingD1 } from "./project_device_binding_d1_store.ts";
+import { forgeReadAuthorizationD1 } from "./forge_read_authorization_d1_store.ts";
 import {
   registerForgeInstance, updateForgePresence, resolveForgeMcpInstance,
   listForgeMcpInstances, selectForgeMcpInstance, pruneForgeMcpInstances,
@@ -85,6 +86,7 @@ const OWNER_PROJECT_ONBOARDING_PATH = "/v3/owner/projects/onboarding";
 const OWNER_PROJECT_DEVICE_BINDING_INTENTS_PATH = "/v3/owner/projects/device-binding-intents";
 const DEVICE_PROJECT_BINDING_INTENTS_PATH = "/v3/device/transport/project-binding-intents";
 const DEVICE_PROJECT_BINDING_CONFIRM_PATH = "/v3/device/transport/project-binding-confirm";
+const DEVICE_FORGE_READ_AUTHORIZATION_PATH = "/v3/device/transport/forge-read-authorization";
 
 async function handleOwnerProjectBindingIntent(request, env) {
   if (request.method !== "POST") return json({ ok:false,error:"method_not_allowed" },405);
@@ -118,6 +120,27 @@ async function handleDeviceProjectBinding(request,env,confirm=false) {
     const status=result.ok?200:result.error==="device_not_active"?401:409;
     return json(result,status);
   } catch { return json({ok:false,error:"project_device_binding_d1_unavailable"},503); }
+}
+async function handleDeviceForgeReadAuthorization(request, env) {
+  if (request.method !== "POST") return json({ ok:false,error:"method_not_allowed" },405);
+  const deviceId = (request.headers.get("x-ordax-device-id") ?? "").trim().toLowerCase();
+  const token = request.headers.get("x-ordax-device-token") ?? "";
+  if (!isCanonicalUuid(deviceId) || token.length < 32 || token.length > 512 || /[\\r\\n]/.test(token))
+    return json({ ok:false,error:"device_auth_required" },401);
+  const body = await readBoundedJsonObject(request, 16 * 1024);
+  const keys = ["request_id","effect_id","attempt_id","lease_id","execution_epoch","agent_instance_id","boot_id"];
+  if (!body || !exactKeys(body,keys) || Object.keys(body).length !== keys.length)
+    return json({ ok:false,error:"forge_read_authorization_invalid" },400);
+  try {
+    const tokenSha256 = await sha256Hex(token);
+    const result = await forgeReadAuthorizationD1(env,{deviceId,tokenSha256,
+      requestId:body.request_id,effectId:body.effect_id,attemptId:body.attempt_id,
+      leaseId:body.lease_id,executionEpoch:body.execution_epoch,
+      agentInstanceId:body.agent_instance_id,bootId:body.boot_id});
+    return json(result,result.ok?200:403);
+  } catch {
+    return json({ok:false,error:"forge_read_authorization_unavailable"},503);
+  }
 }
 async function handleOwnerProjectRequest(request, env, onboarding = false) {
   if (request.method !== "POST") return json({ ok:false,error:"method_not_allowed" },405);
@@ -477,6 +500,7 @@ export default {
     if (url.pathname === OWNER_PROJECT_DEVICE_BINDING_INTENTS_PATH) return handleOwnerProjectBindingIntent(request,env);
     if (url.pathname === DEVICE_PROJECT_BINDING_INTENTS_PATH) return handleDeviceProjectBinding(request,env,false);
     if (url.pathname === DEVICE_PROJECT_BINDING_CONFIRM_PATH) return handleDeviceProjectBinding(request,env,true);
+    if (url.pathname === DEVICE_FORGE_READ_AUTHORIZATION_PATH) return handleDeviceForgeReadAuthorization(request,env);
     if (url.pathname === OWNER_PROJECTS_PATH) return handleOwnerProjectRequest(request, env, false);
     if (url.pathname === OWNER_PROJECT_ONBOARDING_PATH) return handleOwnerProjectRequest(request, env, true);
     if (url.pathname === PRODUCT_FORGE_RPC_PATH) return handleForgeRpc(request, env);
