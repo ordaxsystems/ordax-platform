@@ -456,12 +456,13 @@ async function validateOwnerGrantScope(
   input: ProductD1OwnerGrantInput,
 ): Promise<string | null> {
   const device = await db.prepare(
-    "SELECT 1 AS accepted FROM product_devices WHERE device_id=? " +
-    "AND owner_user_id=? AND state='active' LIMIT 1",
-  ).bind(input.deviceId, input.ownerUserId).first<{ accepted: number }>();
-  if (!device) return "device_not_owned";
+    "SELECT owner_user_id FROM product_devices WHERE device_id=? " +
+    "AND state='active' LIMIT 1",
+  ).bind(input.deviceId).first<{ owner_user_id: string }>();
+  if (!device) return "device_not_found";
 
   if (input.projectId === null) {
+    if (device.owner_user_id !== input.ownerUserId) return "device_not_owned";
     return input.spaceId === null ? null : "device_grant_space_not_allowed";
   }
   if (input.spaceId === null) return "project_grant_space_required";
@@ -528,8 +529,7 @@ export async function replaceOwnerMcpGrantGroupD1(
       "AND EXISTS (SELECT 1 FROM product_devices d WHERE d.device_id=? " +
       "AND d.owner_user_id=? AND d.state='active')"
     : "AND ?='project' " +
-      "AND EXISTS (SELECT 1 FROM product_devices d WHERE d.device_id=? " +
-      "AND d.owner_user_id=? AND d.state='active') " +
+      "AND EXISTS (SELECT 1 FROM product_devices d WHERE d.device_id=? AND d.state='active') " +
       "AND EXISTS (SELECT 1 FROM product_spaces s WHERE s.space_id=? AND s.state='active' " +
       "AND (s.owner_user_id=? OR EXISTS (SELECT 1 FROM product_space_members member " +
       "WHERE member.space_id=s.space_id AND member.user_id=? AND member.state='active' " +
@@ -564,7 +564,7 @@ export async function replaceOwnerMcpGrantGroupD1(
   const scopeValues: unknown[] = scopeKind === "device"
     ? [scopeKind, input.spaceId, input.projectId, input.deviceId, input.ownerUserId]
     : [
-      scopeKind, input.deviceId, input.ownerUserId,
+      scopeKind, input.deviceId,
       input.spaceId, input.ownerUserId, input.ownerUserId,
       input.projectId, input.spaceId, input.spaceId, input.deviceId,
       input.projectId, input.deviceId,
