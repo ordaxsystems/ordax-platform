@@ -36,6 +36,7 @@ class SqliteD1 {
     this.database.exec("PRAGMA foreign_keys=ON");
     this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0001_product_state.sql"), "utf8"));
     this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0002_product_action_capacity_attestation.sql"), "utf8"));
+    this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0003_product_owner_auth_eligibility.sql"), "utf8"));
   }
   prepare(sql) { return new SqliteStatement(this.database, sql); }
   async batch(statements) {
@@ -70,6 +71,10 @@ function fixture() {
     "VALUES(?,?,?,'active',?,?)",
   ).run(ownerId, "https://ordax.example", "owner-subject", now, now);
   database.database.prepare(
+    "INSERT INTO product_owner_auth_eligibility(owner_user_id,deleted_at_ms,is_anonymous," +
+    "confirmed_at_ms,banned_until_ms,account_exists,verified_at_ms) VALUES(?,NULL,0,?,NULL,1,?)",
+  ).run(ownerId, now, now);
+  database.database.prepare(
     "INSERT INTO product_devices(device_id,owner_user_id,display_name,device_kind,channel,state," +
     "token_sha256,created_at_ms,updated_at_ms) VALUES(?,?,?,'desktop','development','active',?,?,?)",
   ).run(deviceId, ownerId, "Test Desktop", tokenSha256, now, now);
@@ -91,6 +96,10 @@ function fixture() {
     "INSERT INTO product_client_consents(owner_user_id,client_kind,client_id,consent_state,granted_at_ms) " +
     "VALUES(?,'product-mcp',?,'active',?)",
   ).run(ownerId, clientId, now);
+  database.database.prepare(
+    "INSERT INTO product_oauth_clients(client_id,deleted_at_ms,created_at_ms,updated_at_ms) " +
+    "VALUES(?,NULL,?,?)",
+  ).run(clientId, now, now);
 
   return { database, ownerId, deviceId, grantGroupId, grantId, clientId, tokenSha256 };
 }
@@ -142,6 +151,56 @@ test("claim revalidates Owner, device token, client consent and live grant", asy
       "SELECT reason,decision FROM product_action_audit WHERE request_id=? AND phase='result'",
     ).get(requestId);
     assert.deepEqual(audit, { reason: "action_authority_revoked", decision: "deny" });
+  } finally { f.database.close(); }
+});
+
+test("missing, anonymous, unconfirmed or banned Owner identity always denies claim", async () => {
+  const cases = [
+    (f) => f.database.database.prepare(
+      "DELETE FROM product_owner_auth_eligibility WHERE owner_user_id=?",
+    ).run(f.ownerId),
+    (f) => f.database.database.prepare(
+      "UPDATE product_owner_auth_eligibility SET is_anonymous=1 WHERE owner_user_id=?",
+    ).run(f.ownerId),
+    (f) => f.database.database.prepare(
+      "UPDATE product_owner_auth_eligibility SET confirmed_at_ms=NULL WHERE owner_user_id=?",
+    ).run(f.ownerId),
+    (f) => f.database.database.prepare(
+      "UPDATE product_owner_auth_eligibility SET banned_until_ms=? WHERE owner_user_id=?",
+    ).run(Date.now() + 60000, f.ownerId),
+    (f) => f.database.database.prepare(
+      "UPDATE product_owner_auth_eligibility SET deleted_at_ms=? WHERE owner_user_id=?",
+    ).run(Date.now(), f.ownerId),
+    (f) => f.database.database.prepare(
+      "UPDATE product_owner_auth_eligibility SET account_exists=0 WHERE owner_user_id=?",
+    ).run(f.ownerId),
+  ];
+  for (const mutate of cases) {
+    const f = fixture();
+    try {
+      const { requestId } = enqueue(f);
+      mutate(f);
+      assert.deepEqual(await claim(f), { ok: true, job: null });
+      const row = f.database.database.prepare(
+        "SELECT status,error_code FROM product_action_requests WHERE request_id=?",
+      ).get(requestId);
+      assert.deepEqual(row, { status: "cancelled", error_code: "action_authority_revoked" });
+    } finally { f.database.close(); }
+  }
+});
+
+test("deleted OAuth client invalidates Product MCP grant before claim", async () => {
+  const f = fixture();
+  try {
+    const { requestId } = enqueue(f);
+    f.database.database.prepare(
+      "UPDATE product_oauth_clients SET deleted_at_ms=? WHERE client_id=?",
+    ).run(Date.now(), f.clientId);
+    assert.deepEqual(await claim(f), { ok: true, job: null });
+    const row = f.database.database.prepare(
+      "SELECT status,error_code FROM product_action_requests WHERE request_id=?",
+    ).get(requestId);
+    assert.deepEqual(row, { status: "cancelled", error_code: "action_authority_revoked" });
   } finally { f.database.close(); }
 });
 
