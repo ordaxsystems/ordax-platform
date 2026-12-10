@@ -11,6 +11,14 @@ import { createOwnerProjectD1, readOwnerProjectOnboardingStateD1 } from "./proje
 import { createProjectDeviceBindingIntentD1, readProjectDeviceBindingIntentsD1, confirmProjectDeviceBindingD1 } from "./project_device_binding_d1_store.ts";
 import { forgeReadAuthorizationD1 } from "./forge_read_authorization_d1_store.ts";
 import {
+  handleOwnerGithubAuthorizationD1, handleProductGithubWebhookD1,
+  PRODUCT_OWNER_GITHUB_AUTHORIZATION_CHALLENGES_PATH,
+  PRODUCT_OWNER_GITHUB_AUTHORIZATION_COMPLETIONS_PATH,
+  PRODUCT_OWNER_GITHUB_REPOSITORY_CANDIDATES_PATH,
+  PRODUCT_OWNER_GITHUB_REPOSITORY_SELECTIONS_PATH,
+  PRODUCT_GITHUB_WEBHOOK_PATH,
+} from "./github_authority_d1_routes.ts";
+import {
   registerForgeInstance, updateForgePresence, resolveForgeMcpInstance,
   listForgeMcpInstances, selectForgeMcpInstance, pruneForgeMcpInstances,
   enqueueForgeAction, claimForgeAction, startForgeAction, renewForgeAction,
@@ -501,6 +509,10 @@ export default {
     if (url.pathname === DEVICE_PROJECT_BINDING_INTENTS_PATH) return handleDeviceProjectBinding(request,env,false);
     if (url.pathname === DEVICE_PROJECT_BINDING_CONFIRM_PATH) return handleDeviceProjectBinding(request,env,true);
     if (url.pathname === DEVICE_FORGE_READ_AUTHORIZATION_PATH) return handleDeviceForgeReadAuthorization(request,env);
+    if ([PRODUCT_OWNER_GITHUB_AUTHORIZATION_CHALLENGES_PATH,PRODUCT_OWNER_GITHUB_AUTHORIZATION_COMPLETIONS_PATH,
+      PRODUCT_OWNER_GITHUB_REPOSITORY_CANDIDATES_PATH,PRODUCT_OWNER_GITHUB_REPOSITORY_SELECTIONS_PATH].includes(url.pathname))
+      return handleOwnerGithubAuthorizationD1(request,env);
+    if (url.pathname === PRODUCT_GITHUB_WEBHOOK_PATH) return handleProductGithubWebhookD1(request,env);
     if (url.pathname === OWNER_PROJECTS_PATH) return handleOwnerProjectRequest(request, env, false);
     if (url.pathname === OWNER_PROJECT_ONBOARDING_PATH) return handleOwnerProjectRequest(request, env, true);
     if (url.pathname === PRODUCT_FORGE_RPC_PATH) return handleForgeRpc(request, env);
