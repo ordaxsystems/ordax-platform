@@ -54,13 +54,6 @@ async function sha256Hex(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
-/**
- * Device-token predicate only. This is NOT the source Owner-authentication
- * contract: the current D1 snapshot has no auth.users deleted/anonymous/
- * confirmed/banned fields or OAuth client registry. Do not expose this
- * module to the Worker until trusted-actor eligibility and live OAuth-client
- * status are represented in D1 and tested against the source migrations.
- */
 function auth(alias: string): string {
   return "EXISTS (SELECT 1 FROM product_devices ad " +
     "JOIN product_owners ao ON ao.owner_user_id=ad.owner_user_id " +
@@ -68,10 +61,14 @@ function auth(alias: string): string {
     "AND ad.state='active' AND ao.state='active')";
 }
 /**
- * Defense-in-depth snapshot check only. It does not yet prove the complete
- * PostgreSQL trusted-actor predicate or deleted_at on auth.oauth_clients.
- * Keep every exported mutation unmounted until D1 owns those authorities
- * and Owner grant create/revoke + enqueue have been ported end-to-end.
+ * Live grant predicate mapped to the D1-owned identity tables.
+ * Owner auth eligibility and OAuth client deletion are part of the grant
+ * boundary; missing identity/client rows always deny.
+ */
+/**
+ * This check reads D1's Owner-identity status table; device possession alone
+ * is not Owner authorization. Grant creation, revocation, and enqueue are
+ * still separate operations and are not part of this storage-only module.
  */
 function grant(alias: string, now: number): string {
   const sql = [
@@ -79,6 +76,7 @@ function grant(alias: string, now: number): string {
     "JOIN product_remote_grant_groups gg ON gg.grant_group_id=gc.grant_group_id",
     "JOIN product_devices gd ON gd.device_id=gg.device_id AND gd.state='active'",
     "JOIN product_owners go ON go.owner_user_id=gg.owner_user_id AND go.state='active'",
+    "JOIN product_owner_auth_eligibility oa ON oa.owner_user_id=go.owner_user_id",
     "LEFT JOIN product_spaces gs ON gs.space_id=gg.space_id",
     "LEFT JOIN product_projects gp ON gp.project_id=gg.project_id AND gp.space_id=gg.space_id",
     "LEFT JOIN product_space_devices sd ON sd.space_id=gg.space_id AND sd.device_id=gg.device_id",
@@ -88,16 +86,20 @@ function grant(alias: string, now: number): string {
     "AND gg.space_id IS {A}.space_id AND gg.project_id IS {A}.project_id",
     "AND gc.capability={A}.capability AND gc.access_mode={A}.access_mode AND gg.state='active'",
     "AND (gg.valid_until_ms IS NULL OR gg.valid_until_ms>{N})",
-    "AND ({A}.client_kind<>'product-mcp' OR EXISTS (SELECT 1 FROM product_client_consents cc",
+    "AND oa.deleted_at_ms IS NULL AND oa.is_anonymous=0 AND oa.confirmed_at_ms IS NOT NULL",
+    "AND (oa.banned_until_ms IS NULL OR oa.banned_until_ms<={N}) AND oa.account_exists=1",
+    "AND ({A}.client_kind<>'product-mcp' OR (EXISTS (SELECT 1 FROM product_client_consents cc",
     "WHERE cc.owner_user_id={A}.owner_user_id AND cc.client_kind={A}.client_kind",
-    "AND cc.client_id={A}.client_id AND cc.consent_state='active' AND cc.revoked_at_ms IS NULL))",
+    "AND cc.client_id={A}.client_id AND cc.consent_state='active' AND cc.revoked_at_ms IS NULL)",
+    "AND EXISTS (SELECT 1 FROM product_oauth_clients oc",
+    "WHERE oc.client_id={A}.client_id AND oc.deleted_at_ms IS NULL)))",
     "AND ((gg.scope_kind='device' AND gg.space_id IS NULL AND gg.project_id IS NULL",
     "AND {A}.space_id IS NULL AND {A}.project_id IS NULL AND gd.owner_user_id={A}.owner_user_id)",
     "OR (gg.scope_kind='project' AND gg.space_id={A}.space_id AND gg.project_id={A}.project_id",
     "AND gs.state='active' AND gp.state='active' AND sd.state='active' AND sd.access_mode='execute'",
     "AND pb.state='active' AND EXISTS (SELECT 1 FROM json_each(pb.allowed_capabilities_json) ac",
     "WHERE ac.value={A}.capability))) )"
-  ].join("\n");
+  ].join("\\n");
   return sql.replaceAll("{A}", alias).replaceAll("{N}", String(now));
 }
 async function authorized(db: ProductD1Database, deviceId: string, tokenSha256: string): Promise<boolean> {
