@@ -1586,13 +1586,20 @@ export async function listCanonicalProductTargetsD1(
     "p.runtime_kind,p.agent_version,p.instance_id,p.catalog_digest,p.desktop_session_json," +
     "p.online,p.last_seen_at_ms,p.capabilities_json,p.capability_digest,p.capability_manifest_digest," +
     "EXISTS (SELECT 1 FROM product_remote_grant_groups revoked " +
-    "WHERE revoked.owner_user_id=d.owner_user_id AND revoked.device_id=d.device_id " +
+    "WHERE revoked.owner_user_id=? AND revoked.device_id=d.device_id " +
     "AND revoked.client_kind=? AND revoked.client_id=? AND revoked.scope_kind='device' " +
     "AND revoked.space_id IS NULL AND revoked.project_id IS NULL AND revoked.state='revoked') " +
     "AS discovery_revoked " +
     "FROM product_devices d LEFT JOIN product_device_presence p ON p.device_id=d.device_id " +
-    "WHERE d.owner_user_id=? AND d.state='active' ORDER BY d.display_name,d.device_id LIMIT 201",
-  ).bind(input.clientKind,input.clientId,input.ownerUserId).all<Record<string,unknown>>();
+    "WHERE d.state='active' AND (d.owner_user_id=? OR EXISTS (" +
+    "SELECT 1 FROM product_remote_grant_groups granted WHERE granted.owner_user_id=? " +
+    "AND granted.device_id=d.device_id AND granted.client_kind=? AND granted.client_id=? " +
+    "AND granted.state='active' AND (granted.valid_until_ms IS NULL OR granted.valid_until_ms>?))) " +
+    "ORDER BY d.display_name,d.device_id LIMIT 201",
+  ).bind(
+    input.ownerUserId,input.clientKind,input.clientId,
+    input.ownerUserId,input.ownerUserId,input.clientKind,input.clientId,now,
+  ).all<Record<string,unknown>>();
   if ((deviceRows.results ?? []).length > 200) {
     return { ok: false, error: "product_target_limit_exceeded", targets: [] };
   }
