@@ -11,6 +11,7 @@ preview_urls = false
 binding = "DB"
 database_name = "ordax-product-state"
 database_id = "2225c711-1a0d-49a4-8dcb-fc7e92367d79"
+migrations_dir = "d1-dev/migrations"
 
 [observability]
 enabled = true
