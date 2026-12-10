@@ -17,6 +17,7 @@ import {
   listOwnerMcpDevicesD1,
   listOwnerMcpRemoteAuthorityD1,
   enqueueProductActionD1,
+  revokeOwnerProductDeviceD1,
 } from "../cloudflare/dev/product_d1_action_store.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -462,6 +463,37 @@ test("Owner grant writes fail closed without verified Owner eligibility or live 
     });
     assert.deepEqual(deniedClient, { ok: false, error: "product_mcp_oauth_consent_required" });
   } finally { client.database.close(); }
+});
+
+test("Owner device revocation atomically revokes all grant authority and clears presence", async () => {
+  const f = fixture();
+  try {
+    const result = await revokeOwnerProductDeviceD1(f.database, f.ownerId, f.deviceId);
+    assert.deepEqual(result, {
+      ok: true,
+      revoked: true,
+      already_revoked: false,
+      device_id: f.deviceId,
+      grants_revoked: 1,
+    });
+    const device = f.database.database.prepare(
+      "SELECT state FROM product_devices WHERE device_id=?",
+    ).get(f.deviceId);
+    assert.equal(device.state, "revoked");
+    const group = f.database.database.prepare(
+      "SELECT state FROM product_remote_grant_groups WHERE grant_group_id=?",
+    ).get(f.grantGroupId);
+    assert.equal(group.state, "revoked");
+    const presence = f.database.database.prepare(
+      "SELECT online FROM product_device_presence WHERE device_id=?",
+    ).get(f.deviceId);
+    assert.equal(presence.online, 0);
+
+    assert.deepEqual(
+      await revokeOwnerProductDeviceD1(f.database, f.ownerId, f.deviceId),
+      { ok: true, revoked: true, already_revoked: true, device_id: f.deviceId },
+    );
+  } finally { f.database.close(); }
 });
 
 test("enqueue is replay-safe, rejects idempotency conflicts and enforces online capacity", async () => {
