@@ -9,8 +9,9 @@ import { forgeReadAuthorizationD1 } from "../cloudflare/dev/forge_read_authoriza
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"../cloudflare/d1-dev/migrations");
 class Statement {
-  constructor(db,sql){this.db=db;this.sql=sql;this.values=[];}
-  bind(...values){this.values=values;return this;}
+  db:DatabaseSync;sql:string;values:any[]=[];
+  constructor(db:DatabaseSync,sql:string){this.db=db;this.sql=sql;}
+  bind(...values:any[]){this.values=values;return this;}
   async first(){return this.db.prepare(this.sql).get(...this.values)??null;}
 }
 class D1 {
@@ -26,7 +27,7 @@ class D1 {
   prepare(sql){return new Statement(this.db,sql);}
   close(){this.db.close();}
 }
-const digest=s=>createHash("sha256").update(s).digest("hex");
+const digest=(s:string)=>createHash("sha256").update(s).digest("hex");
 function fixture(){
   const d1=new D1(),db=d1.db,now=Date.now();
   const owner=randomUUID(),device=randomUUID(),client=randomUUID(),group=randomUUID(),grant=randomUUID();
