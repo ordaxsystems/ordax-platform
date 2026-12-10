@@ -26,6 +26,7 @@ class SqliteStatement {
   constructor(database, sql) { this.database = database; this.sql = sql; this.values = []; }
   bind(...values) { this.values = values; return this; }
   async first() { return this.database.prepare(this.sql).get(...this.values) ?? null; }
+  async all() { return { results: this.database.prepare(this.sql).all(...this.values) }; }
   async run() {
     const statement = this.database.prepare(this.sql);
     if (statement.columns().length > 0) return { results: statement.all(...this.values) };
