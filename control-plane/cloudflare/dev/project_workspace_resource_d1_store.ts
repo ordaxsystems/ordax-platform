@@ -1,8 +1,8 @@
 /**
- * DEV D1 port of ordax_verify_project_workspace_resource_v1 (#12),
- * ordax_approve_project_workspace_resource_v1 (#13),
- * ordax_commit_project_workspace_resource_v1 (#14) and
- * ordax_revoke_project_workspace_resource_v1 (#15).
+ * DEV D1 port of ordax_approve_project_workspace_resource_v1 (#12),
+ * ordax_commit_project_workspace_resource_v1 (#13),
+ * ordax_revoke_project_workspace_resource_v1 (#14) and
+ * ordax_verify_project_workspace_resource_v1 (#15).
  * Source: control-plane/supabase/proposals/project_workspace_resource_authority_v1.sql
  * (proposal only; it was never a Supabase migration).
  *
@@ -75,7 +75,7 @@ async function findEligibleParentGrant(env:WorkspaceResourceEnv,s:ParentGrantSco
     "AND sp.owner_user_id=g.owner_user_id AND sp.state='active' "+
     "AND p.owner_user_id=g.owner_user_id AND p.space_id=g.space_id AND p.state='active' "+
     "AND sd.state='active' AND sd.access_mode='execute' "+
-    "AND b.state='active' AND b.allowed_capabilities_json LIKE '%workspace.project_snapshot%' "+
+    "AND b.state='active' AND b.allowed_capabilities LIKE '%workspace.project_snapshot%' "+
     "AND m.role IN ('owner','admin') AND m.state='active' "+
     "LIMIT 1"
   ).bind(s.actorId,s.ownerUserId,s.clientId,s.nowMs,s.spaceId,s.projectId,s.deviceId,s.nowMs).first<{grant_id:string;valid_until_ms:number}>();
@@ -129,7 +129,7 @@ export async function verifyProjectWorkspaceResourceD1(env:WorkspaceResourceEnv,
     "AND sp.owner_user_id=a.owner_user_id AND sp.state='active' "+
     "AND p.owner_user_id=a.owner_user_id AND p.space_id=a.space_id AND p.state='active' "+
     "AND sd.state='active' AND sd.access_mode='execute' "+
-    "AND pb.state='active' AND pb.allowed_capabilities_json LIKE '%workspace.project_snapshot%' "+
+    "AND pb.state='active' AND pb.allowed_capabilities LIKE '%workspace.project_snapshot%' "+
     "AND m.role IN ('owner','admin') AND m.state='active' "+
     "LIMIT 1"
   ).bind(input.resourceId,input.ownerUserId,input.clientId,input.labProjectId,input.actorId,input.workspaceSessionId,input.deviceId,nowMs,nowMs,nowMs).first<VerifyRow>();

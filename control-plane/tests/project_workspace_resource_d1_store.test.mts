@@ -69,9 +69,9 @@ function fixture() {
     .run(project, space, owner, now, now);
   db.prepare("INSERT INTO product_space_members(space_id,user_id,role,state) VALUES(?,?,'owner','active')")
     .run(space, owner);
-  db.prepare("INSERT INTO product_space_devices(space_id,device_id,state,access_mode,created_at_ms,updated_at_ms) VALUES(?,?,'active','execute',?,?)")
-    .run(space, device, now, now);
-  db.prepare("INSERT INTO product_project_device_bindings(project_id,device_id,state,allowed_capabilities_json,created_at_ms,updated_at_ms) VALUES(?,?,'active','[\"workspace.project_snapshot\"]',?,?)")
+  db.prepare("INSERT INTO product_space_devices(space_id,device_id,state,access_mode,created_at_ms,updated_at_ms,granted_by_user_id) VALUES(?,?,'active','execute',?,?,?)")
+    .run(space, device, now, now, owner);
+  db.prepare("INSERT INTO product_project_device_bindings(project_id,device_id,state,allowed_capabilities,created_at_ms,updated_at_ms) VALUES(?,?,'active','[\"workspace.project_snapshot\"]',?,?)")
     .run(project, device, now, now);
   db.prepare("INSERT INTO product_remote_grant_groups(grant_group_id,owner_user_id,space_id,project_id,device_id,client_kind,client_id,scope_kind,profile_key,state,approved_by_user_id,valid_until_ms,created_at_ms,updated_at_ms) VALUES(?,?,?, ?,?,'product-mcp',?,'project','project-workspace-read','active',?,?,?,?)")
     .run(group, owner, space, project, device, client, owner, now + 3600000, now, now);
@@ -149,7 +149,7 @@ test("commit fails for an expired intent and leaves it unconsumed", async () => 
   const f = fixture();
   try {
     assert.equal(await approveProjectWorkspaceResourceD1({ DB: f.d1 }, approveInput(f)), true);
-    f.db.prepare("UPDATE ordax_workspace_owner_intents SET expires_at_ms=? WHERE intent_id=?").run(f.now - 1, f.intent);
+    f.db.prepare("UPDATE ordax_workspace_owner_intents SET approved_at_ms=?,expires_at_ms=? WHERE intent_id=?").run(f.now - 300000, f.now - 1, f.intent);
     assert.equal(await commitProjectWorkspaceResourceD1({ DB: f.d1 }, commitInput(f)), false);
     const row = f.db.prepare("SELECT consumed_at_ms AS consumed_at_ms FROM ordax_workspace_owner_intents WHERE intent_id=?").get(f.intent) as { consumed_at_ms: number | null };
     assert.equal(row.consumed_at_ms, null);

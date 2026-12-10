@@ -71,7 +71,7 @@ CREATE TABLE ordax_workspace_owner_intents (
     CHECK(length(workspace_session_id) BETWEEN 1 AND 180 AND workspace_session_id NOT GLOB '*[^A-Za-z0-9_-]*'),
   device_id TEXT NOT NULL REFERENCES product_devices(device_id) ON DELETE RESTRICT
     CHECK(length(device_id)=36 AND device_id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-4[0-9a-f][0-9a-f][0-9a-f]-[89ab][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
-  resource_id TEXT NOT NULL UNIQUE
+  resource_id TEXT NOT NULL
     CHECK(length(resource_id) BETWEEN 17 AND 169 AND resource_id GLOB 'resource_*' AND resource_id NOT GLOB '*[^A-Za-z0-9_-]*'),
   approved_at_ms INTEGER NOT NULL,
   expires_at_ms INTEGER NOT NULL,
