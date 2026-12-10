@@ -12,6 +12,7 @@ CONFIG = ROOT / "control-plane/cloudflare/wrangler.d1-dev.toml"
 MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0001_product_state.sql"
 CAPACITY_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0002_product_action_capacity_attestation.sql"
 OWNER_AUTH_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0003_product_owner_auth_eligibility.sql"
+OWNER_GRANT_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0004_owner_grant_and_client_projection.sql"
 
 
 class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
@@ -167,6 +168,14 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         self.assertIn("now - 300000", source)
         self.assertIn("now - 360000", source)
         self.assertIn("ELSE last_seen_at_ms END", source)
+
+    def test_d1_owner_grant_projection_schema_is_versioned(self) -> None:
+        migration = OWNER_GRANT_MIGRATION.read_text(encoding="utf-8")
+        self.assertIn("CREATE TABLE product_space_members", migration)
+        self.assertIn("role IN ('owner','admin','member','viewer')", migration)
+        self.assertIn("ALTER TABLE product_oauth_clients ADD COLUMN client_name", migration)
+        self.assertIn("ALTER TABLE product_client_consents", migration)
+        self.assertIn("scopes_json TEXT NOT NULL DEFAULT '[]'", migration)
 
     def test_d1_owner_and_oauth_eligibility_schema_is_versioned(self) -> None:
         migration = OWNER_AUTH_MIGRATION.read_text(encoding="utf-8")
