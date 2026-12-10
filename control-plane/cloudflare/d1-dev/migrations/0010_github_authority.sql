@@ -22,9 +22,10 @@ INSERT INTO product_github_authority_migration_guard(ok)
 SELECT CASE WHEN EXISTS(
   SELECT 1 FROM product_project_connections c
   WHERE c.provider='github' AND c.state='active'
-    AND (json_type(c.metadata_json,'$.verified_at')<>'text'
-      OR json_type(c.metadata_json,'$.verified_github_user_id')<>'text'
-      OR json_extract(c.metadata_json,'$.verified_github_user_id') NOT GLOB '[1-9][0-9]*')
+    AND (COALESCE(json_type(c.metadata_json,'$.verified_at'),'null')<>'text'
+      OR COALESCE(json_type(c.metadata_json,'$.verified_github_user_id'),'null')<>'text'
+      OR COALESCE(json_extract(c.metadata_json,'$.verified_github_user_id'),'') NOT GLOB '[1-9]*'
+      OR COALESCE(json_extract(c.metadata_json,'$.verified_github_user_id'),'') GLOB '*[^0-9]*')
 ) THEN 0 ELSE 1 END;
 DROP TABLE product_github_authority_migration_guard;
 CREATE UNIQUE INDEX product_project_connections_one_active_github_uq
