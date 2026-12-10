@@ -13,8 +13,9 @@ CREATE TABLE product_project_device_bindings (
   created_at_ms INTEGER NOT NULL,
   updated_at_ms INTEGER NOT NULL,
   CHECK(local_project_ref IS NULL OR
-    (length(local_project_ref) BETWEEN 9 AND 160 AND local_project_ref GLOB 'project-[1-9]*'
-      AND local_project_ref NOT GLOB '*[^A-Za-z0-9_-]*'))
+    (length(local_project_ref) BETWEEN 9 AND 160 AND substr(local_project_ref,1,8)='project-'
+      AND substr(local_project_ref,9) GLOB '[1-9]*'
+      AND substr(local_project_ref,9) NOT GLOB '*[^0-9]*'))
 );
 INSERT INTO product_project_device_bindings(
  binding_id,project_id,device_id,local_project_ref,state,allowed_capabilities,created_at_ms,updated_at_ms
@@ -61,3 +62,14 @@ CREATE UNIQUE INDEX product_project_device_binding_intents_pending_uq
 CREATE INDEX product_project_device_binding_intents_device_idx
  ON product_project_device_binding_intents(device_id,created_at_ms,intent_id)
  WHERE consumed_at_ms IS NULL;
+
+-- The legacy Space-device rows are backfilled above. Triggers retain the
+-- canonical non-null grant actor and update timestamp for every new write.
+CREATE TRIGGER product_space_devices_require_authority_insert
+BEFORE INSERT ON product_space_devices
+WHEN NEW.granted_by_user_id IS NULL OR NEW.updated_at_ms IS NULL
+BEGIN SELECT RAISE(ABORT,'space_device_authority_required'); END;
+CREATE TRIGGER product_space_devices_require_authority_update
+BEFORE UPDATE ON product_space_devices
+WHEN NEW.granted_by_user_id IS NULL OR NEW.updated_at_ms IS NULL
+BEGIN SELECT RAISE(ABORT,'space_device_authority_required'); END;
