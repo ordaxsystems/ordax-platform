@@ -1096,3 +1096,71 @@ export async function enqueueProductActionD1(
   }
   return { ok: false, error: "product_action_unavailable" };
 }
+
+
+export async function revokeOwnerProductDeviceD1(
+  db: ProductD1Database,
+  ownerUserId: string,
+  deviceId: string,
+): Promise<Record<string, unknown>> {
+  if (!isUuid(ownerUserId) || !isUuid(deviceId)) {
+    return { ok: false, error: "owner_device_revoke_invalid" };
+  }
+  const now = Date.now();
+  if (!(await ownerEligible(db, ownerUserId, now))) {
+    return { ok: false, error: "owner_auth_ineligible" };
+  }
+  const device = await db.prepare(
+    "SELECT state FROM product_devices WHERE device_id=? AND owner_user_id=? LIMIT 1",
+  ).bind(deviceId, ownerUserId).first<{ state: string }>();
+  if (!device) return { ok: false, error: "owner_device_not_found" };
+  if (device.state === "revoked") {
+    return {
+      ok: true,
+      revoked: true,
+      already_revoked: true,
+      device_id: deviceId,
+    };
+  }
+  if (device.state !== "active") {
+    return { ok: false, error: "owner_device_not_active" };
+  }
+
+  const results = await db.batch([
+    db.prepare(
+      "SELECT COUNT(*) AS count FROM product_remote_grant_capabilities gc " +
+      "JOIN product_remote_grant_groups gg ON gg.grant_group_id=gc.grant_group_id " +
+      "WHERE gg.owner_user_id=? AND gg.device_id=? AND gg.state='active'",
+    ).bind(ownerUserId, deviceId),
+    db.prepare(
+      "UPDATE product_remote_grant_groups SET state='revoked',updated_at_ms=? " +
+      "WHERE owner_user_id=? AND device_id=? AND state='active' AND " +
+      ownerEligibilitySql("product_remote_grant_groups.owner_user_id", now),
+    ).bind(now, ownerUserId, deviceId),
+    db.prepare(
+      "UPDATE product_devices SET state='revoked',updated_at_ms=? " +
+      "WHERE device_id=? AND owner_user_id=? AND state='active' AND " +
+      ownerEligibilitySql("product_devices.owner_user_id", now),
+    ).bind(now, deviceId, ownerUserId),
+    db.prepare(
+      "UPDATE product_device_presence SET online=0,updated_at_ms=? WHERE device_id=? " +
+      "AND EXISTS (SELECT 1 FROM product_devices d WHERE d.device_id=? " +
+      "AND d.owner_user_id=? AND d.state='revoked')",
+    ).bind(now, deviceId, deviceId, ownerUserId),
+  ]);
+
+  if (Number(results[2]?.meta?.changes ?? 0) !== 1) {
+    if (!(await ownerEligible(db, ownerUserId))) {
+      return { ok: false, error: "owner_auth_ineligible" };
+    }
+    return { ok: false, error: "owner_device_not_active" };
+  }
+  const count = resultRows(results[0] as D1Result<{ count: number }>)[0]?.count ?? 0;
+  return {
+    ok: true,
+    revoked: true,
+    already_revoked: false,
+    device_id: deviceId,
+    grants_revoked: Number(count),
+  };
+}
