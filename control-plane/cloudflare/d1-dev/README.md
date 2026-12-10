@@ -30,6 +30,8 @@ The Runtime may coalesce identical presence writes for five minutes, while onlin
 
 `0004_owner_grant_and_client_projection.sql` adds the canonical Space-member admin boundary, OAuth client metadata, and consent scopes used by Owner grant administration and authority projections. The D1 schema history is tracked by Wrangler's native `d1_migrations` table; the existing `0001` baseline was registered as already present before applying `0002` and `0003`.
 
+`0005_product_target_discovery_projection.sql` adds an independent capability-manifest digest and an explicit OAuth client type. Target discovery only auto-grants read access to active, eligible Owners using an explicitly public OAuth client; unknown client types remain denied.
+
 The action lifecycle implementation is maintained under `dev/product_d1_action_store.ts`, outside the canonical Worker source tree. It is not imported by the D1 MCP Worker or exposed as a public tool; this separation keeps the production release guard strict while the D1 adapter is being validated.
 
 ## Relationship to production
