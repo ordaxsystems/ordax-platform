@@ -50,3 +50,10 @@ Use the account's existing Cloudflare CLI workflow with `wrangler.d1-dev.toml`. 
 `d1-dev/migrations/0006_forge_gateway.sql` adds the Forge instance registry, per-client binding and action receipt tables. `dev/forge_d1_store.ts` ports the 12 operations: registration, presence, resolve, list, select, prune, enqueue, claim, start, renew, report and get. Idempotency is unique per `(owner_user_id, client_id, idempotency_key)`; claims use atomic D1 batches with attempt/lease/agent/boot fencing; expired leases are recovered or terminalized according to execution state. Catalogs retain the 128-entry ceiling.
 
 The authenticated JSON dispatcher is `POST /v3/forge/rpc`; identity is taken only from the verified bearer JWT and never from request payload fields. The public `/mcp` diagnostic surface remains read-only. This route and schema are DEV-only and do not change the canonical Worker.
+
+
+## Owner onboarding and Project creation (DEV only)
+
+`0007_project_onboarding.sql` adds the D1 Project detail and GitHub-connection projections used by the first Store slice. `dev/project_onboarding_d1_store.ts` ports the exact Owner onboarding-state read and Project creation behavior from `ordax_owner_project_onboarding_state_v1` and `ordax_create_project_v1`.
+
+The DEV-only `POST /v3/owner/projects/onboarding` and `POST /v3/owner/projects` routes verify the Supabase Auth JWT (signature, issuer, audience, expiry and role) and derive the Owner subject from that verified identity. Request bodies cannot select an Owner. The existing eligibility projection is still required fail-closed (non-anonymous, confirmed, not deleted/banned, account exists); it is not an identity provider and is not removed in this slice. Project creation repeats the active-Space and Owner/admin predicate in the same D1 batch as the Project/detail writes. No GitHub connection or Product grant is created by Project onboarding.

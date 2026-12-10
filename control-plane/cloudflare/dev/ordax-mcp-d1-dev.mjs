@@ -6,7 +6,8 @@ import {
 import { canonicalDesktopSession } from "../src/product_desktop_session.ts";
 import { isCanonicalUuid } from "../src/product_remote_grant_contract.ts";
 import { readBoundedJsonObject } from "../src/request_json.ts";
-import { authenticateProductMcpClientRequest } from "../src/product_auth.ts";
+import { authenticateProductMcpClientRequest, authenticateProductRequest, authorizeProductOwnerIdentity } from "../src/product_auth.ts";
+import { createOwnerProjectD1, readOwnerProjectOnboardingStateD1 } from "./project_onboarding_d1_store.ts";
 import {
   registerForgeInstance, updateForgePresence, resolveForgeMcpInstance,
   listForgeMcpInstances, selectForgeMcpInstance, pruneForgeMcpInstances,
@@ -76,6 +77,32 @@ async function readD1Status(db) {
   };
 }
 
+
+const OWNER_PROJECTS_PATH = "/v3/owner/projects";
+const OWNER_PROJECT_ONBOARDING_PATH = "/v3/owner/projects/onboarding";
+
+async function handleOwnerProjectRequest(request, env, onboarding = false) {
+  if (request.method !== "POST") return json({ ok:false,error:"method_not_allowed" },405);
+  const identity = await authenticateProductRequest(request, env);
+  if (!identity.ok) return json({ ok:false,error:identity.error },identity.status);
+  const owner = authorizeProductOwnerIdentity(identity, env);
+  if (!owner.ok) return json({ ok:false,error:owner.error },owner.status);
+  const body = await readBoundedJsonObject(request, 16 * 1024);
+  const expected = onboarding ? ["device_id"] : ["space_id","name","kind"];
+  if (!body || !isObject(body) || Object.keys(body).length !== expected.length ||
+      Object.keys(body).some((key) => !expected.includes(key))) {
+    return json({ ok:false,error:"owner_project_payload_invalid" },400);
+  }
+  const principal = { issuer: identity.issuer, ownerUserId: owner.ownerUserId };
+  try {
+    const result = onboarding
+      ? await readOwnerProjectOnboardingStateD1(env, principal, { deviceId: body.device_id })
+      : await createOwnerProjectD1(env, principal, { spaceId: body.space_id, name: body.name, kind: body.kind });
+    return json(result, result.ok ? 200 : 403);
+  } catch {
+    return json({ ok:false,error:"owner_project_d1_unavailable" },503);
+  }
+}
 
 const PRODUCT_FORGE_RPC_PATH = "/v3/forge/rpc";
 const FORGE_OPERATIONS = new Set([
@@ -409,7 +436,7 @@ export default {
       }
     }
 
-    if (url.pathname === PRODUCT_FORGE_RPC_PATH) return handleForgeRpc(request, env);
+    if (url.pathname === OWNER_PROJECTS_PATH) return handleOwnerProjectRequest(request, env, false);\n    if (url.pathname === OWNER_PROJECT_ONBOARDING_PATH) return handleOwnerProjectRequest(request, env, true);\n    if (url.pathname === PRODUCT_FORGE_RPC_PATH) return handleForgeRpc(request, env);
 
     if (url.pathname === PRODUCT_DEVICE_HEARTBEAT_PATH) {
       return handleDeviceHeartbeat(request, env.DB);
