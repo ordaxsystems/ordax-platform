@@ -474,7 +474,7 @@ test("target discovery creates one public-client read grant and does not churn i
   const f = fixture();
   try {
     const first = await ensureProductMcpTargetDiscoveryD1(f.database,f.ownerId,f.clientId);
-    assert.equal(first.ok,true);
+    assert.equal(first.ok,true,JSON.stringify(first));
     assert.equal(first.devices_granted,1);
     assert.equal(first.grants_created,1);
 
