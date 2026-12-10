@@ -1467,7 +1467,19 @@ export async function ensureProductMcpTargetDiscoveryD1(
     " LIMIT 1",
   ).bind(ownerUserId, oauthClientId).first<{ device_id: string }>();
   if (verification) {
-    return { ok: false, error: "product_mcp_target_grant_reconciliation_failed" };
+    const diagnostics = await db.prepare(
+      "SELECT gg.grant_group_id,gg.scope_kind,gg.space_id,gg.project_id,gg.valid_until_ms," +
+      "gg.approved_by_user_id,gg.client_id,gc.capability,gc.access_mode " +
+      "FROM product_remote_grant_groups gg LEFT JOIN product_remote_grant_capabilities gc " +
+      "ON gc.grant_group_id=gg.grant_group_id " +
+      "WHERE gg.owner_user_id=? AND gg.device_id=? AND gg.client_kind='product-mcp' " +
+      "AND gg.client_id=? AND gg.profile_key='mcp-discovery' AND gg.state='active'",
+    ).bind(ownerUserId,verification.device_id,oauthClientId).all<Record<string,unknown>>();
+    return {
+      ok: false,
+      error: "product_mcp_target_grant_reconciliation_failed",
+      diagnostics: diagnostics.results ?? [],
+    };
   }
   return {
     ok: true,
