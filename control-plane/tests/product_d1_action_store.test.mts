@@ -18,6 +18,8 @@ import {
   listOwnerMcpRemoteAuthorityD1,
   enqueueProductActionD1,
   revokeOwnerProductDeviceD1,
+  getProductActionD1,
+  listRecentProductMcpActionsD1,
 } from "../cloudflare/dev/product_d1_action_store.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -463,6 +465,57 @@ test("Owner grant writes fail closed without verified Owner eligibility or live 
     });
     assert.deepEqual(deniedClient, { ok: false, error: "product_mcp_oauth_consent_required" });
   } finally { client.database.close(); }
+});
+
+test("action receipt is exact Owner/client scoped and closes queued work after grant revocation", async () => {
+  const f = fixture();
+  try {
+    const { requestId } = enqueue(f);
+    const identity = {
+      ownerUserId: f.ownerId,
+      clientKind: "product-mcp",
+      clientId: f.clientId,
+      requestId,
+    };
+    assert.equal(await getProductActionD1(f.database, {
+      ...identity, clientId: randomUUID(),
+    }), null);
+
+    const status = await getProductActionD1(f.database, identity);
+    assert.equal(status.ok, true);
+    assert.equal(status.request_id, requestId);
+    assert.equal(status.status, "queued");
+    assert.equal(status.space_id, null);
+    assert.equal(status.project_id, null);
+    assert.equal(status.result, null);
+
+    const history = await listRecentProductMcpActionsD1(f.database, {
+      ownerUserId: f.ownerId,
+      clientId: f.clientId,
+      deviceId: f.deviceId,
+      pendingOnly: true,
+      limit: 20,
+    });
+    assert.equal(history.ok, true);
+    assert.equal(history.actions.length, 1);
+    assert.equal(history.actions[0].request_id, requestId);
+
+    f.database.database.prepare(
+      "UPDATE product_remote_grant_groups SET state='revoked',updated_at_ms=? WHERE grant_group_id=?",
+    ).run(Date.now(), f.grantGroupId);
+    const afterRevoke = await getProductActionD1(f.database, identity);
+    assert.equal(afterRevoke.status, "cancelled");
+    assert.equal(afterRevoke.error_code, "action_authority_revoked");
+
+    const historyAfterRevoke = await listRecentProductMcpActionsD1(f.database, {
+      ownerUserId: f.ownerId,
+      clientId: f.clientId,
+      deviceId: f.deviceId,
+      pendingOnly: false,
+      limit: 20,
+    });
+    assert.deepEqual(historyAfterRevoke, { ok: true, actions: [] });
+  } finally { f.database.close(); }
 });
 
 test("Owner device revocation atomically revokes all grant authority and clears presence", async () => {
