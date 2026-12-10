@@ -105,10 +105,10 @@ function fixture() {
 function addOwner(f, ownerUserId, options = {}) {
   const nowMs = Date.now();
   f.database.database.prepare(
-    "INSERT INTO product_owners(owner_user_id, issuer, subject_id, state, created_at_ms, updated_at_ms) VALUES(?, 'https://auth.example', ?, 'active', ?, ?)",
+    "INSERT OR IGNORE INTO product_owners(owner_user_id, issuer, subject_id, state, created_at_ms, updated_at_ms) VALUES(?, 'https://auth.example', ?, 'active', ?, ?)",
   ).run(ownerUserId, ownerUserId, nowMs, nowMs);
   f.database.database.prepare(
-    "INSERT INTO product_owner_auth_eligibility(owner_user_id, deleted_at_ms, is_anonymous, confirmed_at_ms, banned_until_ms, account_exists, verified_at_ms) VALUES(?, ?, 0, ?, ?, 1, ?)",
+    "INSERT OR IGNORE INTO product_owner_auth_eligibility(owner_user_id, deleted_at_ms, is_anonymous, confirmed_at_ms, banned_until_ms, account_exists, verified_at_ms) VALUES(?, ?, 0, ?, ?, 1, ?)",
   ).run(ownerUserId, options.deleted ? nowMs : null, nowMs, options.banned ? nowMs + 3600000 : null, nowMs);
 }
 
@@ -142,6 +142,7 @@ function insertDevice(f, overrides = {}) {
     enrollmentCount: 1,
     ...overrides,
   };
+  if (row.ownerUserId) addOwner(f, row.ownerUserId);
   const nowMs = Date.now();
   f.database.database.prepare(
     "INSERT INTO product_devices(device_id, owner_user_id, display_name, device_kind, channel, state, token_sha256, machine_binding_sha256, enrollment_window_started_at_ms, enrollment_count, created_at_ms, updated_at_ms) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
