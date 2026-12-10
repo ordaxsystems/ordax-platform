@@ -20,6 +20,7 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
     def test_development_worker_uses_only_the_existing_d1_binding(self) -> None:
         config = tomllib.loads(CONFIG.read_text(encoding="utf-8"))
         self.assertEqual(config["name"], "ordax-mcp-d1-dev")
+        self.assertEqual(config["account_id"], "42586bf13b61436219d21def299833e4")
         self.assertEqual(config["main"], "dev/ordax-mcp-d1-dev.mjs")
         self.assertTrue(config["workers_dev"])
         bindings = config["d1_databases"]
