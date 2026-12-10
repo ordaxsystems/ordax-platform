@@ -13,8 +13,9 @@ import {
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"../cloudflare/d1-dev/migrations");
 class Statement{
-  constructor(db,sql){this.db=db;this.sql=sql;this.values=[];}
-  bind(...v){this.values=v;return this;}
+  db:DatabaseSync;sql:string;values:any[]=[];
+  constructor(db:DatabaseSync,sql:string){this.db=db;this.sql=sql;}
+  bind(...v:any[]){this.values=v;return this;}
   async first(){return this.db.prepare(this.sql).get(...this.values)??null;}
   async all(){return {results:this.db.prepare(this.sql).all(...this.values)};}
   async run(){
@@ -41,7 +42,7 @@ class D1{
   }
   close(){this.db.close();}
 }
-const hash=s=>createHash("sha256").update(s).digest("hex");
+const hash=(s:string)=>createHash("sha256").update(s).digest("hex");
 function fixture(){
   const d1=new D1(),db=d1.db,now=Date.now(),owner=randomUUID(),device=randomUUID(),space=randomUUID(),project=randomUUID();
   const issuer="https://issuer.example/auth/v1";
@@ -54,7 +55,7 @@ function fixture(){
 }
 const candidate={installation_id:"501",installation_account_id:"601",installation_account_login:"ordaxsystems",
   repository_id:"701",repository_full_name:"ordaxsystems/ordax-platform",default_branch:"main"};
-async function authorize(f){
+async function authorize(f:ReturnType<typeof fixture>){
   const challengeId=randomUUID(),stateSha=hash("state-token");
   const created=await createOwnerGithubAuthorizationChallengeD1({DB:f.d1,PRODUCT_AUTH_ISSUER:f.issuer},{
     ownerUserId:f.owner,projectId:f.project,challengeId,stateSha256:stateSha,
