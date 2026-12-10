@@ -63,33 +63,56 @@ jobs:
         run: |
           python - <<'PY'
           import json
+          import time
           import urllib.error
           import urllib.request
 
           base = "https://ordax-mcp-d1-dev.ordaxsystems.workers.dev"
+          user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36 OrdaX-D1-Dev-Smoke/1.0"
 
-          def post(path, payload):
-              request = urllib.request.Request(
-                  base + path,
-                  data=json.dumps(payload).encode("utf-8"),
-                  headers={"accept": "application/json", "content-type": "application/json"},
-                  method="POST",
-              )
-              with urllib.request.urlopen(request, timeout=15) as response:
-                  if response.status != 200:
-                      raise AssertionError(f"{path} returned HTTP {response.status}")
-                  return json.load(response)
+          def request_json(path, payload=None):
+              headers = {
+                  "accept": "application/json",
+                  "user-agent": user_agent,
+              }
+              data = None
+              method = "GET"
+              if payload is not None:
+                  data = json.dumps(payload).encode("utf-8")
+                  headers["content-type"] = "application/json"
+                  method = "POST"
+              request = urllib.request.Request(base + path, data=data, headers=headers, method=method)
+              try:
+                  with urllib.request.urlopen(request, timeout=15) as response:
+                      return response.status, json.load(response)
+              except urllib.error.HTTPError as error:
+                  detail = error.read(2048).decode("utf-8", errors="replace")
+                  raise AssertionError(f"{path} returned HTTP {error.code}: {detail}") from error
 
-          with urllib.request.urlopen(base + "/health", timeout=15) as response:
-              health = json.load(response)
+          health = None
+          last_error = "no response"
+          for attempt in range(10):
+              try:
+                  status, health = request_json("/health")
+                  assert status == 200, (status, health)
+                  break
+              except Exception as error:
+                  last_error = f"{type(error).__name__}: {error}"
+                  health = None
+                  if attempt < 9:
+                      time.sleep(2)
+          if health is None:
+              raise AssertionError(f"Worker health did not become available: {last_error}")
+
           assert health.get("ok") is True, health
           assert health.get("backend") == "cloudflare-d1", health
           assert health.get("postgres_dependency") is False, health
           assert health.get("supabase_dependency") is False, health
 
-          listed = post("/mcp", {
+          status, listed = request_json("/mcp", {
               "jsonrpc": "2.0", "id": 1, "method": "tools/list"
           })
+          assert status == 200, listed
           tools = listed.get("result", {}).get("tools", [])
           names = {tool.get("name") for tool in tools}
           expected = {
@@ -101,9 +124,9 @@ jobs:
           assert names == expected, {"actual": sorted(names), "expected": sorted(expected)}
 
           try:
-              post("/v3/device/transport/heartbeat", {})
-          except urllib.error.HTTPError as error:
-              assert error.code == 401, error.code
+              request_json("/v3/device/transport/heartbeat", {})
+          except AssertionError as error:
+              assert "HTTP 401" in str(error), error
           else:
               raise AssertionError("unauthenticated Device heartbeat was not rejected")
 
