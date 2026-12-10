@@ -11,7 +11,7 @@ The final-definition column is the last chronological migration in the checked-i
 | # | RPC | Last definition source | Slice |
 |---:|---|---|---|
 | 1 | `ordax_owner_project_onboarding_state_v1` | `20261113214943_owner_project_onboarding_authority_v1.sql` | **Ported in this slice** |
-| 2 | `ordax_create_project_v1` | `20261016041134_repair_trusted_actor_auth_eligibility_v1.sql` | **Ported in this slice** |
+| 2 | `ordax_create_project_v1` | `20261007212000_trusted_actor_auth_eligibility_v1.sql` | **Ported in this slice** |
 | 3 | `ordax_owner_create_project_device_binding_intent_v1` | `20261113235000_owner_project_device_binding_authority_v1.sql` | Pending |
 | 4 | `ordax_device_read_project_binding_intents_v1` | `20261113235000_owner_project_device_binding_authority_v1.sql` | Pending |
 | 5 | `ordax_device_confirm_project_binding_v1` | `20261208000100_project_workspace_capability_ceiling_v1.sql` | Pending |
