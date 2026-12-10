@@ -78,7 +78,7 @@ test("GitHub OAuth challenge, server-verified candidate read and explicit reposi
     const listed=await readOwnerGithubRepositoryCandidatesD1({DB:f.d1,PRODUCT_AUTH_ISSUER:f.issuer},{ownerUserId:f.owner,challengeId:challenge});
     assert.equal(listed.ok,true);
     assert.equal(listed.repositories.length,1);
-    assert.equal(listed.repositories[0].repository_id,701);
+    assert.equal(listed.repositories[0].repository_id,"701");
     const selected=await selectOwnerGithubRepositoryD1({DB:f.d1,PRODUCT_AUTH_ISSUER:f.issuer},{ownerUserId:f.owner,challengeId:challenge,repositoryId:"701"});
     assert.equal(selected.ok,true);
     assert.equal(selected.next_state,"needs_device_binding");
