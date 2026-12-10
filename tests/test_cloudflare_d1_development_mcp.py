@@ -115,6 +115,14 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
             source,
         )
         self.assertIn(
+            'from "../src/product_remote_grant_contract.ts"',
+            source,
+        )
+        self.assertIn(
+            'from "../src/request_json.ts"',
+            source,
+        )
+        self.assertIn(
             'PRODUCT_DEVICE_HEARTBEAT_PATH = "/v3/device/transport/heartbeat"',
             source,
         )
@@ -130,6 +138,8 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         self.assertIn("canonicalHeartbeatCapabilities(body.capabilities)", source)
         self.assertIn("parseDesktopInstance(body)", source)
         self.assertIn("canonicalDesktopSession(body.desktop_session)", source)
+        self.assertIn("readBoundedJsonObject(request, maxBytes)", source)
+        self.assertIn("authenticatedHeartbeatError(db, deviceId, tokenSha256", source)
         self.assertIn("D.TOKEN_SHA256=?", source.upper())
         self.assertIn("D.STATE IN ('PENDING_OWNER','ACTIVE')", source.upper())
         self.assertIn("CAPABILITIES_JSON=CASE WHEN ?=1", source.upper())
