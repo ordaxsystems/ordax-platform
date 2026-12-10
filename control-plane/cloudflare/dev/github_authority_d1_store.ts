@@ -128,7 +128,9 @@ export async function readOwnerGithubRepositoryCandidatesD1(env:GithubD1Env,inpu
   if(!challenge)return fail("github_repository_candidates_unavailable");
   const candidates=await env.DB.prepare("SELECT repository_id,repository_full_name,default_branch,installation_account_login FROM product_owner_github_repository_candidates WHERE challenge_id=? AND expires_at_ms>? ORDER BY lower(repository_full_name),repository_id")
     .bind(input.challengeId,now).all<Record<string,unknown>>();
-  return {ok:true,challenge_id:input.challengeId,project_id:challenge.project_id,repositories:candidates.results??[],expires_at:new Date(challenge.expires_at_ms).toISOString()};
+  return {ok:true,challenge_id:input.challengeId,project_id:challenge.project_id,
+    repositories:(candidates.results??[]).map(row=>({...row,repository_id:String(row.repository_id)})),
+    expires_at:new Date(challenge.expires_at_ms).toISOString()};
 }
 export async function selectOwnerGithubRepositoryD1(env:GithubD1Env,input:{
   ownerUserId:string;challengeId:string;repositoryId:string;
