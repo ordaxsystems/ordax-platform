@@ -224,7 +224,7 @@ export async function applyGithubAuthorityRevocationD1(env:GithubD1Env,input:{
     markerWrites.push(env.DB.prepare("DELETE FROM product_github_authority_revocations WHERE "+(scope==="user"?"scope_kind='user' AND github_user_id=?":scope==="installation"?"scope_kind='installation' AND installation_id=?":"scope_kind='repository' AND installation_id=? AND repository_id=?")+" AND "+deliveryGuard)
       .bind(...(scope==="user"?[githubUserId]:scope==="installation"?[installationId]:[installationId,repositoryId]),...deliveryGuardValues));
     markerWrites.push(env.DB.prepare("INSERT INTO product_github_authority_revocations(marker_id,scope_kind,installation_id,repository_id,github_user_id,delivery_id,event,action,payload_sha256,revoked_at_ms) SELECT ?,?,?,?,?,?,?,?,?,? WHERE "+deliveryGuard)
-      .bind(crypto.randomUUID(),scope,installationId,repositoryId,githubUserId,input.deliveryId,event,action,input.payloadSha256,now,input.deliveryId,input.payloadSha256));
+      .bind(crypto.randomUUID(),scope,installationId,repositoryId,githubUserId,input.deliveryId,event,action,input.payloadSha256,now,...deliveryGuardValues));
   };
   if(input.event==="github_app_authorization")marker("user",null,null,user,input.event,input.action);
   else if(input.event==="installation")marker("installation",installation,null,null,input.event,input.action);
@@ -236,7 +236,7 @@ export async function applyGithubAuthorityRevocationD1(env:GithubD1Env,input:{
     env.DB.prepare("UPDATE product_project_connections SET state='revoked',metadata_json=json_set(COALESCE(metadata_json,'{}'),'$.github_authority_revocation',json(?)),updated_at_ms=? WHERE "+connectionMatches+" AND "+deliveryGuard)
       .bind(JSON.stringify({delivery_id:input.deliveryId,event:input.event,action:input.action,revoked_at:new Date(now).toISOString()}),now,...matchValues,...deliveryGuardValues),
     env.DB.prepare("UPDATE product_project_device_bindings SET state='revoked',updated_at_ms=?,github_revocation_delivery_id=? WHERE state='active' AND "+projects+" AND "+deliveryGuard)
-      .bind(now,input.deliveryId,input.deliveryId,input.deliveryId,input.payloadSha256),
+      .bind(now,input.deliveryId,input.deliveryId,...deliveryGuardValues),
     env.DB.prepare("UPDATE product_remote_grant_groups SET state='revoked',updated_at_ms=?,github_revocation_delivery_id=? WHERE state='active' AND "+projects+" AND "+deliveryGuard)
       .bind(now,input.deliveryId,input.deliveryId,input.deliveryId,input.payloadSha256),
     env.DB.prepare("UPDATE product_project_device_binding_intents SET consumed_at_ms=?,github_revocation_delivery_id=? WHERE consumed_at_ms IS NULL AND "+projects+" AND "+deliveryGuard)
