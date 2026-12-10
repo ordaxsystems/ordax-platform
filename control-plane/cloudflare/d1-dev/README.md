@@ -25,6 +25,9 @@ The existing D1 database is currently the development store; its existing test r
 
 The Runtime may coalesce identical presence writes for five minutes, while online capacity is refreshed independently and expires after six minutes. Offline heartbeats must not renew either online last-seen time or capacity attestation.
 
+
+`0003_product_owner_auth_eligibility.sql` adds the D1 predicates corresponding to trusted Owner eligibility and live OAuth-client deletion state. Both tables start empty and are deliberately fail-closed; action-store mutations remain unmounted until the D1 authentication/bootstrap path and Owner grant issuance/revocation are implemented and tested.
+
 ## Relationship to production
 
 This does **not** replace the current canonical `ordax-mcp` Worker or move `mcp.ordax.com.br`. Production deployment remains untouched until the complete D1 data adapter, device transport, Forge operations, and end-to-end checks are ported. This separation prevents an incomplete D1 adapter from taking down the installed Runtime.
