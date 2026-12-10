@@ -56,6 +56,99 @@ async function readD1Status(db) {
   };
 }
 
+const PRODUCT_DEVICE_PRESENCE_PATH = "/v3/product/device/presence";
+const DEVICE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const DEVICE_HEX64_RE = /^[0-9a-f]{64}$/;
+
+async function handleDevicePresence(request, db) {
+  if (request.method !== "POST") {
+    return json({ ok: false, error: "method_not_allowed" }, 405);
+  }
+  const deviceId = (request.headers.get("x-ordax-device-id") ?? "").trim().toLowerCase();
+  const token = request.headers.get("x-ordax-device-token") ?? "";
+  if (!DEVICE_UUID_RE.test(deviceId) || token.length < 32 || token.length > 512 ||
+      !/^[\\x21-\\x7e]+$/.test(token)) {
+    return json({ ok: false, error: "product_device_unauthorized" }, 401);
+  }
+  const mediaType = (request.headers.get("content-type") ?? "")
+    .split(";", 1)[0].trim().toLowerCase();
+  if (mediaType !== "application/json") {
+    return json({ ok: false, error: "content_type_invalid" }, 415);
+  }
+  const contentLength = Number(request.headers.get("content-length") ?? "0");
+  if (contentLength > 16 * 1024) {
+    return json({ ok: false, error: "request_too_large" }, 413);
+  }
+  let body;
+  try {
+    const raw = await request.text();
+    if (new TextEncoder().encode(raw).byteLength > 16 * 1024) {
+      return json({ ok: false, error: "request_too_large" }, 413);
+    }
+    body = JSON.parse(raw);
+  } catch {
+    return json({ ok: false, error: "request_invalid" }, 400);
+  }
+  const required = ["online", "runtime_kind", "agent_version", "capability_digest"];
+  const optional = ["instance_id", "catalog_digest"];
+  if (!isObject(body) ||
+      Object.keys(body).some((key) => !required.includes(key) && !optional.includes(key)) ||
+      !required.every((key) => Object.hasOwn(body, key)) ||
+      typeof body.online !== "boolean" ||
+      !(body.runtime_kind === null ||
+        ["ordax-os", "desktop-agent", "mobile-client", "other"].includes(body.runtime_kind)) ||
+      !(body.agent_version === null ||
+        (typeof body.agent_version === "string" && body.agent_version.length > 0 &&
+          body.agent_version.length <= 80 && body.agent_version.trim() === body.agent_version &&
+          !/[\\x00-\\x1f\\x7f]/.test(body.agent_version))) ||
+      !(body.capability_digest === null ||
+        (typeof body.capability_digest === "string" && DEVICE_HEX64_RE.test(body.capability_digest)))) {
+    return json({ ok: false, error: "product_presence_invalid" }, 400);
+  }
+  const hasInstance = body.instance_id !== undefined && body.instance_id !== null;
+  const hasCatalog = body.catalog_digest !== undefined && body.catalog_digest !== null;
+  if (hasInstance !== hasCatalog ||
+      (hasInstance && (!DEVICE_UUID_RE.test(String(body.instance_id)) ||
+        typeof body.catalog_digest !== "string" || !DEVICE_HEX64_RE.test(body.catalog_digest)))) {
+    return json({ ok: false, error: "product_presence_invalid" }, 400);
+  }
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  const tokenSha256 = Array.from(new Uint8Array(digest),
+    (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const now = Date.now();
+  try {
+    const result = await db.prepare(
+      "INSERT INTO product_device_presence " +
+        "(device_id,online,last_seen_at_ms,runtime_kind,agent_version,capability_digest,instance_id,catalog_digest,updated_at_ms) " +
+        "SELECT d.device_id,?,?,?,?,?,?,?,? FROM product_devices d " +
+        "WHERE d.device_id=? AND d.token_sha256=? AND d.state IN ('pending_owner','active') " +
+        "ON CONFLICT(device_id) DO UPDATE SET " +
+        "online=excluded.online,last_seen_at_ms=excluded.last_seen_at_ms," +
+        "runtime_kind=excluded.runtime_kind,agent_version=excluded.agent_version," +
+        "capability_digest=excluded.capability_digest,instance_id=excluded.instance_id," +
+        "catalog_digest=excluded.catalog_digest,updated_at_ms=excluded.updated_at_ms"
+    ).bind(
+      body.online ? 1 : 0,
+      now,
+      body.runtime_kind,
+      body.agent_version,
+      body.capability_digest,
+      hasInstance ? String(body.instance_id).toLowerCase() : null,
+      hasCatalog ? String(body.catalog_digest).toLowerCase() : null,
+      now,
+      deviceId,
+      tokenSha256,
+    ).run();
+    const changes = Number(result.meta?.changes ?? 0);
+    if (changes !== 1) {
+      return json({ ok: false, error: "product_device_unauthorized" }, 401);
+    }
+    return json({ ok: true, device_id: deviceId, changed: true });
+  } catch {
+    return json({ ok: false, error: "product_presence_unavailable" }, 503);
+  }
+}
+
 const TOOLS = [
   {
     name: "ordax_dev_status",
@@ -153,6 +246,10 @@ export default {
           503,
         );
       }
+    }
+
+    if (url.pathname === PRODUCT_DEVICE_PRESENCE_PATH) {
+      return handleDevicePresence(request, env.DB);
     }
 
     if (url.pathname !== "/mcp") return json({ error: "not_found" }, 404);
