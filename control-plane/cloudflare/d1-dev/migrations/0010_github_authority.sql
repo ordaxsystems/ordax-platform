@@ -10,6 +10,23 @@ ALTER TABLE product_project_connections ADD COLUMN access_mode TEXT NOT NULL DEF
 ALTER TABLE product_project_connections ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{}'
   CHECK(json_valid(metadata_json) AND json_type(metadata_json)='object');
 ALTER TABLE product_project_connections ADD COLUMN updated_at_ms INTEGER NOT NULL DEFAULT 0;
+UPDATE product_project_connections SET updated_at_ms=created_at_ms WHERE updated_at_ms=0;
+
+-- Match the canonical PostgreSQL preflight: never fabricate GitHub user
+-- identity for an already-active connection. An explicit verified-authority
+-- backfill is required before this migration can proceed on such data.
+CREATE TABLE product_github_authority_migration_guard (
+  ok INTEGER NOT NULL CHECK(ok=1)
+);
+INSERT INTO product_github_authority_migration_guard(ok)
+SELECT CASE WHEN EXISTS(
+  SELECT 1 FROM product_project_connections c
+  WHERE c.provider='github' AND c.state='active'
+    AND (json_type(c.metadata_json,'$.verified_at')<>'text'
+      OR json_type(c.metadata_json,'$.verified_github_user_id')<>'text'
+      OR json_extract(c.metadata_json,'$.verified_github_user_id') NOT GLOB '[1-9][0-9]*')
+) THEN 0 ELSE 1 END;
+DROP TABLE product_github_authority_migration_guard;
 CREATE UNIQUE INDEX product_project_connections_one_active_github_uq
   ON product_project_connections(project_id) WHERE provider='github' AND state='active';
 CREATE INDEX product_project_connections_github_installation_idx
