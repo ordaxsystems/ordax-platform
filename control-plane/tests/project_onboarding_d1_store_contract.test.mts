@@ -44,6 +44,7 @@ test("DEV Owner routes verify Supabase JWT and derive subject only from verified
   assert.ok(worker.includes("authorizeProductOwnerIdentity"));
   assert.ok(worker.includes('"/v3/owner/projects"'));
   assert.ok(worker.includes('"/v3/owner/projects/onboarding"'));
-  assert.ok(worker.includes("authorizeProductOwnerIdentity(identity, env)"));\n  assert.ok(worker.includes("ownerUserId: owner.ownerUserId"));
+  assert.ok(worker.includes("authorizeProductOwnerIdentity(identity, env)"));
+  assert.ok(worker.includes("ownerUserId: owner.ownerUserId"));
   assert.ok(!worker.includes("payload.owner_user_id"));
 });
