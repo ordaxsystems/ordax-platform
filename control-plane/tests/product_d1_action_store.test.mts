@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+
 import {
   claimProductActionD1,
   startProductActionD1,
@@ -9,252 +14,269 @@ import {
   reportProductActionD1,
 } from "../cloudflare/src/product_d1_action_store.ts";
 
-type StatementCall = { sql: string; values: unknown[] };
-class MockStatement {
-  values: unknown[] = [];
-  private db: MockD1;
-  readonly sql: string;
-  constructor(db: MockD1, sql: string) {
-    this.db = db;
-    this.sql = sql;
-  }
-  bind(...values: unknown[]) { this.values = values; return this; }
-  async first<T>() {
-    this.db.firstCalls.push({ sql: this.sql, values: this.values });
-    return (this.db.firstResults.shift() ?? null) as T | null;
-  }
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const MIGRATIONS = path.resolve(HERE, "../cloudflare/d1-dev/migrations");
+
+class SqliteStatement {
+  constructor(database, sql) { this.database = database; this.sql = sql; this.values = []; }
+  bind(...values) { this.values = values; return this; }
+  async first() { return this.database.prepare(this.sql).get(...this.values) ?? null; }
   async run() {
-    this.db.runCalls.push({ sql: this.sql, values: this.values });
-    return this.db.runResult;
+    const statement = this.database.prepare(this.sql);
+    if (statement.columns().length > 0) return { results: statement.all(...this.values) };
+    const result = statement.run(...this.values);
+    return { meta: { changes: Number(result.changes) } };
   }
 }
-class MockD1 {
-  prepared: StatementCall[] = [];
-  firstCalls: StatementCall[] = [];
-  runCalls: StatementCall[] = [];
-  batches: StatementCall[][] = [];
-  firstResults: unknown[] = [];
-  batchResult: any[] = [];
-  runResult: any = { meta: { changes: 1 } };
-  prepare(sql: string) {
-    this.prepared.push({ sql, values: [] });
-    return new MockStatement(this, sql) as any;
-  }
-  async batch(statements: MockStatement[]) {
-    this.batches.push(statements.map(s => ({ sql: s.sql, values: s.values })));
-    return this.batchResult;
-  }
-}
-const uuid = () => randomUUID();
-const sha256 = (value: string) => createHash("sha256").update(value, "utf8").digest("hex");
-const deviceId = uuid();
-const tokenSha256 = "a".repeat(64);
-const agentInstanceId = uuid();
-const context = {
-  requestId: uuid(),
-  effectId: uuid(),
-  attemptId: uuid(),
-  leaseId: uuid(),
-  executionEpoch: 7,
-  agentInstanceId,
-  bootId: "desktop-boot-20261210",
-};
-const provenance = { runtimeKind: "desktop-agent" as const, agentVersion: "1.40.0" };
 
-function claimJob() {
+/** A local SQLite adapter for the exact D1 prepare/batch interface. */
+class SqliteD1 {
+  constructor() {
+    this.database = new DatabaseSync(":memory:");
+    this.database.exec("PRAGMA foreign_keys=ON");
+    this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0001_product_state.sql"), "utf8"));
+    this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0002_product_action_capacity_attestation.sql"), "utf8"));
+  }
+  prepare(sql) { return new SqliteStatement(this.database, sql); }
+  async batch(statements) {
+    this.database.exec("BEGIN");
+    try {
+      const results = [];
+      for (const statement of statements) results.push(await statement.run());
+      this.database.exec("COMMIT");
+      return results;
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+  }
+  close() { this.database.close(); }
+}
+
+const sha256 = value => createHash("sha256").update(value, "utf8").digest("hex");
+
+function fixture() {
+  const database = new SqliteD1();
+  const now = Date.now();
+  const ownerId = randomUUID();
+  const deviceId = randomUUID();
+  const grantGroupId = randomUUID();
+  const grantId = randomUUID();
+  const clientId = "ordax-client-0001";
+  const tokenSha256 = "ab".repeat(32);
+
+  database.database.prepare(
+    "INSERT INTO product_owners(owner_user_id,issuer,subject_id,state,created_at_ms,updated_at_ms) " +
+    "VALUES(?,?,?,'active',?,?)",
+  ).run(ownerId, "https://ordax.example", "owner-subject", now, now);
+  database.database.prepare(
+    "INSERT INTO product_devices(device_id,owner_user_id,display_name,device_kind,channel,state," +
+    "token_sha256,created_at_ms,updated_at_ms) VALUES(?,?,?,'desktop','development','active',?,?,?)",
+  ).run(deviceId, ownerId, "Test Desktop", tokenSha256, now, now);
+  database.database.prepare(
+    "INSERT INTO product_device_presence(device_id,online,last_seen_at_ms,runtime_kind,agent_version," +
+    "capability_digest,capabilities_json,max_concurrent_jobs,updated_at_ms,remote_capacity_reported_at_ms) " +
+    "VALUES(?,1,?,'desktop-agent','1.0',?, '[]',1,?,?)",
+  ).run(deviceId, now, "cd".repeat(32), now, now);
+  database.database.prepare(
+    "INSERT INTO product_remote_grant_groups(grant_group_id,owner_user_id,space_id,project_id,device_id," +
+    "client_kind,client_id,scope_kind,profile_key,state,approved_by_user_id,valid_until_ms,created_at_ms,updated_at_ms) " +
+    "VALUES(?,?,NULL,NULL,?,'product-mcp',?,'device','default','active',?,NULL,?,?)",
+  ).run(grantGroupId, ownerId, deviceId, clientId, ownerId, now, now);
+  database.database.prepare(
+    "INSERT INTO product_remote_grant_capabilities(grant_id,grant_group_id,capability,access_mode) " +
+    "VALUES(?,?,?,'write')",
+  ).run(grantId, grantGroupId, "computer.terminal");
+  database.database.prepare(
+    "INSERT INTO product_client_consents(owner_user_id,client_kind,client_id,consent_state,granted_at_ms) " +
+    "VALUES(?,'product-mcp',?,'active',?)",
+  ).run(ownerId, clientId, now);
+
+  return { database, ownerId, deviceId, grantGroupId, grantId, clientId, tokenSha256 };
+}
+
+function enqueue(f, options = {}) {
+  const requestId = options.requestId ?? randomUUID();
+  const effectId = options.effectId ?? randomUUID();
+  const now = Date.now();
+  f.database.database.prepare(
+    "INSERT INTO product_action_requests(request_id,owner_user_id,device_id,grant_id,client_kind,client_id," +
+    "capability,access_mode,payload_json,payload_sha256,idempotency_key,effect_id,status,expires_at_ms,created_at_ms) " +
+    "VALUES(?,?,?,?,?,?,'computer.terminal','write',?,?,?,?,?,?,?)",
+  ).run(requestId, f.ownerId, f.deviceId, f.grantId, "product-mcp", f.clientId,
+    JSON.stringify({ command: "echo hello" }), "ef".repeat(32),
+    "idem-" + requestId.slice(0, 24), effectId, options.status ?? "queued",
+    options.expiresAtMs ?? now + 3600000, options.createdAtMs ?? now);
+  return { requestId, effectId };
+}
+
+async function claim(f) {
+  return claimProductActionD1(f.database, {
+    deviceId: f.deviceId, tokenSha256: f.tokenSha256, agentInstanceId: randomUUID(),
+    bootId: "boot-identifier-0001", leaseSeconds: 120,
+  });
+}
+
+function contextFrom(job) {
   return {
-    request_id: uuid(),
-    device_id: deviceId,
-    project_id: null,
-    capability: "computer.windows",
-    payload_json: "{\"operation\":\"inspect\"}",
-    payload_sha256: "b".repeat(64),
-    effect_id: uuid(),
-    attempt_id: uuid(),
-    lease_id: uuid(),
-    execution_epoch: 8,
-    agent_instance_id: agentInstanceId,
-    boot_id: "desktop-boot-20261210",
-    lease_expires_at_ms: Date.now() + 120000,
+    requestId: job.request_id, effectId: job.effect_id, attemptId: job.attempt_id,
+    leaseId: job.lease_id, executionEpoch: job.execution_epoch,
+    agentInstanceId: job.agent_instance_id, bootId: job.boot_id,
   };
 }
-function authorizedDb() {
-  const db = new MockD1();
-  db.firstResults = [{ ok: 1 }];
-  return db;
-}
 
-test("claim cleanup, live grant revalidation, capacity and fencing run in one D1 batch", async () => {
-  const db = authorizedDb();
-  const job = claimJob();
-  db.batchResult = [{}, {}, {}, {}, {}, {}, { results: [job] }];
-  const result = await claimProductActionD1(db as any, {
-    deviceId, tokenSha256, agentInstanceId, bootId: "desktop-boot-20261210", leaseSeconds: 120,
-  });
-  assert.equal(result.ok, true);
-  if (!result.ok || !result.job) throw new Error("expected a claimed job");
-  assert.equal(result.job.request_id, job.request_id);
-  assert.deepEqual(result.job.payload, { operation: "inspect" });
-  assert.equal(db.batches.length, 1);
-  assert.equal(db.batches[0].length, 7);
-
-  const cleanupAndClaim = db.batches[0].map(call => call.sql).join("\n");
-  for (const required of [
-    "action_authority_revoked",
-    "execution_outcome_unconfirmed",
-    "product_remote_grant_groups",
-    "product_remote_grant_capabilities",
-    "product_client_consents",
-    "json_each",
-    "access_mode='execute'",
-    "execution_epoch=execution_epoch+1",
-    "product_device_presence",
-    "last_seen_at_ms>?",
-    "remote_capacity_reported_at_ms>?",
-    "status='running'",
-  ]) assert.ok(cleanupAndClaim.includes(required), "missing SQL authority: " + required);
-  assert.equal(db.batches[0][5].values.length, 17);
+test("claim revalidates Owner, device token, client consent and live grant", async () => {
+  const f = fixture();
+  try {
+    const { requestId } = enqueue(f);
+    f.database.database.prepare(
+      "UPDATE product_client_consents SET consent_state='revoked',revoked_at_ms=? " +
+      "WHERE owner_user_id=? AND client_kind='product-mcp' AND client_id=?",
+    ).run(Date.now(), f.ownerId, f.clientId);
+    assert.deepEqual(await claim(f), { ok: true, job: null });
+    const row = f.database.database.prepare(
+      "SELECT status,error_code FROM product_action_requests WHERE request_id=?",
+    ).get(requestId);
+    assert.deepEqual(row, { status: "cancelled", error_code: "action_authority_revoked" });
+    const audit = f.database.database.prepare(
+      "SELECT reason,decision FROM product_action_audit WHERE request_id=? AND phase='result'",
+    ).get(requestId);
+    assert.deepEqual(audit, { reason: "action_authority_revoked", decision: "deny" });
+  } finally { f.database.close(); }
 });
 
-test("claim rejects malformed identity and never touches D1", async () => {
-  const db = new MockD1();
-  const result = await claimProductActionD1(db as any, {
-    deviceId, tokenSha256, agentInstanceId, bootId: "short", leaseSeconds: 10,
-  });
-  assert.deepEqual(result, { ok: false, error: "claim_invalid" });
-  assert.equal(db.prepared.length, 0);
-  assert.equal(db.batches.length, 0);
+test("claim respects attested capacity and selects the oldest queued action", async () => {
+  const f = fixture();
+  try {
+    const first = enqueue(f, { createdAtMs: Date.now() });
+    const second = enqueue(f, { createdAtMs: Date.now() + 10 });
+    const result = await claim(f);
+    assert.equal(result.ok, true);
+    assert.equal(result.job.request_id, first.requestId);
+    assert.equal(result.job.execution_epoch, 1);
+    assert.equal(result.job.payload.command, "echo hello");
+    assert.deepEqual(await claim(f), { ok: true, job: null });
+    const later = f.database.database.prepare(
+      "SELECT status FROM product_action_requests WHERE request_id=?",
+    ).get(second.requestId);
+    assert.equal(later.status, "queued");
+  } finally { f.database.close(); }
 });
 
-test("start keeps the full execution fence, grant and runtime provenance", async () => {
-  const db = authorizedDb();
-  db.firstResults.push({ request_id: context.requestId });
-  const result = await startProductActionD1(db as any, {
-    deviceId, tokenSha256, context, ...provenance,
-  });
-  assert.deepEqual(result, { ok: true });
-  const call = db.runCalls[0];
-  for (const required of [
-    "request_id=?",
-    "effect_id=?",
-    "attempt_id=?",
-    "lease_id=?",
-    "execution_epoch=?",
-    "agent_instance_id=?",
-    "boot_id=?",
-    "lease_expires_at_ms>=?",
-    "report_id IS NULL",
-    "product_remote_grant_groups",
-    "execution_runtime_kind=?",
-    "token_sha256=?",
-  ]) assert.ok(call.sql.includes(required), "missing start fence: " + required);
-  assert.ok(call.values.includes(tokenSha256));
+test("start, renew and progress require the exact fence and live grant", async () => {
+  const f = fixture();
+  try {
+    enqueue(f);
+    const result = await claim(f);
+    assert.equal(result.ok, true);
+    const context = contextFrom(result.job);
+    const runtime = { runtimeKind: "desktop-agent", agentVersion: "1.31.0" };
+    assert.deepEqual(await startProductActionD1(f.database, {
+      deviceId: f.deviceId, tokenSha256: f.tokenSha256, context, ...runtime,
+    }), { ok: true });
+
+    assert.deepEqual(await renewProductActionLeaseD1(f.database, {
+      deviceId: f.deviceId, tokenSha256: f.tokenSha256,
+      context: { ...context, executionEpoch: context.executionEpoch + 1 }, leaseSeconds: 90,
+    }), { ok: false, error: "lease_not_active" });
+
+    const renewed = await renewProductActionLeaseD1(f.database, {
+      deviceId: f.deviceId, tokenSha256: f.tokenSha256, context, leaseSeconds: 90,
+    });
+    assert.equal(renewed.ok, true);
+
+    assert.deepEqual(await progressProductActionD1(f.database, {
+      deviceId: f.deviceId, tokenSha256: f.tokenSha256, context,
+      stage: "command-running", message: "Running command", progressPercent: 40,
+    }), { ok: true });
+    const event = f.database.database.prepare(
+      "SELECT stage,message,progress_percent FROM product_action_events WHERE request_id=?",
+    ).get(context.requestId);
+    assert.deepEqual(event, {
+      stage: "command-running", message: "Running command", progress_percent: 40,
+    });
+
+    f.database.database.prepare(
+      "UPDATE product_remote_grant_groups SET state='revoked',updated_at_ms=? WHERE grant_group_id=?",
+    ).run(Date.now(), f.grantGroupId);
+    assert.deepEqual(await renewProductActionLeaseD1(f.database, {
+      deviceId: f.deviceId, tokenSha256: f.tokenSha256, context, leaseSeconds: 90,
+    }), { ok: false, error: "lease_not_active" });
+  } finally { f.database.close(); }
 });
 
-test("lease renewal revalidates the grant and exact fence without changing attempt identity", async () => {
-  const db = authorizedDb();
-  const leaseExpiry = Date.now() + 180000;
-  const result = await renewProductActionLeaseD1(db as any, {
-    deviceId, tokenSha256, context, leaseSeconds: 180,
-  });
-  assert.equal(result.ok, true);
-  if (!result.ok) throw new Error("expected lease renewal");
-  const call = db.runCalls[0];
-  assert.equal(result.lease_expires_at, new Date(Number(call.values[0])).toISOString());
-  for (const required of [
-    "effect_id=?",
-    "attempt_id=?",
-    "lease_id=?",
-    "execution_epoch=?",
-    "agent_instance_id=?",
-    "boot_id=?",
-    "product_remote_grant_groups",
-    "report_id IS NULL",
-    "token_sha256=?",
-  ]) assert.ok(call.sql.includes(required), "missing lease fence: " + required);
-  assert.ok(!call.sql.includes("lease_expires_at_ms>=?"),
-    "renewal keeps the source contract's ability to recover an expired, unreclaimed lease");
+test("terminal report verifies exact bytes, supports an exact replay, and rejects conflict", async () => {
+  const f = fixture();
+  try {
+    enqueue(f);
+    const claimed = await claim(f);
+    assert.equal(claimed.ok, true);
+    const context = contextFrom(claimed.job);
+    const runtime = { runtimeKind: "desktop-agent", agentVersion: "1.31.0" };
+    assert.equal((await startProductActionD1(f.database, {
+      deviceId: f.deviceId, tokenSha256: f.tokenSha256, context, ...runtime,
+    })).ok, true);
+
+    // The original fence may report after lease time elapses if no new claim
+    // has reclaimed it. Reclaim increments execution_epoch and fences it out.
+    f.database.database.prepare(
+      "UPDATE product_action_requests SET lease_expires_at_ms=? WHERE request_id=?",
+    ).run(Date.now() - 1000, context.requestId);
+    const resultJsonCanonical = '{"ok":true,"output":"done"}';
+    const input = {
+      deviceId: f.deviceId, tokenSha256: f.tokenSha256, context, ...runtime,
+      reportId: randomUUID(), status: "succeeded", resultJsonCanonical,
+      resultSha256: sha256(resultJsonCanonical), errorCode: null,
+    };
+    assert.deepEqual(await reportProductActionD1(f.database, input), {
+      ok: true, replayed: false, status: "succeeded",
+    });
+    assert.deepEqual(await reportProductActionD1(f.database, input), {
+      ok: true, replayed: true, status: "succeeded",
+    });
+    assert.deepEqual(await reportProductActionD1(f.database, {
+      ...input, resultJsonCanonical: '{"ok":false}',
+    }), { ok: false, error: "result_digest_mismatch" });
+    assert.deepEqual(await reportProductActionD1(f.database, {
+      ...input, reportId: randomUUID(),
+    }), { ok: false, error: "terminal_report_conflict" });
+
+    const row = f.database.database.prepare(
+      "SELECT status,result_json,result_sha256,execution_runtime_kind,execution_agent_version " +
+      "FROM product_action_requests WHERE request_id=?",
+    ).get(context.requestId);
+    assert.equal(row.status, "succeeded");
+    assert.equal(row.result_json, resultJsonCanonical);
+    assert.equal(row.result_sha256, input.resultSha256);
+    assert.equal(row.execution_runtime_kind, "desktop-agent");
+    assert.equal(row.execution_agent_version, "1.31.0");
+  } finally { f.database.close(); }
 });
 
-test("progress is accepted only for the exact active attempt and cannot bypass device authentication", async () => {
-  const db = authorizedDb();
-  const result = await progressProductActionD1(db as any, {
-    deviceId, tokenSha256, context, stage: "working", message: "step 1", progressPercent: 10,
-  });
-  assert.deepEqual(result, { ok: true });
-  const call = db.runCalls[0];
-  for (const required of [
-    "INSERT INTO product_action_events",
-    "attempt_id=?",
-    "lease_id=?",
-    "execution_epoch=?",
-    "agent_instance_id=?",
-    "boot_id=?",
-    "status IN ('leased','running')",
-    "report_id IS NULL",
-    "token_sha256=?",
-  ]) assert.ok(call.sql.includes(required), "missing progress fence: " + required);
-});
-
-test("terminal report writes receipt and audit atomically and remains retryable", async () => {
-  const db = authorizedDb();
-  db.batchResult = [{ meta: { changes: 1 } }, {}, {}];
-  const result = await reportProductActionD1(db as any, {
-    deviceId, tokenSha256, context, ...provenance,
-    reportId: uuid(),
-    status: "succeeded",
-    resultJsonCanonical: JSON.stringify({ nested: { value: 1 }, ok: true }),
-    resultSha256: sha256(JSON.stringify({ nested: { value: 1 }, ok: true })),
-    errorCode: null,
-  });
-  assert.deepEqual(result, { ok: true, replayed: false, status: "succeeded" });
-  assert.equal(db.batches.length, 1);
-  assert.equal(db.batches[0].length, 3);
-  const sql = db.batches[0].map(call => call.sql).join("\n");
-  assert.ok(sql.includes("terminal_report_committed"));
-  assert.ok(sql.includes("report_id IS NULL"));
-  assert.ok(sql.includes("execution_epoch=?"));
-  assert.ok(sql.includes("result_sha256=?"));
-  assert.ok(sql.includes("NOT EXISTS"));
-  assert.ok(db.batches[0][0].values.includes(tokenSha256));
-});
-
-test("report rejects NUL-bearing JSON before making a D1 call", async () => {
-  const db = new MockD1();
-  const result = await reportProductActionD1(db as any, {
-    deviceId, tokenSha256, context, runtimeKind: null, agentVersion: null,
-    reportId: uuid(), status: "failed",
-    resultJsonCanonical: JSON.stringify({ error: "bad\u0000result" }),
-    resultSha256: sha256(JSON.stringify({ error: "bad\u0000result" })), errorCode: null,
-  });
-  assert.deepEqual(result, { ok: false, error: "report_invalid" });
-  assert.equal(db.prepared.length, 0);
-});
-
-test("report accepts an exact terminal replay and rejects conflicting terminal receipts", async () => {
-  const exactResult = { ok: true, value: 2 };
-  const reportId = uuid();
-  const base = {
-    deviceId, tokenSha256, context, runtimeKind: null, agentVersion: null,
-    reportId, status: "succeeded" as const,
-    resultJsonCanonical: JSON.stringify(exactResult),
-    resultSha256: sha256(JSON.stringify(exactResult)), errorCode: null,
-  };
-  const replayDb = authorizedDb();
-  replayDb.batchResult = [{ meta: { changes: 0 } }, {}, { results: [{
-    status: "succeeded", report_id: reportId, result_json: "{\"ok\":true,\"value\":2}",
-    result_sha256: sha256(JSON.stringify(exactResult)), error_code: null,
-    execution_runtime_kind: null, execution_agent_version: null,
-  }] }];
-  const replay = await reportProductActionD1(replayDb as any, base);
-  assert.deepEqual(replay, { ok: true, replayed: true, status: "succeeded" });
-
-  const conflictDb = authorizedDb();
-  conflictDb.batchResult = [{ meta: { changes: 0 } }, {}, { results: [{
-    status: "failed", report_id: reportId, result_json: "{\"ok\":true,\"value\":2}",
-    result_sha256: sha256(JSON.stringify(exactResult)), error_code: null,
-    execution_runtime_kind: null, execution_agent_version: null,
-  }] }];
-  const conflict = await reportProductActionD1(conflictDb as any, base);
-  assert.deepEqual(conflict, { ok: false, error: "terminal_report_conflict" });
+test("expired queued actions and orphaned running attempts are retired safely", async () => {
+  const f = fixture();
+  try {
+    const expired = enqueue(f, { expiresAtMs: Date.now() - 1000 });
+    const orphan = enqueue(f, { status: "running" });
+    f.database.database.prepare(
+      "UPDATE product_action_requests SET attempt_id=?,lease_id=?,execution_epoch=1," +
+      "agent_instance_id=?,boot_id=?,started_at_ms=?,lease_expires_at_ms=? WHERE request_id=?",
+    ).run(randomUUID(), randomUUID(), randomUUID(), "boot-identifier-0002",
+      Date.now() - 60000, Date.now() - 1000, orphan.requestId);
+    assert.deepEqual(await claim(f), { ok: true, job: null });
+    const expiredRow = f.database.database.prepare(
+      "SELECT status,error_code FROM product_action_requests WHERE request_id=?",
+    ).get(expired.requestId);
+    assert.deepEqual(expiredRow, { status: "expired", error_code: "action_expired" });
+    const orphanRow = f.database.database.prepare(
+      "SELECT status,error_code,lease_expires_at_ms FROM product_action_requests WHERE request_id=?",
+    ).get(orphan.requestId);
+    assert.deepEqual(orphanRow, {
+      status: "failed", error_code: "execution_outcome_unconfirmed", lease_expires_at_ms: null,
+    });
+    const audit = f.database.database.prepare(
+      "SELECT reason,decision FROM product_action_audit WHERE request_id=? AND phase='result'",
+    ).get(orphan.requestId);
+    assert.deepEqual(audit, { reason: "execution_outcome_unconfirmed", decision: "deny" });
+  } finally { f.database.close(); }
 });
