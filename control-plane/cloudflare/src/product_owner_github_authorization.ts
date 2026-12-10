@@ -1,20 +1,12 @@
 import { readBoundedJsonObject } from "./request_json.ts";
-import { canonicalGithubRepositoryFullName } from "./product_owner_project_scope.ts";
+import { canonicalGithubRepositoryFullName } from "./product_github_contract.ts";
 import {
   authenticateProductRequest,
   authorizeProductOwnerIdentity,
   type ProductAuthEnv,
   type ProductIdentity,
 } from "./product_auth.ts";
-import {
-  beginOwnerGithubAuthorizationCompletion,
-  completeOwnerGithubAuthorization,
-  createOwnerGithubAuthorizationChallenge,
-  ProductPostgresError,
-  readOwnerGithubRepositoryCandidates,
-  selectOwnerGithubRepository,
-  type ProductPostgresEnv,
-} from "./product_postgres_store.ts";
+import type { ProductPostgresEnv } from "./product_postgres_store.ts";
 import { isCanonicalUuid } from "./product_remote_grant_contract.ts";
 import { hasExactQueryParameters } from "./request_query.ts";
 
@@ -30,13 +22,18 @@ export interface ProductGithubAppEnv {
 
 type Env = ProductAuthEnv & ProductPostgresEnv & ProductGithubAppEnv;
 
-type Dependencies = Readonly<{
+type ChallengeInput = {ownerUserId:string;projectId:string;challengeId:string;stateSha256:string;expiresAt:string};
+type BeginInput = {ownerUserId:string;challengeId:string;stateSha256:string};
+type CompleteInput = {ownerUserId:string;challengeId:string;githubUserId:string;githubUserLogin:string;candidates:readonly Record<string,unknown>[]};
+type ReadCandidatesInput = {ownerUserId:string;challengeId:string};
+type SelectRepositoryInput = {ownerUserId:string;challengeId:string;repositoryId:string};
+export type ProductGithubAuthorizationDependencies = Readonly<{
   authenticate?: (request: Request, env: ProductAuthEnv) => Promise<ProductIdentity>;
-  createChallenge?: typeof createOwnerGithubAuthorizationChallenge;
-  beginCompletion?: typeof beginOwnerGithubAuthorizationCompletion;
-  completeAuthorization?: typeof completeOwnerGithubAuthorization;
-  readCandidates?: typeof readOwnerGithubRepositoryCandidates;
-  selectRepository?: typeof selectOwnerGithubRepository;
+  createChallenge?: (env:ProductPostgresEnv,input:ChallengeInput)=>Promise<Json>;
+  beginCompletion?: (env:ProductPostgresEnv,input:BeginInput)=>Promise<Json>;
+  completeAuthorization?: (env:ProductPostgresEnv,input:CompleteInput)=>Promise<Json>;
+  readCandidates?: (env:ProductPostgresEnv,input:ReadCandidatesInput)=>Promise<Json>;
+  selectRepository?: (env:ProductPostgresEnv,input:SelectRepositoryInput)=>Promise<Json>;
   fetcher?: GithubFetch;
   now?: () => number;
   randomUuid?: () => string;
@@ -413,8 +410,10 @@ async function buildAuthorizationChallenge(
 }
 
 function postgresError(error: unknown): Response {
-  if (error instanceof ProductPostgresError) {
-    return json({ ok: false, error: error.code }, error.status);
+  if (error instanceof Error && typeof (error as Error & {code?:unknown}).code === "string"
+      && Number.isInteger((error as Error & {status?:unknown}).status)) {
+    const typed=error as Error & {code:string;status:number};
+    return json({ ok: false, error: typed.code }, typed.status);
   }
   return json({ ok: false, error: "product_postgres_unavailable" }, 503);
 }
@@ -587,13 +586,14 @@ function selectionResponse(
   };
 }
 
-export function createOwnerGithubAuthorizationHandler(env: Env, deps: Dependencies = {}) {
+export function createOwnerGithubAuthorizationHandler(env: Env, deps: ProductGithubAuthorizationDependencies = {}) {
   const authenticate = deps.authenticate ?? authenticateProductRequest;
-  const createChallenge = deps.createChallenge ?? createOwnerGithubAuthorizationChallenge;
-  const beginCompletion = deps.beginCompletion ?? beginOwnerGithubAuthorizationCompletion;
-  const completeAuthorization = deps.completeAuthorization ?? completeOwnerGithubAuthorization;
-  const readCandidates = deps.readCandidates ?? readOwnerGithubRepositoryCandidates;
-  const selectRepository = deps.selectRepository ?? selectOwnerGithubRepository;
+  const unavailable = async (): Promise<Json> => { throw new Error("product_postgres_unavailable"); };
+  const createChallenge = deps.createChallenge ?? unavailable;
+  const beginCompletion = deps.beginCompletion ?? unavailable;
+  const completeAuthorization = deps.completeAuthorization ?? unavailable;
+  const readCandidates = deps.readCandidates ?? unavailable;
+  const selectRepository = deps.selectRepository ?? unavailable;
   const fetcher = deps.fetcher ?? fetch;
   const now = deps.now ?? Date.now;
   const randomUuid = deps.randomUuid ?? (() => crypto.randomUUID());
@@ -713,7 +713,7 @@ export function createOwnerGithubAuthorizationHandler(env: Env, deps: Dependenci
         );
         return json(result, result.ok === true ? 200 : statusForError(result.error));
       } catch (error) {
-        if (error instanceof ProductPostgresError) return postgresError(error);
+        if (error instanceof Error && typeof (error as Error & {code?:unknown}).code === "string") return postgresError(error);
         if (error instanceof Error && error.message === "product_postgres_invalid_response") {
           return json({ ok: false, error: "product_postgres_invalid_response" }, 503);
         }
@@ -779,6 +779,7 @@ export function createOwnerGithubAuthorizationHandler(env: Env, deps: Dependenci
 export function handleProductOwnerGithubAuthorization(
   request: Request,
   env: Env,
+  deps: ProductGithubAuthorizationDependencies,
 ): Promise<Response> {
-  return createOwnerGithubAuthorizationHandler(env)(request);
+  return createOwnerGithubAuthorizationHandler(env, deps)(request);
 }
