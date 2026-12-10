@@ -20,6 +20,8 @@ import {
   revokeOwnerProductDeviceD1,
   getProductActionD1,
   listRecentProductMcpActionsD1,
+  ensureProductMcpTargetDiscoveryD1,
+  listCanonicalProductTargetsD1,
 } from "../cloudflare/dev/product_d1_action_store.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -466,6 +468,115 @@ test("Owner grant writes fail closed without verified Owner eligibility or live 
     });
     assert.deepEqual(deniedClient, { ok: false, error: "product_mcp_oauth_consent_required" });
   } finally { client.database.close(); }
+});
+
+test("target discovery creates one public-client read grant and does not churn it", async () => {
+  const f = fixture();
+  try {
+    const first = await ensureProductMcpTargetDiscoveryD1(f.database,f.ownerId,f.clientId);
+    assert.equal(first.ok,true);
+    assert.equal(first.devices_granted,1);
+    assert.equal(first.grants_created,1);
+
+    const before = f.database.database.prepare(
+      "SELECT gg.grant_group_id,gg.updated_at_ms,gc.capability,gc.access_mode " +
+      "FROM product_remote_grant_groups gg JOIN product_remote_grant_capabilities gc " +
+      "ON gc.grant_group_id=gg.grant_group_id WHERE gg.owner_user_id=? AND gg.device_id=? " +
+      "AND gg.client_id=? AND gg.profile_key='mcp-discovery' AND gg.state='active'",
+    ).get(f.ownerId,f.deviceId,f.clientId);
+    assert.equal(before.capability,"product.target.read");
+    assert.equal(before.access_mode,"read");
+
+    const second = await ensureProductMcpTargetDiscoveryD1(f.database,f.ownerId,f.clientId);
+    assert.equal(second.ok,true);
+    assert.equal(second.grants_created,0);
+    const after = f.database.database.prepare(
+      "SELECT gg.grant_group_id,gg.updated_at_ms FROM product_remote_grant_groups gg " +
+      "WHERE gg.owner_user_id=? AND gg.device_id=? AND gg.client_id=? " +
+      "AND gg.profile_key='mcp-discovery' AND gg.state='active'",
+    ).get(f.ownerId,f.deviceId,f.clientId);
+    assert.equal(after.grant_group_id,before.grant_group_id);
+    assert.equal(after.updated_at_ms,before.updated_at_ms);
+  } finally { f.database.close(); }
+});
+
+test("target projection includes only fresh, digest-matched Runtime capabilities and Desktop metadata", async () => {
+  const f = fixture();
+  try {
+    await ensureProductMcpTargetDiscoveryD1(f.database,f.ownerId,f.clientId);
+    const capabilities = ["computer.files.read","computer.terminal"];
+    const digest = sha256(JSON.stringify(capabilities));
+    const instanceId = randomUUID();
+    const catalogDigest = "ef".repeat(32);
+    const attestedAt = new Date().toISOString();
+    const session = {
+      accountAuthenticated: true,
+      pinUnlocked: true,
+      subjectFingerprint: null,
+      attestedAt,
+    };
+    f.database.database.prepare(
+      "UPDATE product_device_presence SET capabilities_json=?,capability_digest=?," +
+      "capability_manifest_digest=?,instance_id=?,catalog_digest=?,desktop_session_json=?,online=1," +
+      "last_seen_at_ms=?,remote_capacity_reported_at_ms=? WHERE device_id=?",
+    ).run(JSON.stringify(capabilities),digest,digest,instanceId,catalogDigest,JSON.stringify(session),
+      Date.now(),Date.now(),f.deviceId);
+
+    const result = await listCanonicalProductTargetsD1(f.database,{
+      ownerUserId:f.ownerId,clientKind:"product-mcp",clientId:f.clientId,
+    });
+    assert.equal(result.ok,true);
+    assert.equal(result.targets.length,1);
+    const target = result.targets[0];
+    assert.equal(target.online,true);
+    assert.deepEqual(target.runtime_capabilities,capabilities);
+    assert.equal(target.instance_id,instanceId);
+    assert.equal(target.catalog_digest,catalogDigest);
+    assert.deepEqual(target.desktop_session,{
+      account_authenticated:true,
+      pin_unlocked:true,
+      subject_fingerprint:null,
+      attested_at:new Date(attestedAt).toISOString(),
+    });
+    assert.equal(target.client_connected,true);
+    assert.equal(target.grant_groups.some(group=>group.profile_key==="mcp-discovery"),true);
+
+    f.database.database.prepare(
+      "UPDATE product_device_presence SET capability_digest=? WHERE device_id=?",
+    ).run("aa".repeat(32),f.deviceId);
+    const stale = await listCanonicalProductTargetsD1(f.database,{
+      ownerUserId:f.ownerId,clientKind:"product-mcp",clientId:f.clientId,
+    });
+    assert.equal(stale.targets[0].runtime_capabilities,null);
+  } finally { f.database.close(); }
+});
+
+test("target discovery fails closed for non-public clients and hides manually disconnected devices", async () => {
+  const f = fixture();
+  try {
+    f.database.database.prepare(
+      "UPDATE product_oauth_clients SET client_type='confidential' WHERE client_id=?",
+    ).run(f.clientId);
+    assert.deepEqual(
+      await ensureProductMcpTargetDiscoveryD1(f.database,f.ownerId,f.clientId),
+      {ok:false,error:"product_mcp_oauth_consent_required"},
+    );
+
+    const visibleByExplicitGrant = await listCanonicalProductTargetsD1(f.database,{
+      ownerUserId:f.ownerId,clientKind:"product-mcp",clientId:f.clientId,
+    });
+    assert.equal(visibleByExplicitGrant.targets.length,1);
+    assert.equal(visibleByExplicitGrant.targets[0].client_connected,false);
+
+    f.database.database.prepare(
+      "UPDATE product_remote_grant_groups SET state='revoked' WHERE owner_user_id=? " +
+      "AND device_id=? AND client_id=? AND scope_kind='device'",
+    ).run(f.ownerId,f.deviceId,f.clientId);
+    const disconnected = await listCanonicalProductTargetsD1(f.database,{
+      ownerUserId:f.ownerId,clientKind:"product-mcp",clientId:f.clientId,
+    });
+    assert.deepEqual(disconnected,{ok:true,targets:[]});
+  } finally { f.database.close(); }
 });
 
 test("action receipt is exact Owner/client scoped and closes queued work after grant revocation", async () => {
