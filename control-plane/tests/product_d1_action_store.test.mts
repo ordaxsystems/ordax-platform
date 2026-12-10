@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   claimProductActionD1,
   startProductActionD1,
@@ -41,6 +41,7 @@ class MockD1 {
   }
 }
 const uuid = () => randomUUID();
+const sha256 = (value: string) => createHash("sha256").update(value, "utf8").digest("hex");
 const deviceId = uuid();
 const tokenSha256 = "a".repeat(64);
 const agentInstanceId = uuid();
@@ -197,8 +198,8 @@ test("terminal report writes receipt and audit atomically and remains retryable"
     deviceId, tokenSha256, context, ...provenance,
     reportId: uuid(),
     status: "succeeded",
-    result: { ok: true, nested: { value: 1 } },
-    resultSha256: "c".repeat(64),
+    resultJsonCanonical: JSON.stringify({ nested: { value: 1 }, ok: true }),
+    resultSha256: sha256(JSON.stringify({ nested: { value: 1 }, ok: true })),
     errorCode: null,
   });
   assert.deepEqual(result, { ok: true, replayed: false, status: "succeeded" });
@@ -218,7 +219,8 @@ test("report rejects NUL-bearing JSON before making a D1 call", async () => {
   const result = await reportProductActionD1(db as any, {
     deviceId, tokenSha256, context, runtimeKind: null, agentVersion: null,
     reportId: uuid(), status: "failed",
-    result: { error: "bad\u0000result" }, resultSha256: "d".repeat(64), errorCode: null,
+    resultJsonCanonical: JSON.stringify({ error: "bad\u0000result" }),
+    resultSha256: sha256(JSON.stringify({ error: "bad\u0000result" })), errorCode: null,
   });
   assert.deepEqual(result, { ok: false, error: "report_invalid" });
   assert.equal(db.prepared.length, 0);
@@ -229,13 +231,14 @@ test("report accepts an exact terminal replay and rejects conflicting terminal r
   const reportId = uuid();
   const base = {
     deviceId, tokenSha256, context, runtimeKind: null, agentVersion: null,
-    reportId, status: "succeeded" as const, result: exactResult,
-    resultSha256: "e".repeat(64), errorCode: null,
+    reportId, status: "succeeded" as const,
+    resultJsonCanonical: JSON.stringify(exactResult),
+    resultSha256: sha256(JSON.stringify(exactResult)), errorCode: null,
   };
   const replayDb = authorizedDb();
   replayDb.batchResult = [{ meta: { changes: 0 } }, {}, { results: [{
     status: "succeeded", report_id: reportId, result_json: "{\"ok\":true,\"value\":2}",
-    result_sha256: "e".repeat(64), error_code: null,
+    result_sha256: sha256(JSON.stringify(exactResult)), error_code: null,
     execution_runtime_kind: null, execution_agent_version: null,
   }] }];
   const replay = await reportProductActionD1(replayDb as any, base);
@@ -244,7 +247,7 @@ test("report accepts an exact terminal replay and rejects conflicting terminal r
   const conflictDb = authorizedDb();
   conflictDb.batchResult = [{ meta: { changes: 0 } }, {}, { results: [{
     status: "failed", report_id: reportId, result_json: "{\"ok\":true,\"value\":2}",
-    result_sha256: "e".repeat(64), error_code: null,
+    result_sha256: sha256(JSON.stringify(exactResult)), error_code: null,
     execution_runtime_kind: null, execution_agent_version: null,
   }] }];
   const conflict = await reportProductActionD1(conflictDb as any, base);
