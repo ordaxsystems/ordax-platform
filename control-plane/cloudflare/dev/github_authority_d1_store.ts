@@ -151,17 +151,38 @@ export async function selectOwnerGithubRepositoryD1(env:GithubD1Env,input:{
   const existing=await env.DB.prepare("SELECT connection_id,state FROM product_project_connections WHERE project_id=? AND provider='github' AND repository_id=? ORDER BY created_at_ms DESC LIMIT 1")
     .bind(challenge.project_id,candidate.repository_id).first<{connection_id:string;state:string}>();
   const connectionId=existing?.connection_id??crypto.randomUUID(),metadata=JSON.stringify({authority:"github_app_user_authorization_v1",verified_at:new Date(challenge.verified_at_ms).toISOString(),verified_github_user_id:String(challenge.github_user_id)});
+  const finalAuthority=
+    "EXISTS(SELECT 1 FROM product_owner_github_authorization_challenges c " +
+    "JOIN product_projects p ON p.project_id=c.project_id AND p.space_id=c.space_id " +
+    "JOIN product_spaces s ON s.space_id=c.space_id " +
+    "WHERE c.challenge_id=? AND c.owner_user_id=? AND c.status='verified' AND c.expires_at_ms>? " +
+    "AND c.verified_at_ms=? AND c.github_user_id=? AND p.project_id=? AND p.space_id=? " +
+    "AND p.state='active' AND s.state='active' AND "+adminSql+") " +
+    "AND EXISTS(SELECT 1 FROM product_owner_auth_eligibility e WHERE e.owner_user_id=? " +
+    "AND e.deleted_at_ms IS NULL AND e.is_anonymous=0 AND e.confirmed_at_ms IS NOT NULL " +
+    "AND (e.banned_until_ms IS NULL OR e.banned_until_ms<=?) AND e.account_exists=1) " +
+    "AND NOT EXISTS(SELECT 1 FROM product_github_authority_revocations r WHERE r.revoked_at_ms>=? " +
+    "AND ((r.scope_kind='user' AND r.github_user_id=?) " +
+    "OR (r.scope_kind='installation' AND r.installation_id=?) " +
+    "OR (r.scope_kind='repository' AND r.installation_id=? AND r.repository_id=?))) " +
+    "AND EXISTS(SELECT 1 FROM product_owner_github_repository_candidates x WHERE x.challenge_id=? " +
+    "AND x.repository_id=? AND x.installation_id=? AND x.repository_full_name=? AND x.expires_at_ms>?)";
+  const authorityValues=[input.challengeId,input.ownerUserId,now,challenge.verified_at_ms,challenge.github_user_id,
+    challenge.project_id,challenge.space_id,input.ownerUserId,input.ownerUserId,input.ownerUserId,now,
+    challenge.verified_at_ms,challenge.github_user_id,candidate.installation_id,candidate.installation_id,
+    candidate.repository_id,input.challengeId,candidate.repository_id,candidate.installation_id,
+    candidate.repository_full_name,now];
   const connectionWrite=existing
-    ? env.DB.prepare("UPDATE product_project_connections SET space_id=?,owner_user_id=?,external_account_id=?,installation_id=?,repository_full_name=?,default_branch=?,access_mode='read',state='active',metadata_json=?,updated_at_ms=? WHERE connection_id=? AND state='revoked' AND NOT EXISTS(SELECT 1 FROM product_project_connections x WHERE x.project_id=? AND x.provider='github' AND x.state='active') AND EXISTS(SELECT 1 FROM product_owner_github_authorization_challenges c WHERE c.challenge_id=? AND c.owner_user_id=? AND c.status='verified' AND c.expires_at_ms>?)")
-      .bind(challenge.space_id,input.ownerUserId,String(candidate.installation_account_id),candidate.installation_id,candidate.repository_full_name,candidate.default_branch,metadata,now,connectionId,challenge.project_id,input.challengeId,input.ownerUserId,now)
-    : env.DB.prepare("INSERT INTO product_project_connections(connection_id,project_id,space_id,owner_user_id,provider,state,repository_id,repository_full_name,created_at_ms,external_account_id,installation_id,default_branch,access_mode,metadata_json,updated_at_ms) SELECT ?,?,?,?,?, 'active',?,?,?,?,?,?,'read',?,? WHERE NOT EXISTS(SELECT 1 FROM product_project_connections x WHERE x.project_id=? AND x.provider='github' AND x.state='active') AND EXISTS(SELECT 1 FROM product_owner_github_authorization_challenges c WHERE c.challenge_id=? AND c.owner_user_id=? AND c.status='verified' AND c.expires_at_ms>?)")
-      .bind(connectionId,challenge.project_id,challenge.space_id,input.ownerUserId,"github",candidate.repository_id,candidate.repository_full_name,now,String(candidate.installation_account_id),candidate.installation_id,candidate.default_branch,metadata,now,challenge.project_id,input.challengeId,input.ownerUserId,now);
+    ? env.DB.prepare("UPDATE product_project_connections SET space_id=?,owner_user_id=?,external_account_id=?,installation_id=?,repository_full_name=?,default_branch=?,access_mode='read',state='active',metadata_json=?,updated_at_ms=? WHERE connection_id=? AND state='revoked' AND NOT EXISTS(SELECT 1 FROM product_project_connections x WHERE x.project_id=? AND x.provider='github' AND x.state='active') AND "+finalAuthority)
+      .bind(challenge.space_id,input.ownerUserId,String(candidate.installation_account_id),candidate.installation_id,candidate.repository_full_name,candidate.default_branch,metadata,now,connectionId,challenge.project_id,...authorityValues)
+    : env.DB.prepare("INSERT INTO product_project_connections(connection_id,project_id,space_id,owner_user_id,provider,state,repository_id,repository_full_name,created_at_ms,external_account_id,installation_id,default_branch,access_mode,metadata_json,updated_at_ms) SELECT ?,?,?,?,?, 'active',?,?,?,?,?,?,'read',?,? WHERE NOT EXISTS(SELECT 1 FROM product_project_connections x WHERE x.project_id=? AND x.provider='github' AND x.state='active') AND "+finalAuthority)
+      .bind(connectionId,challenge.project_id,challenge.space_id,input.ownerUserId,"github",candidate.repository_id,candidate.repository_full_name,now,String(candidate.installation_account_id),candidate.installation_id,candidate.default_branch,metadata,now,challenge.project_id,...authorityValues);
   const results=await env.DB.batch([
     env.DB.prepare("UPDATE product_projects SET updated_at_ms=updated_at_ms WHERE project_id=? AND space_id=? AND state='active'").bind(challenge.project_id,challenge.space_id),
     connectionWrite,
-    env.DB.prepare("UPDATE product_owner_github_authorization_challenges SET status='selected',consumed_at_ms=?,updated_at_ms=? WHERE challenge_id=? AND owner_user_id=? AND status='verified' AND expires_at_ms>?")
-      .bind(now,now,input.challengeId,input.ownerUserId,now),
-    env.DB.prepare("DELETE FROM product_owner_github_repository_candidates WHERE challenge_id=?").bind(input.challengeId)
+    env.DB.prepare("UPDATE product_owner_github_authorization_challenges SET status='selected',consumed_at_ms=?,updated_at_ms=? WHERE challenge_id=? AND owner_user_id=? AND status='verified' AND expires_at_ms>? AND EXISTS(SELECT 1 FROM product_project_connections c WHERE c.connection_id=? AND c.project_id=? AND c.provider='github' AND c.state='active')")
+      .bind(now,now,input.challengeId,input.ownerUserId,now,connectionId,challenge.project_id),
+    env.DB.prepare("DELETE FROM product_owner_github_repository_candidates WHERE challenge_id=? AND EXISTS(SELECT 1 FROM product_owner_github_authorization_challenges c WHERE c.challenge_id=? AND c.status='selected' AND c.consumed_at_ms=?)").bind(input.challengeId,input.challengeId,now)
   ]);
   if(changed(results[0])!==1||changed(results[1])!==1||changed(results[2])!==1)return fail("github_repository_authority_revoked");
   return {ok:true,connection_id:connectionId,project_id:challenge.project_id,repository_id:String(candidate.repository_id),repository_full_name:candidate.repository_full_name,default_branch:candidate.default_branch,state:"active",next_state:"needs_device_binding"};
