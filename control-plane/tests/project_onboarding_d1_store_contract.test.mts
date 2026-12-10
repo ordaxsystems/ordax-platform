@@ -16,7 +16,11 @@ test("project onboarding D1 slice implements both source RPC contracts", () => {
 });
 
 test("project writes retain Owner eligibility and repeat Space admin authorization in the transaction", () => {
-  assert.ok(store.includes("product_owner_auth_eligibility"));\n  assert.ok(store.includes("trusted_actor_auth_ineligible"));\n  assert.ok(store.includes("space_not_found"));\n  assert.ok(store.includes("space_inactive"));\n  assert.ok(store.includes("project_detail_write_invariant_failed"));
+  assert.ok(store.includes("product_owner_auth_eligibility"));
+  assert.ok(store.includes("trusted_actor_auth_ineligible"));
+  assert.ok(store.includes("space_not_found"));
+  assert.ok(store.includes("space_inactive"));
+  assert.ok(store.includes("project_detail_write_invariant_failed"));
   assert.ok(store.includes("confirmed_at_ms IS NOT NULL"));
   assert.ok(store.includes("is_anonymous=0"));
   assert.ok(store.includes("banned_until_ms IS NULL OR banned_until_ms<=?"));
