@@ -63,7 +63,7 @@ The DEV-only `POST /v3/owner/projects/onboarding` and `POST /v3/owner/projects` 
 
 The canonical inventory is the 48 entries in `product_postgres_store.ts`'s `RPC_SPECS`. The matrix in `product_store_d1_port_map.md` records the last chronological migration definition found for each RPC, separates the four proposal-only Workspace Resource functions, and groups the shared schema/authority dependencies. This is a source-to-D1 port map, not a claim that all 48 operations are already implemented in D1.
 
-The first published Store slice is deliberately limited to `ordax_owner_project_onboarding_state_v1` and `ordax_create_project_v1`. It adds the corresponding DEV-only D1 projection and authenticated Owner routes. The other 43 RPCs remain pending; in particular, GitHub authorization, device binding, all Workspace Resource operations, grant administration, action lifecycle, heartbeat, usage and target discovery are not declared ported.
+The first published Store slice is deliberately limited to `ordax_owner_project_onboarding_state_v1` and `ordax_create_project_v1`. It adds the corresponding DEV-only D1 projection and authenticated Owner routes. The other 42 RPCs remain pending; GitHub authorization/revocation, all Workspace Resource operations, grant administration, the remaining action lifecycle, heartbeat, usage and target discovery remain pending.
 
 
 ## Project↔Device binding (DEV only)
@@ -78,3 +78,8 @@ DEV-only routes:
 - `POST /v3/device/transport/project-binding-confirm`
 
 Do not apply this migration to remote D1 or redeploy the DEV Worker until the complete Store port and end-to-end parity checks are ready.
+
+
+## Forge read authorization (DEV only)
+
+`0009_forge_read_authorization.sql` adds lookup indexes for the canonical Forge read action fence and `forge-app-read` Product grant. `dev/forge_read_authorization_d1_store.ts` ports `ordax_forge_read_authorization_v1` as a read-only D1 operation. The `POST /v3/device/transport/forge-read-authorization` route authenticates the enrolled Device token and accepts only the full request/effect/attempt/lease/epoch/agent/boot fence. Owner, OAuth client and grant identity are derived exclusively from the matching running action and D1 authority rows; client-supplied identity fields are rejected. It revalidates fail-closed Owner eligibility, live OAuth consent/client status, active Device ownership, grant profile/capability/access mode, lease and action expiry, and caps authorization at five minutes. It does not create grants or enqueue actions.
