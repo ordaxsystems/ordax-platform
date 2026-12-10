@@ -68,12 +68,16 @@ export async function createOwnerProjectD1(
   principal: ProjectOwnerPrincipal,
   input: { spaceId: string; name: string; kind: string },
 ): Promise<Json> {
-  if (!await projectOwnerEligible(env.DB, principal)) return invalid("product_owner_auth_ineligible");
-  if (!UUID.test(input.spaceId) || typeof input.name !== "string" ||
-      input.name.trim().length < 1 || input.name.trim().length > 120 ||
-      input.name !== input.name.trim() || /[\x00-\x1f\x7f]/.test(input.name))
-    return invalid("project_name_invalid");
+  if (!await projectOwnerEligible(env.DB, principal)) return invalid("trusted_actor_auth_ineligible");
+  if (!UUID.test(input.spaceId)) return invalid("project_identity_invalid");
+  if (typeof input.name !== "string" || input.name.trim().length < 1 ||
+      input.name.trim().length > 120 || input.name !== input.name.trim() ||
+      /[\x00-\x1f\x7f]/.test(input.name)) return invalid("project_name_invalid");
   if (!PROJECT_KINDS.has(input.kind)) return invalid("project_kind_invalid");
+  const space = await env.DB.prepare("SELECT state FROM product_spaces WHERE space_id=?")
+    .bind(input.spaceId).first<{ state: string }>();
+  if (!space) return invalid("space_not_found");
+  if (space.state !== "active") return invalid("space_inactive");
   if (!await canAdminSpace(env.DB, principal.ownerUserId, input.spaceId))
     return invalid("space_admin_required");
 
@@ -85,10 +89,17 @@ export async function createOwnerProjectD1(
     env.DB.prepare(
       "INSERT INTO product_projects(project_id,space_id,owner_user_id,name,state,created_at_ms,updated_at_ms) " +
       "SELECT ?,s.space_id,?,?,'active',?,? FROM product_spaces s " +
-      "WHERE s.space_id=? AND s.state='active' AND (s.owner_user_id=? OR EXISTS (" +
-      "SELECT 1 FROM product_space_members m WHERE m.space_id=s.space_id AND m.user_id=? " +
-      "AND m.state='active' AND m.role='admin'))",
-    ).bind(projectId, principal.ownerUserId, input.name, t, t, input.spaceId, principal.ownerUserId, principal.ownerUserId),
+      "WHERE s.space_id=? AND s.state='active' " +
+      "AND EXISTS (SELECT 1 FROM product_owners o WHERE o.owner_user_id=? AND o.issuer=? " +
+      "AND o.subject_id=? AND o.state='active') " +
+      "AND EXISTS (SELECT 1 FROM product_owner_auth_eligibility e WHERE e.owner_user_id=? " +
+      "AND e.deleted_at_ms IS NULL AND e.is_anonymous=0 AND e.confirmed_at_ms IS NOT NULL " +
+      "AND (e.banned_until_ms IS NULL OR e.banned_until_ms<=?) AND e.account_exists=1) " +
+      "AND (s.owner_user_id=? OR EXISTS (SELECT 1 FROM product_space_members m " +
+      "WHERE m.space_id=s.space_id AND m.user_id=? AND m.state='active' AND m.role='admin'))",
+    ).bind(projectId, principal.ownerUserId, input.name, t, t, input.spaceId,
+      principal.ownerUserId, principal.issuer, principal.ownerUserId, principal.ownerUserId,
+      t, principal.ownerUserId, principal.ownerUserId),
     env.DB.prepare(
       "INSERT INTO product_project_details(project_id,created_by_user_id,kind,metadata_json,created_at_ms) " +
       "SELECT project_id,? ,?,'{}',? FROM product_projects WHERE project_id=? AND owner_user_id=?",
