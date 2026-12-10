@@ -28,6 +28,7 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
             bindings[0]["database_id"],
             "2225c711-1a0d-49a4-8dcb-fc7e92367d79",
         )
+        self.assertEqual(bindings[0]["migrations_dir"], "d1-dev/migrations")
         self.assertFalse(any("hyperdrive" in key.lower() for key in config))
 
     def test_development_worker_has_no_postgres_or_supabase_dependency(self) -> None:
