@@ -13,10 +13,27 @@ MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0001_product_stat
 CAPACITY_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0002_product_action_capacity_attestation.sql"
 OWNER_AUTH_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0003_product_owner_auth_eligibility.sql"
 OWNER_GRANT_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0004_owner_grant_and_client_projection.sql"
+DEPLOY_WORKFLOW = ROOT / ".github/workflows/ordax-mcp-d1-dev-deploy.yml"
 TARGET_PROJECTION_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0005_product_target_discovery_projection.sql"
 
 
 class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
+
+    def test_d1_development_deploy_workflow_cannot_target_production(self) -> None:
+        workflow = DEPLOY_WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("ordax-mcp-d1-dev", workflow)
+        self.assertIn("wrangler.d1-dev.toml", workflow)
+        self.assertIn("cloudflare-v3", workflow)
+        self.assertIn("CLOUDFLARE_API_TOKEN", workflow)
+        self.assertIn('CLOUDFLARE_ACCOUNT_ID: "42586bf13b61436219d21def299833e4"', workflow)
+        self.assertIn("workers.dev", workflow)
+        self.assertIn("d1 migrations list ordax-product-state", workflow)
+        self.assertIn("tools/list", workflow)
+        self.assertIn("assert error.code == 401", workflow)
+        self.assertNotIn("mcp.ordax.com.br", workflow)
+        self.assertNotIn("name: ordax-mcp", workflow.replace("ordax-mcp-d1-dev", ""))
+        self.assertNotIn("computer_terminal_exec", workflow)
+
     def test_development_worker_uses_only_the_existing_d1_binding(self) -> None:
         config = tomllib.loads(CONFIG.read_text(encoding="utf-8"))
         self.assertEqual(config["name"], "ordax-mcp-d1-dev")
