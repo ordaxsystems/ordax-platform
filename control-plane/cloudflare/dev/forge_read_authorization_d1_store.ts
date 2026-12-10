@@ -53,7 +53,7 @@ export async function forgeReadAuthorizationD1(env: ForgeReadEnv, input: ForgeRe
       "AND (e.banned_until_ms IS NULL OR e.banned_until_ms<=?) AND e.account_exists=1 " +
       "AND c.consent_state='active' AND c.revoked_at_ms IS NULL AND oc.deleted_at_ms IS NULL " +
       "AND gc.capability='forge.app_read' AND gc.access_mode='read' " +
-      "AND g.grant_id=r.grant_id AND g.owner_user_id=r.owner_user_id " +
+      "AND gc.grant_id=r.grant_id AND g.owner_user_id=r.owner_user_id " +
       "AND g.device_id=r.device_id AND g.client_kind='product-mcp' AND g.client_id=r.client_id " +
       "AND g.scope_kind='device' AND g.space_id IS NULL AND g.project_id IS NULL " +
       "AND g.profile_key='forge-app-read' AND g.state='active' " +
