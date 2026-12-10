@@ -107,6 +107,23 @@ test("GitHub completion rejects client-shaped/unverified candidates and fails cl
     assert.equal(denied.error,"product_owner_auth_ineligible");
   }finally{f.d1.close();}
 });
+test("A user-level revocation after OAuth verification blocks repository selection",async()=>{
+  const f=fixture();
+  try{
+    const challenge=await authorize(f);
+    const revoked=await applyGithubAuthorityRevocationD1({DB:f.d1,PRODUCT_AUTH_ISSUER:f.issuer},{
+      deliveryId:randomUUID(),event:"github_app_authorization",action:"revoked",
+      installationId:null,githubUserId:"999",repositoryIds:[],payloadSha256:hash("signed-revocation"),
+    });
+    assert.equal(revoked.ok,true);
+    const selection=await selectOwnerGithubRepositoryD1({DB:f.d1,PRODUCT_AUTH_ISSUER:f.issuer},{
+      ownerUserId:f.owner,challengeId:challenge,repositoryId:"701",
+    });
+    assert.equal(selection.ok,false);
+    assert.equal(selection.error,"github_repository_authority_revoked");
+    assert.equal(f.db.prepare("SELECT COUNT(*) AS n FROM product_project_connections WHERE project_id=? AND state='active'").get(f.project).n,0);
+  }finally{f.d1.close();}
+});
 test("Signed GitHub user revocation cascades atomically and exact delivery replay is idempotent",async()=>{
   const f=fixture();
   try{
