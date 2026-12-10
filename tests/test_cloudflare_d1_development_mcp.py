@@ -13,6 +13,7 @@ MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0001_product_stat
 CAPACITY_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0002_product_action_capacity_attestation.sql"
 OWNER_AUTH_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0003_product_owner_auth_eligibility.sql"
 OWNER_GRANT_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0004_owner_grant_and_client_projection.sql"
+TARGET_PROJECTION_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0005_product_target_discovery_projection.sql"
 
 
 class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
@@ -151,7 +152,7 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         self.assertIn("authenticatedHeartbeatError(db, deviceId, tokenSha256", source)
         self.assertIn("D.TOKEN_SHA256=?", source.upper())
         self.assertIn("D.STATE IN ('PENDING_OWNER','ACTIVE')", source.upper())
-        self.assertIn("UPDATE PRODUCT_DEVICE_PRESENCE SET CAPABILITIES_JSON=?", source.upper())
+        self.assertIn("UPDATE PRODUCT_DEVICE_PRESENCE SET CAPABILITIES_JSON=?,CAPABILITY_MANIFEST_DIGEST=?", source.upper())
         self.assertIn("UPDATE PRODUCT_DEVICE_PRESENCE SET MAX_CONCURRENT_JOBS=?,REMOTE_CAPACITY_REPORTED_AT_MS=?", source.upper())
         self.assertIn("ELSE LAST_SEEN_AT_MS END", source.upper())
         self.assertIn("/v3/device/transport/heartbeat", source)
@@ -168,6 +169,12 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         self.assertIn("now - 300000", source)
         self.assertIn("now - 360000", source)
         self.assertIn("ELSE last_seen_at_ms END", source)
+
+    def test_d1_target_projection_schema_is_versioned(self) -> None:
+        migration = TARGET_PROJECTION_MIGRATION.read_text(encoding="utf-8")
+        self.assertIn("capability_manifest_digest TEXT", migration)
+        self.assertIn("client_type TEXT NOT NULL DEFAULT 'unknown'", migration)
+        self.assertIn("client_type IN ('public','confidential','unknown')", migration)
 
     def test_d1_owner_grant_projection_schema_is_versioned(self) -> None:
         migration = OWNER_GRANT_MIGRATION.read_text(encoding="utf-8")
