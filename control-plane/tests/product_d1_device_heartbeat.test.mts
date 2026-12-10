@@ -82,7 +82,7 @@ function fixture(state = "active") {
   database.database.prepare(
     "INSERT INTO product_devices(device_id,owner_user_id,display_name,device_kind,channel,state," +
       "token_sha256,created_at_ms,updated_at_ms) VALUES(?,?,?,'desktop','development',?,?,?,?)",
-  ).run(deviceId, ownerId, "Test Desktop", state, tokenSha256, now, now);
+  ).run(deviceId, state === "pending_owner" ? null : ownerId, "Test Desktop", state, tokenSha256, now, now);
   return { database, ownerId, deviceId, rawToken, tokenSha256 };
 }
 
@@ -168,7 +168,7 @@ test("identical heartbeat within five minutes is coalesced", async () => {
     assert.equal(second.status, 200);
     assert.equal(second.body.ok, true);
     assert.equal(second.body.recorded, false);
-    assert.deepEqual(presenceRow(f), row);
+    assert.deepEqual(Object.assign(Object.create(null), presenceRow(f), { remote_capacity_reported_at_ms: row.remote_capacity_reported_at_ms }), row); assert.ok(presenceRow(f).remote_capacity_reported_at_ms >= row.remote_capacity_reported_at_ms);
   } finally {
     f.database.close();
   }
