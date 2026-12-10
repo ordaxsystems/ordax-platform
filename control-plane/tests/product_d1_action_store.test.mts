@@ -47,6 +47,7 @@ class SqliteD1 {
     this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0002_product_action_capacity_attestation.sql"), "utf8"));
     this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0003_product_owner_auth_eligibility.sql"), "utf8"));
     this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0004_owner_grant_and_client_projection.sql"), "utf8"));
+    this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0005_product_target_discovery_projection.sql"), "utf8"));
   }
   prepare(sql) { return new SqliteStatement(this.database, sql); }
   async batch(statements) {
@@ -90,9 +91,9 @@ function fixture() {
   ).run(deviceId, ownerId, "Test Desktop", tokenSha256, now, now);
   database.database.prepare(
     "INSERT INTO product_device_presence(device_id,online,last_seen_at_ms,runtime_kind,agent_version," +
-    "capability_digest,capabilities_json,max_concurrent_jobs,updated_at_ms,remote_capacity_reported_at_ms) " +
-    "VALUES(?,1,?,'desktop-agent','1.0',?, '[]',1,?,?)",
-  ).run(deviceId, now, "cd".repeat(32), now, now);
+    "capability_digest,capabilities_json,max_concurrent_jobs,updated_at_ms,remote_capacity_reported_at_ms," +
+    "capability_manifest_digest) VALUES(?,1,?,'desktop-agent','1.0',?, '[]',1,?,?,?)",
+  ).run(deviceId, now, "cd".repeat(32), now, now, "cd".repeat(32));
   database.database.prepare(
     "INSERT INTO product_remote_grant_groups(grant_group_id,owner_user_id,space_id,project_id,device_id," +
     "client_kind,client_id,scope_kind,profile_key,state,approved_by_user_id,valid_until_ms,created_at_ms,updated_at_ms) " +
@@ -107,8 +108,8 @@ function fixture() {
     "VALUES(?,'product-mcp',?,'active',?)",
   ).run(ownerId, clientId, now);
   database.database.prepare(
-    "INSERT INTO product_oauth_clients(client_id,deleted_at_ms,created_at_ms,updated_at_ms) " +
-    "VALUES(?,NULL,?,?)",
+    "INSERT INTO product_oauth_clients(client_id,deleted_at_ms,created_at_ms,updated_at_ms,client_type) " +
+    "VALUES(?,NULL,?,?,'public')",
   ).run(clientId, now, now);
 
   return { database, ownerId, deviceId, grantGroupId, grantId, clientId, tokenSha256 };
