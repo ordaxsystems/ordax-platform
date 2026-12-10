@@ -104,5 +104,48 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         self.assertNotIn("CREATE TABLE auth.", sql)
 
 
+    def test_d1_heartbeat_matches_the_runtime_contract(self) -> None:
+        source = WORKER.read_text(encoding="utf-8")
+        self.assertIn(
+            'from "../src/product_device_presence_contract.ts"',
+            source,
+        )
+        self.assertIn(
+            'from "../src/product_desktop_session.ts"',
+            source,
+        )
+        self.assertIn(
+            'from "../src/product_remote_grant_contract.ts"',
+            source,
+        )
+        self.assertIn(
+            'from "../src/request_json.ts"',
+            source,
+        )
+        self.assertIn(
+            'PRODUCT_DEVICE_HEARTBEAT_PATH = "/v3/device/transport/heartbeat"',
+            source,
+        )
+        for field in (
+            "capabilities_json",
+            "max_concurrent_jobs",
+            "instance_id",
+            "catalog_digest",
+            "desktop_session_json",
+        ):
+            self.assertIn(field, source)
+        self.assertIn("canonicalDeviceHeartbeatDigest(body)", source)
+        self.assertIn("canonicalHeartbeatCapabilities(body.capabilities)", source)
+        self.assertIn("parseDesktopInstance(body)", source)
+        self.assertIn("canonicalDesktopSession(body.desktop_session)", source)
+        self.assertIn("readBoundedJsonObject(request, maxBytes)", source)
+        self.assertIn("authenticatedHeartbeatError(db, deviceId, tokenSha256", source)
+        self.assertIn("D.TOKEN_SHA256=?", source.upper())
+        self.assertIn("D.STATE IN ('PENDING_OWNER','ACTIVE')", source.upper())
+        self.assertIn("CAPABILITIES_JSON=CASE WHEN ?=1", source.upper())
+        self.assertIn("/v3/device/transport/heartbeat", source)
+        self.assertNotIn("/v3/product/device/presence", source)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -20,6 +20,7 @@ import { createCanonicalProductMcpGateway } from "../cloudflare/src/product_mcp_
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(HERE, "../cloudflare/src/product_device_transport.ts");
+const PRESENCE_CONTRACT = path.resolve(HERE, "../cloudflare/src/product_device_presence_contract.ts");
 const fakeEnv = {} as any;
 
 test("device transport is POST-only and rejects unauthenticated device before PostgreSQL", async () => {
@@ -319,7 +320,8 @@ test("all heartbeat SQL paths use one canonical superset signature", () => {
 
 test("heartbeat keeps one canonical digest and sends a bounded registry only on change", () => {
   const source = fs.readFileSync(SRC, "utf8");
-  assert.equal(source.includes('body.capabilities_digest'), true);
+  const contract = fs.readFileSync(PRESENCE_CONTRACT, "utf8");
+  assert.equal(contract.includes('body.capabilities_digest'), true);
   assert.equal(source.includes('readBoundedJsonObject(request, 196 * 1024)'), true);
   assert.equal(source.includes('canonicalHeartbeatCapabilities(body.capabilities)'), true);
   assert.equal(source.includes('LEGACY_HEARTBEAT_MAX_CAPABILITIES'), false);

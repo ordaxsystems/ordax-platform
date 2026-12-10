@@ -1,3 +1,12 @@
+import {
+  canonicalDeviceHeartbeatDigest,
+  canonicalHeartbeatCapabilities,
+  parseDesktopInstance,
+} from "../src/product_device_presence_contract.ts";
+import { canonicalDesktopSession } from "../src/product_desktop_session.ts";
+import { isCanonicalUuid } from "../src/product_remote_grant_contract.ts";
+import { readBoundedJsonObject } from "../src/request_json.ts";
+
 const PROTOCOL_VERSION = "2025-03-26";
 const MAX_BODY_BYTES = 64 * 1024;
 
@@ -56,96 +65,121 @@ async function readD1Status(db) {
   };
 }
 
-const PRODUCT_DEVICE_PRESENCE_PATH = "/v3/product/device/presence";
-const DEVICE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const DEVICE_HEX64_RE = /^[0-9a-f]{64}$/;
+const PRODUCT_DEVICE_HEARTBEAT_PATH = "/v3/device/transport/heartbeat";
+const DEVICE_RUNTIME_KINDS = new Set(["ordax-os", "desktop-agent", "mobile-client", "other"]);
 
-async function handleDevicePresence(request, db) {
+async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest),
+    (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function deviceTokenAccepted(db, deviceId, tokenSha256) {
+  const row = await db.prepare(
+    "SELECT 1 AS accepted FROM product_devices " +
+      "WHERE device_id=? AND token_sha256=? AND state IN ('pending_owner','active') LIMIT 1",
+  ).bind(deviceId, tokenSha256).first();
+  return row?.accepted === 1;
+}
+
+async function authenticatedHeartbeatError(db, deviceId, tokenSha256, error = "heartbeat_invalid", status = 400) {
+  let accepted;
+  try {
+    accepted = await deviceTokenAccepted(db, deviceId, tokenSha256);
+  } catch {
+    return json({ ok: false, error: "product_capacity_unavailable" }, 503);
+  }
+  return accepted
+    ? json({ ok: false, error }, status)
+    : json({ ok: false, error: "invalid_device_token" }, 401);
+}
+
+async function handleDeviceHeartbeat(request, db) {
   if (request.method !== "POST") {
     return json({ ok: false, error: "method_not_allowed" }, 405);
   }
+
   const deviceId = (request.headers.get("x-ordax-device-id") ?? "").trim().toLowerCase();
   const token = request.headers.get("x-ordax-device-token") ?? "";
-  if (!DEVICE_UUID_RE.test(deviceId) || token.length < 32 || token.length > 512 ||
-      !/^[\\x21-\\x7e]+$/.test(token)) {
-    return json({ ok: false, error: "product_device_unauthorized" }, 401);
+  if (!isCanonicalUuid(deviceId) || token.length < 32 || token.length > 512 ||
+      /[\r\n]/.test(token)) {
+    return json({ ok: false, error: "device_auth_required" }, 401);
   }
-  const mediaType = (request.headers.get("content-type") ?? "")
-    .split(";", 1)[0].trim().toLowerCase();
-  if (mediaType !== "application/json") {
-    return json({ ok: false, error: "content_type_invalid" }, 415);
-  }
-  const contentLength = Number(request.headers.get("content-length") ?? "0");
-  if (contentLength > 16 * 1024) {
-    return json({ ok: false, error: "request_too_large" }, 413);
-  }
-  let body;
-  try {
-    const raw = await request.text();
-    if (new TextEncoder().encode(raw).byteLength > 16 * 1024) {
-      return json({ ok: false, error: "request_too_large" }, 413);
-    }
-    body = JSON.parse(raw);
-  } catch {
-    return json({ ok: false, error: "request_invalid" }, 400);
-  }
-  const required = ["online", "runtime_kind", "agent_version", "capability_digest"];
-  const optional = ["instance_id", "catalog_digest"];
-  if (!isObject(body) ||
-      Object.keys(body).some((key) => !required.includes(key) && !optional.includes(key)) ||
-      !required.every((key) => Object.hasOwn(body, key)) ||
-      typeof body.online !== "boolean" ||
-      !(body.runtime_kind === null ||
-        ["ordax-os", "desktop-agent", "mobile-client", "other"].includes(body.runtime_kind)) ||
-      !(body.agent_version === null ||
-        (typeof body.agent_version === "string" && body.agent_version.length > 0 &&
-          body.agent_version.length <= 80 && body.agent_version.trim() === body.agent_version &&
-          !/[\\x00-\\x1f\\x7f]/.test(body.agent_version))) ||
-      !(body.capability_digest === null ||
-        (typeof body.capability_digest === "string" && DEVICE_HEX64_RE.test(body.capability_digest)))) {
-    return json({ ok: false, error: "product_presence_invalid" }, 400);
-  }
-  const hasInstance = body.instance_id !== undefined && body.instance_id !== null;
-  const hasCatalog = body.catalog_digest !== undefined && body.catalog_digest !== null;
-  if (hasInstance !== hasCatalog ||
-      (hasInstance && (!DEVICE_UUID_RE.test(String(body.instance_id)) ||
-        typeof body.catalog_digest !== "string" || !DEVICE_HEX64_RE.test(body.catalog_digest)))) {
-    return json({ ok: false, error: "product_presence_invalid" }, 400);
-  }
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
-  const tokenSha256 = Array.from(new Uint8Array(digest),
-    (byte) => byte.toString(16).padStart(2, "0")).join("");
+
+  const tokenSha256 = await sha256Hex(token);
+  const maxBytes = 196 * 1024;
+  const body = await readBoundedJsonObject(request, maxBytes);
+  const invalid = async (error = "heartbeat_invalid", status = 400) =>
+    authenticatedHeartbeatError(db, deviceId, tokenSha256, error, status);
+  if (!body) return invalid();
+
+  if (!isObject(body)) return invalid();
+
+  const status = body.status;
+  const agentVersion = typeof body.agent_version === "string" ? body.agent_version.trim() : "";
+  const capabilityDigest = canonicalDeviceHeartbeatDigest(body);
+  const actions = body.capabilities === undefined
+    ? undefined
+    : canonicalHeartbeatCapabilities(body.capabilities);
+  if (actions === null) return invalid();
+  if (actions !== undefined && (capabilityDigest === null ||
+      await sha256Hex(JSON.stringify(actions)) !== capabilityDigest)) return invalid();
+
+  const desktopSession = canonicalDesktopSession(body.desktop_session);
+  const desktopInstance = parseDesktopInstance(body);
+  const rawCapacity = body.max_concurrent_jobs;
+  if (rawCapacity !== undefined && (typeof rawCapacity !== "number" ||
+      !Number.isInteger(rawCapacity) || rawCapacity < 1 || rawCapacity > 32)) return invalid();
+
+  const runtimeKind = body.runtime_kind === undefined ? "desktop-agent" : body.runtime_kind;
+  if ((status !== "online" && status !== "busy" && status !== "offline") ||
+      agentVersion.length < 1 || agentVersion.length > 80 ||
+      capabilityDigest === null ||
+      typeof runtimeKind !== "string" || !DEVICE_RUNTIME_KINDS.has(runtimeKind) ||
+      (body.runtime_kind !== undefined &&
+        !Object.prototype.hasOwnProperty.call(body, "capabilities_digest")) ||
+      desktopInstance === null) return invalid();
+
   const now = Date.now();
+  const online = status !== "offline" ? 1 : 0;
+  const maxConcurrentJobs = rawCapacity === undefined ? 4 : rawCapacity;
   try {
     const result = await db.prepare(
       "INSERT INTO product_device_presence " +
-        "(device_id,online,last_seen_at_ms,runtime_kind,agent_version,capability_digest,instance_id,catalog_digest,updated_at_ms) " +
-        "SELECT d.device_id,?,?,?,?,?,?,?,? FROM product_devices d " +
+        "(device_id,online,last_seen_at_ms,runtime_kind,agent_version,capability_digest," +
+        "capabilities_json,max_concurrent_jobs,instance_id,catalog_digest,desktop_session_json,updated_at_ms) " +
+        "SELECT d.device_id,?,?,?,?,?,?,?,?,?,?,? FROM product_devices d " +
         "WHERE d.device_id=? AND d.token_sha256=? AND d.state IN ('pending_owner','active') " +
         "ON CONFLICT(device_id) DO UPDATE SET " +
         "online=excluded.online,last_seen_at_ms=excluded.last_seen_at_ms," +
         "runtime_kind=excluded.runtime_kind,agent_version=excluded.agent_version," +
-        "capability_digest=excluded.capability_digest,instance_id=excluded.instance_id," +
-        "catalog_digest=excluded.catalog_digest,updated_at_ms=excluded.updated_at_ms"
+        "capability_digest=excluded.capability_digest," +
+        "capabilities_json=CASE WHEN ?=1 THEN excluded.capabilities_json ELSE product_device_presence.capabilities_json END," +
+        "max_concurrent_jobs=excluded.max_concurrent_jobs," +
+        "instance_id=excluded.instance_id,catalog_digest=excluded.catalog_digest," +
+        "desktop_session_json=excluded.desktop_session_json,updated_at_ms=excluded.updated_at_ms",
     ).bind(
-      body.online ? 1 : 0,
+      online,
       now,
-      body.runtime_kind,
-      body.agent_version,
-      body.capability_digest,
-      hasInstance ? String(body.instance_id).toLowerCase() : null,
-      hasCatalog ? String(body.catalog_digest).toLowerCase() : null,
+      runtimeKind,
+      agentVersion,
+      capabilityDigest,
+      actions === undefined ? null : JSON.stringify(actions),
+      maxConcurrentJobs,
+      desktopInstance.instanceId,
+      desktopInstance.catalogDigest,
+      desktopSession === null ? null : JSON.stringify(desktopSession),
       now,
       deviceId,
       tokenSha256,
+      actions === undefined ? 0 : 1,
     ).run();
+
     const changes = Number(result.meta?.changes ?? 0);
-    if (changes !== 1) {
-      return json({ ok: false, error: "product_device_unauthorized" }, 401);
-    }
-    return json({ ok: true, device_id: deviceId, changed: true });
+    if (changes !== 1) return json({ ok: false, error: "invalid_device_token" }, 401);
+    return json({ ok: true, recorded: true, server_time: new Date().toISOString() });
   } catch {
-    return json({ ok: false, error: "product_presence_unavailable" }, 503);
+    return json({ ok: false, error: "product_capacity_unavailable" }, 503);
   }
 }
 
@@ -247,8 +281,8 @@ export default {
       }
     }
 
-    if (url.pathname === PRODUCT_DEVICE_PRESENCE_PATH) {
-      return handleDevicePresence(request, env.DB);
+    if (url.pathname === PRODUCT_DEVICE_HEARTBEAT_PATH) {
+      return handleDeviceHeartbeat(request, env.DB);
     }
 
     if (url.pathname !== "/mcp") return json({ error: "not_found" }, 404);

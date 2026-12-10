@@ -13,7 +13,7 @@ This is an **isolated development-only MCP** used while the operational data lay
 
 This worker has **no Supabase, PostgreSQL, Hyperdrive, OAuth, or user-auth dependency**. Its currently published tool surface is deliberately read-only: status, device inventory, recent action receipts (redacted fields only), and schema inventory. It never dispatches commands or writes to devices.
 
-The unauthenticated MCP endpoint exposes aggregate reads only. The heartbeat endpoint requires the already-enrolled device token (hashed and compared inside D1) and is the only write path. Do not add action-queue writes or computer-control tools here until Owner authorization, grants, idempotency, leasing, and Runtime attestation have been ported and tested.
+The unauthenticated MCP endpoint exposes aggregate reads only. The `POST /v3/device/transport/heartbeat` endpoint uses the same canonical Runtime payload as production and requires the already-enrolled device token (hashed and compared inside D1). It is the only write path. Do not add action-queue writes or computer-control tools here until Owner authorization, grants, idempotency, leasing, and Runtime attestation have been ported and tested.
 
 ## D1 schema
 
