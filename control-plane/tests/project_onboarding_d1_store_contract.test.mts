@@ -27,6 +27,8 @@ test("project writes retain Owner eligibility and repeat Space admin authorizati
   assert.ok(store.includes("ON CONFLICT(issuer,subject_id) DO NOTHING"));
   assert.ok(store.includes("INSERT INTO product_projects"));
   assert.ok(store.includes("INSERT INTO product_project_details"));
+  assert.ok(store.includes("SELECT ?,s.space_id,s.owner_user_id,?"));
+  assert.ok(store.includes("WHERE project_id=? AND space_id=?"));
   assert.ok(store.includes("FROM product_space_members"));
   assert.ok(store.includes("m.role='admin'"));
   assert.ok(store.includes("env.DB.batch(["));
