@@ -13,7 +13,9 @@ This is an **isolated development-only MCP** used while the operational data lay
 
 This worker has **no Supabase, PostgreSQL, Hyperdrive, OAuth, or user-auth dependency**. Its currently published tool surface is deliberately read-only: status, device inventory, recent action receipts (redacted fields only), and schema inventory. It never dispatches commands or writes to devices.
 
-The unauthenticated MCP endpoint exposes aggregate reads only. The `POST /v3/device/transport/heartbeat` endpoint uses the same canonical Runtime payload as production and requires the already-enrolled device token (hashed and compared inside D1). It is the only write path. Do not add action-queue writes or computer-control tools here until Owner authorization, grants, idempotency, leasing, and Runtime attestation have been ported and tested.
+The unauthenticated MCP endpoint exposes aggregate reads only; it has no model-facing tool that enqueues or executes a computer action. Device Runtime HTTP transport is separate and requires `x-ordax-device-id` plus `x-ordax-device-token`, hashed and checked inside D1.
+
+The token-authenticated transport accepts heartbeat, claim, start, lease renewal, progress and terminal report operations. Each action mutation is fenced by request/effect/attempt/lease/execution-epoch/agent-instance/boot identity and revalidates the device credential and live grant in D1. The transport does not create grants or enqueue jobs. Owner OAuth bootstrap, grant issuance and enqueue remain separate authority work; empty/missing Owner identity data fails closed.
 
 ## D1 schema
 

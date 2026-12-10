@@ -6,6 +6,10 @@ import {
 import { canonicalDesktopSession } from "../src/product_desktop_session.ts";
 import { isCanonicalUuid } from "../src/product_remote_grant_contract.ts";
 import { readBoundedJsonObject } from "../src/request_json.ts";
+import {
+  handleProductD1DeviceTransport,
+  PRODUCT_D1_DEVICE_TRANSPORT_PREFIX,
+} from "./product_d1_device_transport.ts";
 
 const PROTOCOL_VERSION = "2025-03-26";
 const MAX_BODY_BYTES = 64 * 1024;
@@ -328,6 +332,10 @@ export default {
 
     if (url.pathname === PRODUCT_DEVICE_HEARTBEAT_PATH) {
       return handleDeviceHeartbeat(request, env.DB);
+    }
+
+    if (url.pathname.startsWith(PRODUCT_D1_DEVICE_TRANSPORT_PREFIX + "/")) {
+      return handleProductD1DeviceTransport(request, env.DB);
     }
 
     if (url.pathname !== "/mcp") return json({ error: "not_found" }, 404);

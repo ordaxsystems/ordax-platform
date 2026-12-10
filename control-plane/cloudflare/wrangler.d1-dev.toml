@@ -1,5 +1,6 @@
 # Isolated D1 development MCP. Not the canonical production MCP.
-# This worker has read-only database tools and no device action dispatch.
+# Public MCP tools are aggregate/read-only; token-authenticated Device Runtime
+# transport endpoints are separate from model-facing tools.
 name = "ordax-mcp-d1-dev"
 main = "dev/ordax-mcp-d1-dev.mjs"
 compatibility_date = "2026-12-10"
