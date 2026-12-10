@@ -20,7 +20,7 @@ import { authenticateProductRequest, authorizeProductOwnerIdentity, type Product
 import { canonicalDeviceWorkspaceConfirmation, canonicalOwnerWorkspaceApproval } from "../src/project_workspace_issue_contract.ts";
 import { projectWorkspaceGrantProjection } from "../src/project_workspace_grant_contract.ts";
 import { isCanonicalUuid } from "../src/product_remote_grant_contract.ts";
-import { hasExactQueryParameters } from "../src/query.ts";
+import { hasExactQueryParameters } from "../src/request_query.ts";
 import { readBoundedJsonObject } from "../src/request_json.ts";
 import {
   approveProjectWorkspaceResourceD1,
