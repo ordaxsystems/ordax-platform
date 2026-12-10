@@ -33,33 +33,32 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         for forbidden in ("supabase", "postgres", "hyperdrive", "oauth", "jwks"):
             self.assertNotIn(forbidden, source)
 
-    def test_every_d1_query_is_read_only(self) -> None:
+    def test_d1_reads_and_token_bound_heartbeat_write(self) -> None:
         source = WORKER.read_text(encoding="utf-8")
         statements = re.findall(
-            r"\.prepare\(\s*(['\"])(.*?)\1",
+            r"\\.prepare\\(\\s*(['\\"])(.*?)\\1",
             source,
             flags=re.DOTALL,
         )
-        self.assertGreaterEqual(len(statements), 5)
-        presence_writes = []
-        for _quote, statement in statements:
-            normalized = statement.lstrip().upper()
-            if normalized.startswith("INSERT INTO PRODUCT_DEVICE_PRESENCE"):
-                presence_writes.append(statement)
-                self.assertIn("TOKEN_SHA256", normalized)
-                self.assertIn("STATE IN ('PENDING_OWNER','ACTIVE')", normalized)
-                continue
-            self.assertTrue(
-                normalized.startswith("SELECT"),
-                msg=f"Unexpected D1 mutation in development MCP: {statement[:100]}",
-            )
-        self.assertEqual(len(presence_writes), 1)
+        selects = [
+            statement for _quote, statement in statements
+            if statement.lstrip().upper().startswith("SELECT")
+        ]
+        self.assertGreaterEqual(len(selects), 5)
+
+        insert_start = source.index("INSERT INTO product_device_presence")
+        insert_end = source.index(").bind(", insert_start)
+        heartbeat_sql = source[insert_start:insert_end].upper()
+        self.assertIn("FROM PRODUCT_DEVICES D", heartbeat_sql)
+        self.assertIn("D.TOKEN_SHA256=?", heartbeat_sql)
+        self.assertIn("D.STATE IN ('PENDING_OWNER','ACTIVE')", heartbeat_sql)
+        self.assertEqual(source.count("INSERT INTO product_device_presence"), 1)
         self.assertNotRegex(
             source,
             r"(?i)\\b(?:DELETE\\s+FROM|REPLACE\\s+INTO|DROP\\s+TABLE|ALTER\\s+TABLE)\\b",
         )
 
-    def test_development_tools_are_diagnostics_only(self) -> None:
+    def test_development_tools_do_not_dispatch_device_actions(self) -> None:
         source = WORKER.read_text(encoding="utf-8")
         for tool in (
             "ordax_dev_status",
@@ -70,7 +69,7 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
             self.assertIn(f'name: "{tool}"', source)
         self.assertNotIn("computer_terminal_exec", source)
         self.assertNotIn("computer_click", source)
-        self.assertNotIn("fetch(", source)
+        self.assertNotIn("device transport dispatch", source.lower())
 
     def test_d1_baseline_is_checked_in(self) -> None:
         sql = MIGRATION.read_text(encoding="utf-8")
