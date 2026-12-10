@@ -12,7 +12,7 @@ import {
   renewProductActionLeaseD1,
   progressProductActionD1,
   reportProductActionD1,
-} from "../cloudflare/src/product_d1_action_store.ts";
+} from "../cloudflare/dev/product_d1_action_store.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS = path.resolve(HERE, "../cloudflare/d1-dev/migrations");
