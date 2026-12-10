@@ -26,16 +26,16 @@ The final-definition column is the last chronological migration in the checked-i
 | 14 | `ordax_revoke_project_workspace_resource_v1` | `proposals/project_workspace_resource_authority_v1.sql` |  **Ported in this slice** |
 | 15 | `ordax_verify_project_workspace_resource_v1` | `proposals/project_workspace_resource_authority_v1.sql` |  **Ported in this slice** |
 | 16 | `ordax_forge_read_authorization_v1` | `20261107133613_forge_read_authorization_v1.sql` | **Ported in this slice** |
-| 17 | `ordax_enqueue_product_action_v1` | `20261119221101_product_device_attested_capacity_v1.sql` | Pending |
-| 18 | `ordax_claim_product_action_v1` | `20261119221101_product_device_attested_capacity_v1.sql` | Pending |
-| 19 | `ordax_authenticated_claim_product_action_v1` | `20261121031500_product_authenticated_claim_v1.sql` | Pending |
-| 20 | `ordax_authenticated_start_product_action_v1` | `20261121041000_product_authenticated_start_v1.sql` | Pending |
-| 21 | `ordax_authenticated_renew_product_action_lease_v1` | `20261121071000_product_authenticated_lease_progress_v1.sql` | Pending |
-| 22 | `ordax_authenticated_progress_product_action_v1` | `20261121071000_product_authenticated_lease_progress_v1.sql` | Pending |
-| 23 | `ordax_report_product_action_v1` | `20261020154500_product_orphaned_running_lease_recovery_v1.sql` | Pending |
-| 24 | `ordax_authenticated_report_product_action_v1` | `20261121070000_product_authenticated_report_v1.sql` | Pending |
-| 25 | `ordax_get_product_action_v1` | `20261122060457_product_action_space_status_projection_v1.sql` | Pending |
-| 26 | `ordax_list_product_mcp_recent_actions_v1` | `20261120084000_product_mcp_recent_actions_v1.sql` | Pending |
+| 17 | `ordax_enqueue_product_action_v1` | `20261119221101_product_device_attested_capacity_v1.sql` | **Ported in this slice** |
+| 18 | `ordax_claim_product_action_v1` | `20261119221101_product_device_attested_capacity_v1.sql` | **Ported in this slice** |
+| 19 | `ordax_authenticated_claim_product_action_v1` | `20261121031500_product_authenticated_claim_v1.sql` | **Ported in this slice** |
+| 20 | `ordax_authenticated_start_product_action_v1` | `20261121041000_product_authenticated_start_v1.sql` | **Ported in this slice** |
+| 21 | `ordax_authenticated_renew_product_action_lease_v1` | `20261121071000_product_authenticated_lease_progress_v1.sql` | **Ported in this slice** |
+| 22 | `ordax_authenticated_progress_product_action_v1` | `20261121071000_product_authenticated_lease_progress_v1.sql` | **Ported in this slice** |
+| 23 | `ordax_report_product_action_v1` | `20261020154500_product_orphaned_running_lease_recovery_v1.sql` | **Ported in this slice** |
+| 24 | `ordax_authenticated_report_product_action_v1` | `20261121070000_product_authenticated_report_v1.sql` | **Ported in this slice** |
+| 25 | `ordax_get_product_action_v1` | `20261122060457_product_action_space_status_projection_v1.sql` | **Ported in this slice** |
+| 26 | `ordax_list_product_mcp_recent_actions_v1` | `20261120084000_product_mcp_recent_actions_v1.sql` | **Ported in this slice** |
 | 27 | `ordax_replace_remote_grant_group_v1` | `20261007212500_product_owner_auth_eligibility_v1.sql` | Pending |
 | 28 | `ordax_revoke_remote_grant_group_v1` | `20261007185000_product_grant_groups_v2.sql` | Pending |
 | 29 | `ordax_owner_mcp_devices_v1` | `20261104040000_owner_product_device_retirement_v1.sql` | **Ported in this slice** |
@@ -80,7 +80,7 @@ The final-definition column is the last chronological migration in the checked-i
 - Eligibility remains fail-closed via the existing account-status projection. No identity table/bootstrap was added. No GitHub connection or Product grant is created by Project onboarding.
 - Workspace Resource authority (#12–15) is ported through migration `0011_project_workspace_resource_authority.sql` and the DEV-only D1 store/routes; the proposal source is not an applied PostgreSQL migration.
 - Owner grant/device administration (#29–33) is ported through the canonical Owner handler with D1 persistence in `dev/owner_grant_admin_d1_routes.ts`; the signed Owner JWT boundary, strict request schema and registered grant profiles are reused without duplicating authorization.
-- Remaining 27 RPCs are pending; generic grant-group operations (#27–28), remaining action lifecycle, central sessions, heartbeat, usage, target discovery and device enrollment/identity remain in scope.
+- Remaining 17 RPCs are pending: generic grant-group operations (#27-28), central sessions, heartbeat, usage, target discovery and device enrollment/identity.
 
 
 ## Project↔Device binding slice (DEV only)
@@ -125,3 +125,15 @@ Migration `0011_project_workspace_resource_authority.sql` adds the lab authority
 DEV routes: `POST /v3/owner/workspace-resources/approvals`, `DELETE /v3/owner/workspace-resources/{resourceId}?client_id=...`, `POST /v3/device/transport/workspace-confirm` and `POST /v3/device/transport/workspace-proof`.
 
 These routes are DEV-only. No D1 remote migration or Worker redeploy is implied by the source change.
+
+## Product action lifecycle slice (DEV only)
+
+The authenticated action lifecycle (#17-26) is now wired to D1 without adding an executable tool to the unauthenticated diagnostic MCP surface. dev/product_d1_mcp_action_routes.ts reuses the canonical attested-device action policy, OAuth client authentication, target/grant projection and receipt response validation while injecting D1 persistence.
+
+Authenticated routes:
+- POST /v3/mcp/actions: enqueue after signed Product MCP authentication, target/grant/capability checks, idempotency validation and D1 capacity admission.
+- POST /v3/device/transport/claim, /start, /lease, /progress, /report: enrolled Runtime token authentication and full request/effect/attempt/lease/epoch/agent/boot fencing.
+- GET /v3/mcp/actions/{requestId}: exact Owner/client-scoped status and receipt read.
+- GET /v3/mcp/actions/recent?device_id=...&pending_only=...&limit=...: Owner/client-scoped recent history after target visibility validation.
+
+The D1 enqueue adapter currently does not emit the PostgreSQL advisory device-wake signal; DEV Runtime delivery relies on its authenticated claim/poll loop. The D1 worker's unauthenticated MCP tools remain aggregate/read-only diagnostics. No remote D1 migration, Worker deployment or production route change is implied.

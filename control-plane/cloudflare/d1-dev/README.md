@@ -28,13 +28,13 @@ The existing D1 database is currently the development store; its existing test r
 The Runtime may coalesce identical presence writes for five minutes, while online capacity is refreshed independently and expires after six minutes. Offline heartbeats must not renew either online last-seen time or capacity attestation.
 
 
-`0003_product_owner_auth_eligibility.sql` adds the D1 predicates corresponding to trusted Owner eligibility and live OAuth-client deletion state. Both tables start empty and are deliberately fail-closed; action-store mutations remain unmounted until the D1 authentication/bootstrap path and Owner grant issuance/revocation are implemented and tested.
+`0003_product_owner_auth_eligibility.sql` adds the D1 predicates corresponding to trusted Owner eligibility and live OAuth-client deletion state. Missing or incomplete eligibility rows remain fail-closed. The action lifecycle mutations are mounted only behind verified Product OAuth or enrolled Device credentials, and Owner grant issuance/revocation reuses the canonical Owner JWT boundary with D1 persistence.
 
 `0004_owner_grant_and_client_projection.sql` adds the canonical Space-member admin boundary, OAuth client metadata, and consent scopes used by Owner grant administration and authority projections. The D1 schema history is tracked by Wrangler's native `d1_migrations` table; the existing `0001` baseline was registered as already present before applying `0002` and `0003`.
 
 `0005_product_target_discovery_projection.sql` adds an independent capability-manifest digest and an explicit OAuth client type. Target discovery only auto-grants read access to active, eligible Owners using an explicitly public OAuth client; unknown client types remain denied.
 
-The action lifecycle implementation is maintained under `dev/product_d1_action_store.ts`, outside the canonical Worker source tree. It is not imported by the D1 MCP Worker or exposed as a public tool; this separation keeps the production release guard strict while the D1 adapter is being validated.
+The action lifecycle storage remains in dev/product_d1_action_store.ts. Its authenticated DEV HTTP adapters are mounted by the D1 Worker; the unauthenticated MCP diagnostic tools remain read-only. Production source and deployment remain isolated.
 
 ## Relationship to production
 
@@ -63,8 +63,7 @@ The DEV-only `POST /v3/owner/projects/onboarding` and `POST /v3/owner/projects` 
 
 The canonical inventory is the 48 entries in `product_postgres_store.ts`'s `RPC_SPECS`. The matrix in `product_store_d1_port_map.md` records the last chronological migration definition found for each RPC, separates the four Workspace Resource functions, ported from the proposal source, and groups the shared schema/authority dependencies. This is a source-to-D1 port map, not a claim that all 48 operations are already implemented in D1.
 
-Published Store slices currently port 21 of the 48 Product Store RPCs: Owner onboarding/Project creation (#1–2), Project↔Device binding (#3–5), GitHub authorization and signed revocation (#6–11), Workspace Resource authority (#12–15), fenced Forge read authorization (#16), and Owner grant/device administration (#29–33). The other 27 RPCs remain pending; generic grant-group operations (#27–28), remaining action lifecycle, central sessions, heartbeat, usage, target discovery and device enrollment/identity remain pending.
-
+Published Store slices currently port 31 of the 48 Product Store RPCs: Owner onboarding/Project creation (#1-2), Project-Device binding (#3-5), GitHub authorization and signed revocation (#6-11), Workspace Resource authority (#12-15), fenced Forge read authorization (#16), action lifecycle (#17-26), and Owner grant/device administration (#29-33). The other 17 RPCs remain pending: generic grant-group operations (#27-28), central sessions, heartbeat, usage, target discovery and device enrollment/identity.
 
 ## Project↔Device binding (DEV only)
 
@@ -111,6 +110,7 @@ DEV-only routes:
  
 
 
+The action lifecycle (#17-26) is now mounted through authenticated DEV routes. dev/product_d1_mcp_action_routes.ts reuses the canonical attested-device action policy and Product OAuth identity while persisting enqueue, status and recent history in D1. Runtime claim/start/lease/progress/report remain on the separate enrolled-device-token transport with full execution fencing. The diagnostic MCP tools remain read-only; the authenticated /v3/mcp/actions routes are not anonymous MCP tools. DEV enqueue does not send the PostgreSQL advisory wake signal, so the Runtime claim/poll loop is the delivery path. No remote migration or deploy is implied.
 ## Owner grant and device administration (DEV only)
 
 `dev/owner_grant_admin_d1_routes.ts` injects the existing D1 Owner grant/device stores into the canonical `src/product_owner_grant_admin.ts`. The shared handler remains responsible for signed Supabase Owner JWT verification, pinned first-party Owner identity, strict request parsing, registered grant profiles and public response validation; the adapter replaces only persistence. It does not create a parallel Owner identity or duplicate authorization logic.

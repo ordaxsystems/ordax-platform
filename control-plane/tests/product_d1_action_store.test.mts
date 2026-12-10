@@ -25,6 +25,7 @@ import {
 } from "../cloudflare/dev/product_d1_action_store.ts";
 import { handleProductD1DeviceTransport } from "../cloudflare/dev/product_d1_device_transport.ts";
 import { handleProductOwnerGrantAdminD1 } from "../cloudflare/dev/owner_grant_admin_d1_routes.ts";
+import { handleProductD1McpActionRoutes } from "../cloudflare/dev/product_d1_mcp_action_routes.ts";
 import { env as authEnv, owner as authOwner, token, withIssuer } from "./product_mcp_test_fixtures.mts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -74,14 +75,14 @@ class SqliteD1 {
 
 const sha256 = value => createHash("sha256").update(value, "utf8").digest("hex");
 
-function fixture(ownerUserId = randomUUID()) {
+function fixture(ownerUserId = randomUUID(), clientId = randomUUID()) {
   const database = new SqliteD1();
   const now = Date.now();
   const ownerId = ownerUserId;
   const deviceId = randomUUID();
   const grantGroupId = randomUUID();
   const grantId = randomUUID();
-  const clientId = randomUUID();
+
   const tokenSha256 = "ab".repeat(32);
 
   database.database.prepare(
@@ -151,6 +152,63 @@ function contextFrom(job) {
     agentInstanceId: job.agent_instance_id, bootId: job.boot_id,
   };
 }
+
+
+test("DEV Product MCP action routes reuse canonical policy and keep Owner/client scope in D1", async () => {
+  const f = fixture(authOwner, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+  try {
+    const capabilityJson = JSON.stringify(["computer.terminal_exec"]);
+    const digest = sha256(capabilityJson);
+    f.database.database.prepare(
+      "UPDATE product_remote_grant_groups SET profile_key='device-native-terminal' WHERE grant_group_id=?",
+    ).run(f.grantGroupId);
+    f.database.database.prepare(
+      "UPDATE product_remote_grant_capabilities SET capability='computer.terminal_exec' WHERE grant_id=?",
+    ).run(f.grantId);
+    f.database.database.prepare(
+      "UPDATE product_device_presence SET capabilities_json=?,capability_digest=?,capability_manifest_digest=? WHERE device_id=?",
+    ).run(capabilityJson, digest, digest, f.deviceId);
+    const jwt = await token();
+    const env = { ...authEnv, DB: f.database };
+    await withIssuer(async () => {
+      const denied = await handleProductD1McpActionRoutes(new Request("https://d1-dev.example/v3/mcp/actions", { method: "POST" }), env);
+      assert.equal(denied?.status, 401);
+      const create = await handleProductD1McpActionRoutes(new Request("https://d1-dev.example/v3/mcp/actions", {
+        method: "POST",
+        headers: { authorization: "Bearer " + jwt, "content-type": "application/json" },
+        body: JSON.stringify({
+          device_id: f.deviceId, action: "computer.terminal_exec",
+          arguments: { shell: true, command: "echo d1" }, project: null, space_id: null,
+        }),
+      }), env);
+      assert.equal(create?.status, 202);
+      const created = await create.json();
+      assert.equal(created.ok, true);
+      assert.equal(created.device_id, f.deviceId);
+      assert.equal(created.status, "queued");
+
+      const status = await handleProductD1McpActionRoutes(new Request(
+        "https://d1-dev.example/v3/mcp/actions/" + created.request_id,
+        { headers: { authorization: "Bearer " + jwt } },
+      ), env);
+      assert.equal(status?.status, 200);
+      const receipt = await status.json();
+      assert.equal(receipt.ok, true);
+      assert.equal(receipt.action.request_id, created.request_id);
+      assert.equal(receipt.action.status, "queued");
+
+      const history = await handleProductD1McpActionRoutes(new Request(
+        "https://d1-dev.example/v3/mcp/actions/recent?device_id=" + f.deviceId + "&pending_only=true&limit=20",
+        { headers: { authorization: "Bearer " + jwt } },
+      ), env);
+      assert.equal(history?.status, 200);
+      const recent = await history.json();
+      assert.equal(recent.ok, true);
+      assert.equal(recent.actions.length, 1);
+      assert.equal(recent.actions[0].request_id, created.request_id);
+    });
+  } finally { f.database.close(); }
+});
 
 test("Device HTTP transport is token-authenticated and preserves the full action fence", async () => {
   const f = fixture();
