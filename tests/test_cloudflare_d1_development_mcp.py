@@ -23,7 +23,7 @@ PROJECT_STORE = ROOT / "control-plane/cloudflare/dev/project_onboarding_d1_store
 BINDING_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0008_project_device_binding.sql"
 BINDING_STORE = ROOT / "control-plane/cloudflare/dev/project_device_binding_d1_store.ts"
 FORGE_READ_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0009_forge_read_authorization.sql"
-FORGE_READ_STORE = ROOT / "control-plane/cloudflare/dev/forge_read_authorization_d1_store.ts"
+FORGE_READ_STORE = ROOT / "control-plane/cloudflare/dev/forge_read_authorization_d1_store.ts"\nGITHUB_AUTH_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0010_github_authority.sql"\nGITHUB_AUTH_STORE = ROOT / "control-plane/cloudflare/dev/github_authority_d1_store.ts"\nGITHUB_AUTH_ROUTES = ROOT / "control-plane/cloudflare/dev/github_authority_d1_routes.ts"
 
 
 class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
@@ -407,6 +407,57 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         self.assertNotIn("supabase.rpc", source)
         self.assertNotIn("INSERT INTO product_remote_grant_groups", source)
 
+
+
+    def test_github_authority_reuses_server_oauth_pkce_and_signed_webhook_verifiers(self) -> None:
+        migration = GITHUB_AUTH_MIGRATION.read_text(encoding="utf-8")
+        db = sqlite3.connect(":memory:")
+        db.execute("PRAGMA foreign_keys=ON")
+        db.executescript(MIGRATION.read_text(encoding="utf-8"))
+        db.executescript(PROJECT_MIGRATION.read_text(encoding="utf-8"))
+        db.executescript(BINDING_MIGRATION.read_text(encoding="utf-8"))
+        db.executescript(migration)
+        for table in (
+            "product_owner_github_authorization_challenges",
+            "product_owner_github_repository_candidates",
+            "product_github_webhook_deliveries",
+            "product_github_authority_revocations",
+        ):
+            self.assertIsNotNone(db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name=?", (table,)
+            ).fetchone())
+        store = GITHUB_AUTH_STORE.read_text(encoding="utf-8")
+        for invariant in (
+            "PRODUCT_AUTH_ISSUER", "product_owner_auth_eligibility",
+            "product_owner_github_authorization_challenges", "status='verifying'",
+            "product_owner_github_repository_candidates", "verified_github_user_id",
+            "product_github_authority_revocations", "github_revocation_delivery_id",
+            "processed_at_ms IS NULL", "github_webhook_delivery_conflict",
+        ):
+            self.assertIn(invariant, store)
+        routes = GITHUB_AUTH_ROUTES.read_text(encoding="utf-8")
+        self.assertIn("createOwnerGithubAuthorizationHandler", routes)
+        self.assertIn("createProductGithubWebhookHandler", routes)
+        self.assertIn("createOwnerGithubAuthorizationChallengeD1", routes)
+        self.assertIn("applyGithubAuthorityRevocationD1", routes)
+        owner_server = (ROOT / "control-plane/cloudflare/src/product_owner_github_authorization.ts").read_text(encoding="utf-8")
+        webhook_server = (ROOT / "control-plane/cloudflare/src/product_github_webhook.ts").read_text(encoding="utf-8")
+        self.assertIn("exchangeGithubAuthorizationCode", owner_server)
+        self.assertIn("collectVerifiedGithubRepositories", owner_server)
+        self.assertIn("GITHUB_TOKEN_URL", owner_server)
+        self.assertIn("code_challenge_method", owner_server)
+        self.assertIn("verifyGithubWebhookSignature", webhook_server)
+        self.assertIn("crypto.subtle.verify", webhook_server)
+        worker = WORKER.read_text(encoding="utf-8")
+        for route in (
+            "/v3/owner/github/authorization-challenges",
+            "/v3/owner/github/authorization-completions",
+            "/v3/owner/github/repository-candidates",
+            "/v3/owner/github/repository-selections",
+            "/v3/github/webhook",
+        ):
+            self.assertIn(route, worker)
+        db.close()
 
     def test_forge_read_authorization_is_fenced_and_uses_only_d1_authority(self) -> None:
         db = sqlite3.connect(":memory:")
