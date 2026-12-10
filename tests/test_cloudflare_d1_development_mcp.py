@@ -70,6 +70,8 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         self.assertNotIn("computer_terminal_exec", source)
         self.assertNotIn("computer_click", source)
         self.assertNotIn("device transport dispatch", source.lower())
+        self.assertNotIn("SELECT d.device_id, d.display_name", source)
+        self.assertNotIn("SELECT request_id, device_id, capability", source)
 
     def test_d1_baseline_is_checked_in(self) -> None:
         sql = MIGRATION.read_text(encoding="utf-8")
