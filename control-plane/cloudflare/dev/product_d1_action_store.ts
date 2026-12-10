@@ -1478,3 +1478,181 @@ export async function ensureProductMcpTargetDiscoveryD1(
     grants_created: repair.length,
   };
 }
+
+function validTargetRuntimeCapabilities(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length >= 1 && value.length <= 1024
+    && value.every((name,index) => typeof name === "string"
+      && /^[a-z][a-z0-9._-]{0,159}$/.test(name)
+      && (index === 0 || value[index - 1] < name));
+}
+
+function targetDesktopSession(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const item = value as Record<string, unknown>;
+  if (typeof item.accountAuthenticated !== "boolean"
+      || typeof item.pinUnlocked !== "boolean"
+      || !(item.subjectFingerprint === null
+        || (typeof item.subjectFingerprint === "string" && /^[0-9a-f]{64}$/.test(item.subjectFingerprint)))
+      || typeof item.attestedAt !== "string" || !Number.isFinite(Date.parse(item.attestedAt))) return null;
+  return {
+    account_authenticated: item.accountAuthenticated,
+    pin_unlocked: item.pinUnlocked,
+    subject_fingerprint: item.subjectFingerprint,
+    attested_at: new Date(item.attestedAt).toISOString(),
+  };
+}
+
+/** D1 projection matching the current Product target contract. Runtime
+ * capability inventory is visible only when its own digest equals the latest
+ * heartbeat digest and presence is fresh. The manifest never grants access. */
+export async function listCanonicalProductTargetsD1(
+  db: ProductD1Database,
+  input: Readonly<{
+    ownerUserId: string;
+    clientKind: "ordax-web" | "ordax-mobile" | "product-mcp";
+    clientId: string;
+  }>,
+): Promise<Record<string, unknown>> {
+  if (!isUuid(input.ownerUserId)
+      || !["ordax-web","ordax-mobile","product-mcp"].includes(input.clientKind)
+      || typeof input.clientId !== "string"
+      || !/^[A-Za-z0-9][A-Za-z0-9._:-]{7,159}$/.test(input.clientId)) {
+    return { ok: false, error: "product_target_identity_invalid", targets: [] };
+  }
+  const now = Date.now();
+  if (!(await ownerEligible(db,input.ownerUserId,now))) {
+    return { ok: false, error: "product_owner_auth_ineligible", targets: [] };
+  }
+
+  let connected = false;
+  if (input.clientKind === "product-mcp") {
+    const consent = await db.prepare(
+      "SELECT 1 AS active FROM product_client_consents cc " +
+      "JOIN product_oauth_clients client ON client.client_id=cc.client_id " +
+      "WHERE cc.owner_user_id=? AND cc.client_kind='product-mcp' AND cc.client_id=? " +
+      "AND cc.consent_state='active' AND cc.revoked_at_ms IS NULL " +
+      "AND client.deleted_at_ms IS NULL AND client.client_type='public' LIMIT 1",
+    ).bind(input.ownerUserId,input.clientId).first<{ active: number }>();
+    connected = consent?.active === 1;
+  }
+
+  const grantRows = await db.prepare(
+    "SELECT gg.grant_group_id,gg.profile_key,gg.device_id,gg.space_id,gg.project_id," +
+    "gg.valid_until_ms,gc.capability,gc.access_mode " +
+    "FROM product_remote_grant_groups gg " +
+    "JOIN product_remote_grant_capabilities gc ON gc.grant_group_id=gg.grant_group_id " +
+    "JOIN product_devices d ON d.device_id=gg.device_id AND d.state='active' " +
+    "WHERE gg.owner_user_id=? AND gg.client_kind=? AND gg.client_id=? " +
+    "AND gg.state='active' AND (gg.valid_until_ms IS NULL OR gg.valid_until_ms>?) " +
+    "ORDER BY gg.device_id,gg.profile_key,gg.grant_group_id,gc.capability",
+  ).bind(input.ownerUserId,input.clientKind,input.clientId,now).all<Record<string,unknown>>();
+
+  type GrantGroupProjection = {
+    grant_group_id: string;
+    profile_key: string;
+    space_id: string | null;
+    project_id: string | null;
+    valid_until: string | null;
+    capabilities: Array<{ capability: string; access_mode: string }>;
+  };
+  const groupsByDevice = new Map<string,Map<string,GrantGroupProjection>>();
+  for (const item of grantRows.results ?? []) {
+    const deviceId = String(item.device_id);
+    let groups = groupsByDevice.get(deviceId);
+    if (!groups) { groups = new Map(); groupsByDevice.set(deviceId,groups); }
+    const groupId = String(item.grant_group_id);
+    let group = groups.get(groupId);
+    if (!group) {
+      group = {
+        grant_group_id: groupId,
+        profile_key: String(item.profile_key),
+        space_id: item.space_id === null ? null : String(item.space_id),
+        project_id: item.project_id === null ? null : String(item.project_id),
+        valid_until: item.valid_until_ms == null
+          ? null : new Date(Number(item.valid_until_ms)).toISOString(),
+        capabilities: [],
+      };
+      groups.set(groupId,group);
+    }
+    group.capabilities.push({
+      capability: String(item.capability),
+      access_mode: String(item.access_mode),
+    });
+  }
+
+  const deviceRows = await db.prepare(
+    "SELECT d.device_id,d.display_name,d.device_kind,d.channel," +
+    "p.runtime_kind,p.agent_version,p.instance_id,p.catalog_digest,p.desktop_session_json," +
+    "p.online,p.last_seen_at_ms,p.capabilities_json,p.capability_digest,p.capability_manifest_digest," +
+    "EXISTS (SELECT 1 FROM product_remote_grant_groups revoked " +
+    "WHERE revoked.owner_user_id=d.owner_user_id AND revoked.device_id=d.device_id " +
+    "AND revoked.client_kind=? AND revoked.client_id=? AND revoked.scope_kind='device' " +
+    "AND revoked.space_id IS NULL AND revoked.project_id IS NULL AND revoked.state='revoked') " +
+    "AS discovery_revoked " +
+    "FROM product_devices d LEFT JOIN product_device_presence p ON p.device_id=d.device_id " +
+    "WHERE d.owner_user_id=? AND d.state='active' ORDER BY d.display_name,d.device_id LIMIT 201",
+  ).bind(input.clientKind,input.clientId,input.ownerUserId).all<Record<string,unknown>>();
+  if ((deviceRows.results ?? []).length > 200) {
+    return { ok: false, error: "product_target_limit_exceeded", targets: [] };
+  }
+
+  const targets: Array<Record<string,unknown>> = [];
+  for (const row of deviceRows.results ?? []) {
+    const deviceId = String(row.device_id);
+    const groups = [...(groupsByDevice.get(deviceId)?.values() ?? [])]
+      .sort((a,b) => a.profile_key.localeCompare(b.profile_key)
+        || a.grant_group_id.localeCompare(b.grant_group_id));
+    const discoveryRevoked = Number(row.discovery_revoked) === 1;
+    const eligible = groups.length > 0 || (connected && !discoveryRevoked);
+    if (!eligible) continue;
+
+    const lastSeenMs = row.last_seen_at_ms == null ? null : Number(row.last_seen_at_ms);
+    const online = Number(row.online) === 1 && lastSeenMs !== null
+      && lastSeenMs <= now && lastSeenMs > now-SIX_MINUTES;
+
+    let runtimeCapabilities: string[] | null = null;
+    if (online && row.capabilities_json !== null
+        && row.capability_manifest_digest === row.capability_digest) {
+      try {
+        const parsed = JSON.parse(String(row.capabilities_json));
+        if (validTargetRuntimeCapabilities(parsed)) runtimeCapabilities = [...parsed];
+      } catch { runtimeCapabilities = null; }
+    }
+
+    let desktopSession: Record<string,unknown> | null = null;
+    if (row.desktop_session_json !== null) {
+      try { desktopSession = targetDesktopSession(JSON.parse(String(row.desktop_session_json))); }
+      catch { desktopSession = null; }
+    }
+
+    const runtimeKind = typeof row.runtime_kind === "string"
+      && ["ordax-os","desktop-agent","mobile-client","other"].includes(row.runtime_kind)
+      ? row.runtime_kind : null;
+    const agentVersion = typeof row.agent_version === "string"
+      && row.agent_version.length >= 1 && row.agent_version.length <= 80
+      && row.agent_version.trim() === row.agent_version ? row.agent_version : null;
+    const instanceId = isUuid(row.instance_id) ? row.instance_id.toLowerCase() : null;
+    const catalogDigest = isDigest(row.catalog_digest) ? row.catalog_digest : null;
+    const name = typeof row.display_name === "string" && row.display_name.length >= 1
+      ? row.display_name : "ORDAX device";
+
+    targets.push({
+      device_id: deviceId,
+      device_name: name,
+      device_kind: row.device_kind,
+      channel: row.channel,
+      runtime_kind: runtimeKind,
+      agent_version: agentVersion,
+      instance_id: instanceId,
+      catalog_digest: catalogDigest,
+      desktop_session: desktopSession,
+      online,
+      last_seen_at: lastSeenMs === null ? null : new Date(lastSeenMs).toISOString(),
+      grant_groups: groups,
+      runtime_capabilities: runtimeCapabilities,
+      client_connected: connected && (groups.length > 0 || !discoveryRevoked),
+      link_id: null,
+    });
+  }
+  return { ok: true, targets };
+}
