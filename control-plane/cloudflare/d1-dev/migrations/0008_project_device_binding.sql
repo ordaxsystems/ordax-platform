@@ -72,5 +72,7 @@ WHEN NEW.granted_by_user_id IS NULL OR NEW.updated_at_ms IS NULL
 BEGIN SELECT RAISE(ABORT,'space_device_authority_required'); END;
 CREATE TRIGGER product_space_devices_require_authority_update
 BEFORE UPDATE ON product_space_devices
-WHEN NEW.granted_by_user_id IS NULL OR NEW.updated_at_ms IS NULL
+WHEN NEW.updated_at_ms IS NULL OR
+  (NEW.granted_by_user_id IS NULL AND
+   (NEW.state IS NOT OLD.state OR NEW.access_mode IS NOT OLD.access_mode))
 BEGIN SELECT RAISE(ABORT,'space_device_authority_required'); END;
