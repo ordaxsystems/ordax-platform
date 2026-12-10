@@ -19,6 +19,17 @@ type Dependencies = Readonly<{
   resolve?: (env: ProductPostgresEnv, ownerUserId: string, deviceId: string, repositoryFullName: string) => Promise<Json>;
 }>;
 
+function json(value: Json, status = 200): Response {
+  return new Response(JSON.stringify(value), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
 export const PRODUCT_OWNER_PROJECT_SCOPE_PATH = "/v3/owner/project-scope";
 function configuredConnectionString(env: ProductPostgresEnv): string | null {
   const raw = (env.POSTGRES?.connectionString ?? "").trim();
