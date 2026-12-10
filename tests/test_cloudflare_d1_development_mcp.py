@@ -27,7 +27,7 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         self.assertIn("CLOUDFLARE_API_TOKEN", workflow)
         self.assertIn('CLOUDFLARE_ACCOUNT_ID: "42586bf13b61436219d21def299833e4"', workflow)
         self.assertIn("workers.dev", workflow)
-        self.assertIn("wrangler d1 migrations list", workflow)
+        self.assertIn("d1 migrations list ordax-product-state", workflow)
         self.assertIn("tools/list", workflow)
         self.assertIn("assert error.code == 401", workflow)
         self.assertNotIn("mcp.ordax.com.br", workflow)
