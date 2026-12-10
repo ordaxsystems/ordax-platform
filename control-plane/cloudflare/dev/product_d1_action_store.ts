@@ -1190,7 +1190,8 @@ export async function getProductActionD1(
 
   const initial = await db.prepare(
     "SELECT device_id FROM product_action_requests WHERE owner_user_id=? " +
-    "AND client_kind=? AND client_id=? AND request_id=? LIMIT 1",
+    "AND client_kind=? AND client_id=? AND request_id=? AND " +
+    ownerEligibilitySql("product_action_requests.owner_user_id", now) + " LIMIT 1",
   ).bind(input.ownerUserId, input.clientKind, input.clientId, input.requestId)
     .first<{ device_id: string }>();
   if (!initial) return null;
@@ -1228,7 +1229,8 @@ export async function getProductActionD1(
 
   const read = "SELECT request_id,device_id,space_id,project_id,capability,status,effect_id,result_json," +
     "error_code,execution_runtime_kind,execution_agent_version,created_at_ms,started_at_ms,finished_at_ms " +
-    "FROM product_action_requests WHERE owner_user_id=? AND client_kind=? AND client_id=? AND request_id=? LIMIT 1";
+    "FROM product_action_requests r WHERE r.owner_user_id=? AND r.client_kind=? AND r.client_id=? " +
+    "AND r.request_id=? AND " + ownerEligibilitySql("r.owner_user_id", now) + " LIMIT 1";
 
   const batch = await db.batch([
     db.prepare(expire).bind(now,deviceId,input.requestId,now,now),
