@@ -7,6 +7,7 @@ on:
       - "control-plane/cloudflare/dev/**"
       - "control-plane/cloudflare/d1-dev/migrations/**"
       - "control-plane/cloudflare/wrangler.d1-dev.toml"
+      - ".github/workflows/ordax-mcp-d1-dev-deploy.yml"
   workflow_dispatch:
 
 permissions:
