@@ -1312,3 +1312,169 @@ export async function listRecentProductMcpActionsD1(
   }));
   return { ok: true, actions };
 }
+
+function canonicalDiscoveryGrantSql(ownerExpr: string, deviceExpr: string, clientExpr: string): string {
+  return "((SELECT COUNT(*) FROM product_remote_grant_groups active_discovery " +
+    "WHERE active_discovery.owner_user_id=" + ownerExpr +
+    " AND active_discovery.device_id=" + deviceExpr +
+    " AND active_discovery.client_kind='product-mcp' " +
+    "AND active_discovery.client_id=" + clientExpr +
+    " AND active_discovery.profile_key='mcp-discovery' AND active_discovery.state='active')=1 " +
+    "AND EXISTS (SELECT 1 FROM product_remote_grant_groups exact_discovery " +
+    "WHERE exact_discovery.owner_user_id=" + ownerExpr +
+    " AND exact_discovery.device_id=" + deviceExpr +
+    " AND exact_discovery.client_kind='product-mcp' " +
+    "AND exact_discovery.client_id=" + clientExpr +
+    " AND exact_discovery.profile_key='mcp-discovery' " +
+    "AND exact_discovery.state='active' AND exact_discovery.scope_kind='device' " +
+    "AND exact_discovery.space_id IS NULL AND exact_discovery.project_id IS NULL " +
+    "AND exact_discovery.valid_until_ms IS NULL " +
+    "AND exact_discovery.approved_by_user_id=" + ownerExpr +
+    " AND (SELECT COUNT(*) FROM product_remote_grant_capabilities exact_cap " +
+    "WHERE exact_cap.grant_group_id=exact_discovery.grant_group_id " +
+    "AND exact_cap.capability='product.target.read' AND exact_cap.access_mode='read')=1 " +
+    "AND (SELECT COUNT(*) FROM product_remote_grant_capabilities all_cap " +
+    "WHERE all_cap.grant_group_id=exact_discovery.grant_group_id)=1))";
+}
+
+export async function ensureProductMcpTargetDiscoveryD1(
+  db: ProductD1Database,
+  ownerUserId: string,
+  oauthClientId: string,
+): Promise<Record<string, unknown>> {
+  if (!isUuid(ownerUserId) || !isUuid(oauthClientId)) {
+    return { ok: false, error: "product_mcp_target_grant_invalid" };
+  }
+  const now = Date.now();
+  if (!(await ownerEligible(db, ownerUserId, now))) {
+    return { ok: false, error: "product_owner_auth_ineligible" };
+  }
+  const publicConsent = await db.prepare(
+    "SELECT 1 AS accepted FROM product_client_consents consent " +
+    "JOIN product_oauth_clients client ON client.client_id=consent.client_id " +
+    "WHERE consent.owner_user_id=? AND consent.client_kind='product-mcp' " +
+    "AND consent.client_id=? AND consent.consent_state='active' " +
+    "AND consent.revoked_at_ms IS NULL AND client.deleted_at_ms IS NULL " +
+    "AND client.client_type='public' LIMIT 1",
+  ).bind(ownerUserId, oauthClientId).first<{ accepted: number }>();
+  if (!publicConsent) {
+    return { ok: false, error: "product_mcp_oauth_consent_required" };
+  }
+
+  const deviceResult = await db.prepare(
+    "SELECT device_id FROM product_devices WHERE owner_user_id=? " +
+    "AND state='active' ORDER BY device_id LIMIT 201",
+  ).bind(ownerUserId).all<{ device_id: string }>();
+  const devices = deviceResult.results ?? [];
+  if (devices.length > 200) return { ok: false, error: "owner_devices_limit_exceeded" };
+
+  const repair: Array<{ deviceId: string; groupId: string; grantId: string }> = [];
+  for (const device of devices) {
+    const activeGroups = await db.prepare(
+      "SELECT gg.grant_group_id,gg.scope_kind,gg.space_id,gg.project_id," +
+      "gg.valid_until_ms,gg.approved_by_user_id," +
+      "(SELECT COUNT(*) FROM product_remote_grant_capabilities c " +
+      "WHERE c.grant_group_id=gg.grant_group_id) AS capability_count," +
+      "(SELECT COUNT(*) FROM product_remote_grant_capabilities c " +
+      "WHERE c.grant_group_id=gg.grant_group_id AND c.capability='product.target.read' " +
+      "AND c.access_mode='read') AS exact_capability_count " +
+      "FROM product_remote_grant_groups gg WHERE gg.owner_user_id=? " +
+      "AND gg.device_id=? AND gg.client_kind='product-mcp' AND gg.client_id=? " +
+      "AND gg.profile_key='mcp-discovery' AND gg.state='active'",
+    ).bind(ownerUserId, device.device_id, oauthClientId)
+      .all<Record<string, unknown>>();
+    const list = activeGroups.results ?? [];
+    const only = list[0];
+    const exact = list.length === 1 && only
+      && only.scope_kind === "device" && only.space_id === null && only.project_id === null
+      && only.valid_until_ms === null && only.approved_by_user_id === ownerUserId
+      && Number(only.capability_count) === 1
+      && Number(only.exact_capability_count) === 1;
+    if (!exact) {
+      repair.push({
+        deviceId: String(device.device_id),
+        groupId: crypto.randomUUID(),
+        grantId: crypto.randomUUID(),
+      });
+    }
+  }
+
+  if (repair.length > 0) {
+    const placeholders = repair.map(() => "?").join(",");
+    const requestedRows = repair.map(() => "(?,?,?)").join(",");
+    const requestedValues: unknown[] = [];
+    for (const item of repair) requestedValues.push(item.deviceId, item.groupId, item.grantId);
+
+    const canonical = canonicalDiscoveryGrantSql(
+      "product_remote_grant_groups.owner_user_id",
+      "product_remote_grant_groups.device_id",
+      "product_remote_grant_groups.client_id",
+    );
+    const revokeSql =
+      "UPDATE product_remote_grant_groups SET state='revoked',updated_at_ms=? " +
+      "WHERE owner_user_id=? AND client_kind='product-mcp' AND client_id=? " +
+      "AND profile_key='mcp-discovery' AND state='active' AND device_id IN (" + placeholders + ") " +
+      "AND NOT " + canonical + " AND " +
+      ownerEligibilitySql("product_remote_grant_groups.owner_user_id", now) +
+      " AND EXISTS (SELECT 1 FROM product_client_consents cc " +
+      "JOIN product_oauth_clients oc ON oc.client_id=cc.client_id " +
+      "WHERE cc.owner_user_id=? AND cc.client_kind='product-mcp' AND cc.client_id=? " +
+      "AND cc.consent_state='active' AND cc.revoked_at_ms IS NULL " +
+      "AND oc.deleted_at_ms IS NULL AND oc.client_type='public')";
+
+    const groupInsertSql =
+      "WITH requested(device_id,grant_group_id,grant_id) AS (VALUES " + requestedRows + ") " +
+      "INSERT INTO product_remote_grant_groups(grant_group_id,owner_user_id,space_id,project_id," +
+      "device_id,client_kind,client_id,scope_kind,profile_key,state,approved_by_user_id," +
+      "valid_until_ms,created_at_ms,updated_at_ms) " +
+      "SELECT r.grant_group_id,d.owner_user_id,NULL,NULL,d.device_id,'product-mcp',?," +
+      "'device','mcp-discovery','active',d.owner_user_id,NULL,?,? " +
+      "FROM requested r JOIN product_devices d ON d.device_id=r.device_id " +
+      "WHERE d.owner_user_id=? AND d.state='active' " +
+      "AND " + ownerEligibilitySql("d.owner_user_id", now) +
+      " AND EXISTS (SELECT 1 FROM product_client_consents cc " +
+      "JOIN product_oauth_clients oc ON oc.client_id=cc.client_id " +
+      "WHERE cc.owner_user_id=d.owner_user_id AND cc.client_kind='product-mcp' " +
+      "AND cc.client_id=? AND cc.consent_state='active' AND cc.revoked_at_ms IS NULL " +
+      "AND oc.deleted_at_ms IS NULL AND oc.client_type='public') " +
+      "AND NOT " + canonicalDiscoveryGrantSql("d.owner_user_id","d.device_id","?");
+
+    const capabilityInsertSql =
+      "WITH requested(device_id,grant_group_id,grant_id) AS (VALUES " + requestedRows + ") " +
+      "INSERT INTO product_remote_grant_capabilities(grant_id,grant_group_id,capability,access_mode) " +
+      "SELECT r.grant_id,r.grant_group_id,'product.target.read','read' FROM requested r " +
+      "JOIN product_remote_grant_groups gg ON gg.grant_group_id=r.grant_group_id " +
+      "AND gg.owner_user_id=? AND gg.client_kind='product-mcp' AND gg.client_id=? " +
+      "AND gg.profile_key='mcp-discovery' AND gg.state='active'";
+
+    const statements = [
+      db.prepare(revokeSql).bind(
+        now, ownerUserId, oauthClientId, ...repair.map(item => item.deviceId),
+        ownerUserId, oauthClientId,
+      ),
+      db.prepare(groupInsertSql).bind(
+        ...requestedValues, oauthClientId, now, now, ownerUserId, oauthClientId, oauthClientId,
+      ),
+      db.prepare(capabilityInsertSql).bind(...requestedValues, ownerUserId, oauthClientId),
+    ];
+    await db.batch(statements);
+  }
+
+  const verification = await db.prepare(
+    "SELECT d.device_id FROM product_devices d WHERE d.owner_user_id=? AND d.state='active' " +
+    "AND NOT " + canonicalDiscoveryGrantSql("d.owner_user_id","d.device_id","?") +
+    " LIMIT 1",
+  ).bind(ownerUserId, oauthClientId).first<{ device_id: string }>();
+  if (verification) {
+    return { ok: false, error: "product_mcp_target_grant_reconciliation_failed" };
+  }
+  return {
+    ok: true,
+    client_kind: "product-mcp",
+    client_id: oauthClientId,
+    capability: "product.target.read",
+    access_mode: "read",
+    devices_granted: devices.length,
+    grants_created: repair.length,
+  };
+}
