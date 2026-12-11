@@ -1,4 +1,4 @@
-"""Keep first release fail-closed while allowing validated canonical maintenance upgrades."""
+"""Keep production deployment fail-closed until the complete release gate passes."""
 import re
 import unittest
 from pathlib import Path
@@ -14,11 +14,12 @@ class McpProductionDeployGuardTests(unittest.TestCase):
         cls.source = WORKFLOW.read_text(encoding="utf-8")
         cls.candidate, cls.production = cls.source.split("  deploy-production:", 1)
 
-    def test_validated_existing_worker_maintenance_can_enter_production_without_manual_toggle(self):
+    def test_only_full_production_readiness_can_enter_deploy_job(self):
         self.assertRegex(self.source, r"(?m)^  workflow_dispatch:$")
         self.assertNotIn("publish_production", self.source)
         self.assertIn("needs.validate-candidate.outputs.production_ready == 'true'", self.production)
-        self.assertIn("needs.validate-candidate.outputs.maintenance_ready == 'true'", self.production)
+        self.assertNotIn("maintenance_ready", self.source)
+        self.assertNotIn("--maintenance-upgrade", self.source)
         self.assertIn("environment: cloudflare-v3", self.production)
         self.assertIn("needs: validate-candidate", self.production)
 
@@ -34,7 +35,7 @@ class McpProductionDeployGuardTests(unittest.TestCase):
         )
         self.assertIn("production_ready=false", self.candidate)
         self.assertIn("python scripts/cloudflare/check_mcp_release.py --validation-candidate", self.candidate)
-        self.assertIn("python scripts/cloudflare/check_mcp_release.py --maintenance-upgrade", self.candidate)
+        self.assertNotIn("--maintenance-upgrade", self.candidate)
 
     def test_production_rechecks_evidence_before_exact_worker_deploy(self):
         self.assertEqual(
