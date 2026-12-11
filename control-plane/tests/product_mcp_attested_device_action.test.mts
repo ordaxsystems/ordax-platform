@@ -601,10 +601,20 @@ test("explicit Space never borrows a global device grant (#118)", async () => {
       headers: { authorization: "Bearer test", "content-type": "application/json" },
       body: JSON.stringify(body),
     }));
-    assert.equal(response.status, 400);
-    assert.deepEqual(await response.json(), { ok: false, error: "product_device_action_invalid" });
+    if (mutation.space_id === unauthorizedSpace) {
+      assert.equal(response.status, 403);
+      assert.deepEqual(await response.json(), {
+        ok: false, error: "product_grant_not_resolved",
+        required_profile: "computer-observe",
+        owner_action: "authorize_in_ordax_owner_permissions",
+        action_dispatched: false,
+      });
+    } else {
+      assert.equal(response.status, 400);
+      assert.deepEqual(await response.json(), { ok: false, error: "product_device_action_invalid" });
+    }
   }
-  assert.equal(catalogReads, 0);
+  assert.equal(catalogReads, 1);
   assert.equal(enqueues, 0);
 });
 
