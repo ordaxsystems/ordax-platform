@@ -96,6 +96,12 @@ function grant(alias: string, now: number): string {
     "WHERE oc.client_id={A}.client_id AND oc.deleted_at_ms IS NULL)))",
     "AND ((gg.scope_kind='device' AND gg.space_id IS NULL AND gg.project_id IS NULL",
     "AND {A}.space_id IS NULL AND {A}.project_id IS NULL AND gd.owner_user_id={A}.owner_user_id)",
+    "OR (gg.scope_kind='space' AND gg.space_id={A}.space_id AND gg.project_id IS NULL",
+    "AND {A}.space_id IS NOT NULL AND {A}.project_id IS NULL",
+    "AND gs.state='active' AND sd.state='active' AND sd.access_mode='execute'",
+    "AND (gs.owner_user_id=gg.owner_user_id OR EXISTS (SELECT 1 FROM product_space_members sm",
+    "WHERE sm.space_id=gs.space_id AND sm.user_id=gg.owner_user_id AND sm.state='active'",
+    "AND sm.role IN ('owner','admin'))))",
     "OR (gg.scope_kind='project' AND gg.space_id={A}.space_id AND gg.project_id={A}.project_id",
     "AND gs.state='active' AND gp.state='active' AND sd.state='active' AND sd.access_mode='execute'",
     "AND pb.state='active' AND EXISTS (SELECT 1 FROM json_each(pb.allowed_capabilities) ac",
@@ -424,14 +430,14 @@ export type ProductD1OwnerGrantInput = Readonly<{
 }>;
 
 export type ProductD1OwnerGrantResult =
-  | { ok: true; grant_group_id: string; capability_count: number; scope_kind: "device" | "project" }
+  | { ok: true; grant_group_id: string; capability_count: number; scope_kind: "device" | "space" | "project" }
   | { ok: false; error: string };
 
 function validOwnerGrantInput(input: ProductD1OwnerGrantInput, now: number): boolean {
   if (!isUuid(input.ownerUserId) || !isUuid(input.deviceId) || !isUuid(input.clientId)
       || (input.spaceId !== null && !isUuid(input.spaceId))
       || (input.projectId !== null && !isUuid(input.projectId))
-      || ((input.projectId === null) !== (input.spaceId === null))
+      || (input.projectId !== null && input.spaceId === null)
       || typeof input.profileKey !== "string"
       || input.profileKey.length < 2 || input.profileKey.length > 80
       || !/^[a-z][a-z0-9._-]+$/.test(input.profileKey)
@@ -461,9 +467,9 @@ async function validateOwnerGrantScope(
   ).bind(input.deviceId).first<{ owner_user_id: string }>();
   if (!device) return "device_not_found";
 
-  if (input.projectId === null) {
+  if (input.spaceId === null && input.projectId === null) {
     if (device.owner_user_id !== input.ownerUserId) return "device_not_owned";
-    return input.spaceId === null ? null : "device_grant_space_not_allowed";
+    return null;
   }
   if (input.spaceId === null) return "project_grant_space_required";
 
@@ -475,17 +481,19 @@ async function validateOwnerGrantScope(
   ).bind(input.spaceId, input.ownerUserId, input.ownerUserId).first<{ accepted: number }>();
   if (!space) return "space_admin_required";
 
-  const project = await db.prepare(
-    "SELECT 1 AS accepted FROM product_projects WHERE project_id=? AND space_id=? " +
-    "AND state='active' LIMIT 1",
-  ).bind(input.projectId, input.spaceId).first<{ accepted: number }>();
-  if (!project) return "project_not_found";
-
   const spaceDevice = await db.prepare(
     "SELECT 1 AS accepted FROM product_space_devices WHERE space_id=? AND device_id=? " +
     "AND state='active' AND access_mode='execute' LIMIT 1",
   ).bind(input.spaceId, input.deviceId).first<{ accepted: number }>();
   if (!spaceDevice) return "space_device_execute_required";
+
+  if (input.projectId === null) return null;
+
+  const project = await db.prepare(
+    "SELECT 1 AS accepted FROM product_projects WHERE project_id=? AND space_id=? " +
+    "AND state='active' LIMIT 1",
+  ).bind(input.projectId, input.spaceId).first<{ accepted: number }>();
+  if (!project) return "project_not_found";
 
   const binding = await db.prepare(
     "SELECT allowed_capabilities FROM product_project_device_bindings " +
@@ -523,24 +531,33 @@ export async function replaceOwnerMcpGrantGroupD1(
   if (scopeError) return { ok: false, error: scopeError };
 
   const groupId = crypto.randomUUID();
-  const scopeKind = input.projectId === null ? "device" : "project";
+  const scopeKind = input.projectId !== null ? "project" : input.spaceId !== null ? "space" : "device";
   const scopeClause = scopeKind === "device"
     ? "AND ?='device' AND ? IS NULL AND ? IS NULL " +
       "AND EXISTS (SELECT 1 FROM product_devices d WHERE d.device_id=? " +
       "AND d.owner_user_id=? AND d.state='active')"
-    : "AND ?='project' " +
-      "AND EXISTS (SELECT 1 FROM product_devices d WHERE d.device_id=? AND d.state='active') " +
-      "AND EXISTS (SELECT 1 FROM product_spaces s WHERE s.space_id=? AND s.state='active' " +
-      "AND (s.owner_user_id=? OR EXISTS (SELECT 1 FROM product_space_members member " +
-      "WHERE member.space_id=s.space_id AND member.user_id=? AND member.state='active' " +
-      "AND member.role IN ('owner','admin')))) " +
-      "AND EXISTS (SELECT 1 FROM product_projects p WHERE p.project_id=? AND p.space_id=? AND p.state='active') " +
-      "AND EXISTS (SELECT 1 FROM product_space_devices sd WHERE sd.space_id=? AND sd.device_id=? " +
-      "AND sd.state='active' AND sd.access_mode='execute') " +
-      "AND EXISTS (SELECT 1 FROM product_project_device_bindings b WHERE b.project_id=? " +
-      "AND b.device_id=? AND b.state='active' AND NOT EXISTS (SELECT 1 FROM json_each(?) requested " +
-      "WHERE NOT EXISTS (SELECT 1 FROM json_each(b.allowed_capabilities) allowed " +
-      "WHERE allowed.value=requested.value)))";
+    : scopeKind === "space"
+      ? "AND ?='space' " +
+        "AND EXISTS (SELECT 1 FROM product_devices d WHERE d.device_id=? AND d.state='active') " +
+        "AND EXISTS (SELECT 1 FROM product_spaces s WHERE s.space_id=? AND s.state='active' " +
+        "AND (s.owner_user_id=? OR EXISTS (SELECT 1 FROM product_space_members member " +
+        "WHERE member.space_id=s.space_id AND member.user_id=? AND member.state='active' " +
+        "AND member.role IN ('owner','admin')))) " +
+        "AND EXISTS (SELECT 1 FROM product_space_devices sd WHERE sd.space_id=? AND sd.device_id=? " +
+        "AND sd.state='active' AND sd.access_mode='execute')"
+      : "AND ?='project' " +
+        "AND EXISTS (SELECT 1 FROM product_devices d WHERE d.device_id=? AND d.state='active') " +
+        "AND EXISTS (SELECT 1 FROM product_spaces s WHERE s.space_id=? AND s.state='active' " +
+        "AND (s.owner_user_id=? OR EXISTS (SELECT 1 FROM product_space_members member " +
+        "WHERE member.space_id=s.space_id AND member.user_id=? AND member.state='active' " +
+        "AND member.role IN ('owner','admin')))) " +
+        "AND EXISTS (SELECT 1 FROM product_projects p WHERE p.project_id=? AND p.space_id=? AND p.state='active') " +
+        "AND EXISTS (SELECT 1 FROM product_space_devices sd WHERE sd.space_id=? AND sd.device_id=? " +
+        "AND sd.state='active' AND sd.access_mode='execute') " +
+        "AND EXISTS (SELECT 1 FROM product_project_device_bindings b WHERE b.project_id=? " +
+        "AND b.device_id=? AND b.state='active' AND NOT EXISTS (SELECT 1 FROM json_each(?) requested " +
+        "WHERE NOT EXISTS (SELECT 1 FROM json_each(b.allowed_capabilities) allowed " +
+        "WHERE allowed.value=requested.value)))";
 
   const insertGroupSql =
     "INSERT INTO product_remote_grant_groups(" +
@@ -563,13 +580,15 @@ export async function replaceOwnerMcpGrantGroupD1(
   ];
   const scopeValues: unknown[] = scopeKind === "device"
     ? [scopeKind, input.spaceId, input.projectId, input.deviceId, input.ownerUserId]
-    : [
-      scopeKind, input.deviceId,
-      input.spaceId, input.ownerUserId, input.ownerUserId,
-      input.projectId, input.spaceId, input.spaceId, input.deviceId,
-      input.projectId, input.deviceId,
-      JSON.stringify(input.capabilities.map(item => item.capability)),
-    ];
+    : scopeKind === "space"
+      ? [scopeKind, input.deviceId, input.spaceId, input.ownerUserId, input.ownerUserId, input.spaceId, input.deviceId]
+      : [
+        scopeKind, input.deviceId,
+        input.spaceId, input.ownerUserId, input.ownerUserId,
+        input.projectId, input.spaceId, input.spaceId, input.deviceId,
+        input.projectId, input.deviceId,
+        JSON.stringify(input.capabilities.map(item => item.capability)),
+      ];
 
   const revokePreviousSql =
     "UPDATE product_remote_grant_groups SET state='revoked',updated_at_ms=? " +
@@ -956,7 +975,7 @@ export async function enqueueProductActionD1(
   if (!isUuid(input.ownerUserId) || !isUuid(input.deviceId)
       || (input.spaceId !== null && !isUuid(input.spaceId))
       || (input.projectId !== null && !isUuid(input.projectId))
-      || ((input.spaceId === null) !== (input.projectId === null))
+      || (input.projectId !== null && input.spaceId === null)
       || !["ordax-web","ordax-mobile","product-mcp"].includes(input.clientKind)
       || typeof input.clientId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{7,159}$/.test(input.clientId)
       || typeof input.capability !== "string" || input.capability.length < 2
@@ -1538,7 +1557,7 @@ export async function listCanonicalProductTargetsD1(
   }
 
   const grantRows = await db.prepare(
-    "SELECT gg.grant_group_id,gg.profile_key,gg.device_id,gg.space_id,gg.project_id," +
+    "SELECT gg.grant_group_id,gg.profile_key,gg.device_id,gg.scope_kind,gg.space_id,gg.project_id," +
     "gg.valid_until_ms,gc.capability,gc.access_mode " +
     "FROM product_remote_grant_groups gg " +
     "JOIN product_remote_grant_capabilities gc ON gc.grant_group_id=gg.grant_group_id " +
@@ -1551,6 +1570,7 @@ export async function listCanonicalProductTargetsD1(
   type GrantGroupProjection = {
     grant_group_id: string;
     profile_key: string;
+    scope_kind: "device" | "space" | "project";
     space_id: string | null;
     project_id: string | null;
     valid_until: string | null;
@@ -1567,6 +1587,7 @@ export async function listCanonicalProductTargetsD1(
       group = {
         grant_group_id: groupId,
         profile_key: String(item.profile_key),
+        scope_kind: String(item.scope_kind) as GrantGroupProjection["scope_kind"],
         space_id: item.space_id === null ? null : String(item.space_id),
         project_id: item.project_id === null ? null : String(item.project_id),
         valid_until: item.valid_until_ms == null
