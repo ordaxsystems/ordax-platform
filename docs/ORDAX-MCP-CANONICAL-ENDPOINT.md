@@ -12,7 +12,7 @@
 **Auth:** OAuth 2.1 / Supabase Auth  
 **Autoridade persistente:** PostgreSQL via Hyperdrive `POSTGRES`
 
-A nomenclatura atual de produto \u00e9 **Forge MCP**. O nome antigo OrdaX MCP \u00e9 hist\u00f3rico. A \u00e1rea da interface do ChatGPT pode aparecer sob Plugins e o reposit\u00f3rio ainda cont\u00e9m arquivos internos com plugin no nome por compatibilidade de empacotamento/review; isso n\u00e3o muda a identidade da integra\u00e7\u00e3o.
+A nomenclatura atual de produto é **Forge MCP**. O nome antigo OrdaX MCP é histórico. A área da interface do ChatGPT pode aparecer sob Plugins e o repositório ainda contém arquivos internos com plugin no nome por compatibilidade de empacotamento/review; isso não muda a identidade da integração.
 
 A configuração e o fluxo de atualização estão em [CHATGPT-CUSTOM-MCP-SERVER.md](CHATGPT-CUSTOM-MCP-SERVER.md).
 

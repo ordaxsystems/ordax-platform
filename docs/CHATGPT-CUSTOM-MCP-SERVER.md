@@ -4,7 +4,7 @@ Este documento é a referência canônica para a integração direta do **Forge 
 
 ## Nomenclatura oficial
 
-No produto e na documenta\u00e7\u00e3o voltada ao usu\u00e1rio, a integra\u00e7\u00e3o deve ser chamada de **Forge MCP**.
+No produto e na documentação voltada ao usuário, a integração deve ser chamada de **Forge MCP**.
 
 No ChatGPT, a entrada fica atualmente na área **Plugins**, mas a ação exibida pela interface é **Adicionar servidor MCP personalizado**. Portanto:
 
