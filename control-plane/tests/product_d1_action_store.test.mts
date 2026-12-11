@@ -59,6 +59,10 @@ class SqliteD1 {
     this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0005_product_target_discovery_projection.sql"), "utf8"));
     this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0007_project_onboarding.sql"), "utf8"));
     this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0008_project_device_binding.sql"), "utf8"));
+    this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0009_forge_read_authorization.sql"), "utf8"));
+    this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0010_github_authority.sql"), "utf8"));
+    this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0011_project_workspace_resource_authority.sql"), "utf8"));
+    this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0015_product_space_grant_scope.sql"), "utf8"));
   }
   prepare(sql) { return new SqliteStatement(this.database, sql); }
   async batch(statements) {
@@ -672,6 +676,81 @@ test("Owner Project grants require active admin, executable Space device and pro
       validUntilMs: null,
     });
     assert.deepEqual(deniedAfterDowngrade, { ok: false, error: "space_device_execute_required" });
+  } finally { f.database.close(); }
+});
+
+test("Space-scoped grants authorize only the exact Space and never inherit a device grant", async () => {
+  const f = fixture();
+  try {
+    const now = Date.now();
+    const spaceId = randomUUID();
+    const otherSpaceId = randomUUID();
+    f.database.database.prepare(
+      "INSERT INTO product_spaces(space_id,owner_user_id,name,state,created_at_ms,updated_at_ms) " +
+      "VALUES(?,?,?,'active',?,?)",
+    ).run(spaceId, f.ownerId, "Exact Space", now, now);
+    f.database.database.prepare(
+      "INSERT INTO product_space_devices(space_id,device_id,state,access_mode,created_at_ms,granted_by_user_id,updated_at_ms) " +
+      "VALUES(?,?,'active','execute',?,?,?)",
+    ).run(spaceId, f.deviceId, now, f.ownerId, now);
+
+    const deniedGlobal = await enqueueProductActionD1(f.database, {
+      ownerUserId: f.ownerId, spaceId, projectId: null, deviceId: f.deviceId,
+      clientKind: "product-mcp", clientId: f.clientId,
+      capability: "computer.screen_info", accessMode: "read", payload: {},
+      idempotencyKey: "space-global-denied-001", expiresAtMs: now + 3600000,
+    });
+    assert.deepEqual(deniedGlobal, { ok: false, error: "product_grant_not_resolved" });
+
+    const grant = await replaceOwnerMcpGrantGroupD1(f.database, {
+      ownerUserId: f.ownerId, spaceId, projectId: null, deviceId: f.deviceId,
+      clientId: f.clientId, profileKey: "computer-observe",
+      capabilities: [{ capability: "computer.screen_info", accessMode: "read" }],
+      validUntilMs: null,
+    });
+    assert.equal(grant.ok, true);
+    assert.equal(grant.scope_kind, "space");
+
+    const targets = await listCanonicalProductTargetsD1(f.database, {
+      ownerUserId: f.ownerId, clientKind: "product-mcp", clientId: f.clientId,
+    });
+    assert.equal(targets.ok, true);
+    const target = targets.targets.find(item => item.device_id === f.deviceId);
+    assert.ok(target);
+    const projected = target.grant_groups.find(item => item.grant_group_id === grant.grant_group_id);
+    assert.ok(projected);
+    assert.equal(projected.scope_kind, "space");
+    assert.equal(projected.space_id, spaceId);
+    assert.equal(projected.project_id, null);
+
+    const wrongSpace = await enqueueProductActionD1(f.database, {
+      ownerUserId: f.ownerId, spaceId: otherSpaceId, projectId: null, deviceId: f.deviceId,
+      clientKind: "product-mcp", clientId: f.clientId,
+      capability: "computer.screen_info", accessMode: "read", payload: {},
+      idempotencyKey: "space-wrong-denied-001", expiresAtMs: now + 3600000,
+    });
+    assert.deepEqual(wrongSpace, { ok: false, error: "product_grant_not_resolved" });
+
+    const exactSpace = await enqueueProductActionD1(f.database, {
+      ownerUserId: f.ownerId, spaceId, projectId: null, deviceId: f.deviceId,
+      clientKind: "product-mcp", clientId: f.clientId,
+      capability: "computer.screen_info", accessMode: "read", payload: {},
+      idempotencyKey: "space-exact-allowed-001", expiresAtMs: now + 3600000,
+    });
+    assert.equal(exactSpace.ok, true);
+    assert.equal(exactSpace.status, "queued");
+
+    const revoked = await revokeOwnerMcpGrantGroupD1(
+      f.database, f.ownerId, f.clientId, grant.grant_group_id,
+    );
+    assert.equal(revoked.ok, true);
+    const afterRevoke = await enqueueProductActionD1(f.database, {
+      ownerUserId: f.ownerId, spaceId, projectId: null, deviceId: f.deviceId,
+      clientKind: "product-mcp", clientId: f.clientId,
+      capability: "computer.screen_info", accessMode: "read", payload: {},
+      idempotencyKey: "space-revoked-denied-001", expiresAtMs: now + 3600000,
+    });
+    assert.deepEqual(afterRevoke, { ok: false, error: "product_grant_not_resolved" });
   } finally { f.database.close(); }
 });
 

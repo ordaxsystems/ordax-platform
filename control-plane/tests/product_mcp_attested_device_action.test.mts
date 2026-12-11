@@ -16,13 +16,18 @@ const CLIENT = "chatgpt-product-mcp";
 const ENV = Object.freeze({});
 const TRUSTED = Object.freeze({ ownerUserId: OWNER, clientId: CLIENT, deviceId: DEVICE });
 
-function actionRequest(action: string, args: Record<string, unknown> = {}, deviceId = DEVICE) {
+function actionRequest(
+  action: string,
+  args: Record<string, unknown> = {},
+  deviceId = DEVICE,
+  spaceId: string | null = null,
+) {
   return new Request("https://mcp.example/v3/product/actions", {
     method: "POST",
     headers: { authorization: "Bearer test", "content-type": "application/json" },
     body: JSON.stringify({
       device_id: deviceId,
-      space_id: null,
+      space_id: spaceId,
       action,
       project: null,
       arguments: args,
@@ -44,7 +49,7 @@ function grantGroup(
   };
 }
 
-function catalog(...groups: ReturnType<typeof grantGroup>[]) {
+function catalog(...groups: Array<Record<string, unknown>>) {
   return {
     ok: true,
     targets: [{ device_id: DEVICE, grant_groups: groups }],
@@ -57,6 +62,57 @@ const identity = async () => ({
   clientKind: "product-mcp" as const,
   clientId: CLIENT,
   expiresAt: 2_000_000_000,
+});
+
+test("explicit Space action requires the exact Space-scoped grant and preserves Space through enqueue", async () => {
+  const SPACE = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const OTHER_SPACE = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const action = "computer.screen_info";
+  const spaceGrant = {
+    profile_key: "computer-observe",
+    scope_kind: "space",
+    space_id: SPACE,
+    project_id: null,
+    valid_until: null,
+    capabilities: [{ capability: action, access_mode: "read" }],
+  };
+  assert.equal(catalogAllowsAttestedDeviceAction(catalog(spaceGrant), DEVICE, action, SPACE), true);
+  assert.equal(catalogAllowsAttestedDeviceAction(catalog(spaceGrant), DEVICE, action, OTHER_SPACE), false);
+  assert.equal(catalogAllowsAttestedDeviceAction(catalog(grantGroup("computer-observe", action, "read")), DEVICE, action, SPACE), false);
+
+  let calls = 0;
+  const handler = createAttestedDeviceActionHandler(ENV, TRUSTED, {
+    authenticate: identity,
+    listTargets: async () => catalog(spaceGrant),
+    enqueue: async (_env, input) => {
+      calls++;
+      assert.equal(input.spaceId, SPACE);
+      assert.equal(input.projectId, null);
+      assert.equal(input.deviceId, DEVICE);
+      assert.equal(input.capability, action);
+      assert.equal(input.accessMode, "read");
+      return { ok: true, replayed: false, request_id: REQUEST, effect_id: EFFECT, status: "queued" };
+    },
+  });
+  assert.equal((await handler(actionRequest(action, {}, DEVICE, SPACE))).status, 202);
+  assert.equal(calls, 1);
+
+  const globalGrant = createAttestedDeviceActionHandler(ENV, TRUSTED, {
+    authenticate: identity,
+    listTargets: async () => catalog(grantGroup("computer-observe", action, "read")),
+    enqueue: async () => { throw Error("global device grant must not authorize explicit Space"); },
+  });
+  assert.equal((await globalGrant(actionRequest(action, {}, DEVICE, SPACE))).status, 403);
+
+  const connectedOnly = createAttestedDeviceActionHandler(ENV, TRUSTED, {
+    authenticate: identity,
+    listTargets: async () => ({
+      ok: true,
+      targets: [{ device_id: DEVICE, client_connected: true, grant_groups: [] }],
+    }),
+    enqueue: async () => { throw Error("connected OAuth consent must not authorize explicit Space"); },
+  });
+  assert.equal((await connectedOnly(actionRequest(action, {}, DEVICE, SPACE))).status, 403);
 });
 
 test("Native Aura consultation uses only an exact dedicated Owner grant and prompt envelope", async () => {
@@ -545,10 +601,20 @@ test("explicit Space never borrows a global device grant (#118)", async () => {
       headers: { authorization: "Bearer test", "content-type": "application/json" },
       body: JSON.stringify(body),
     }));
-    assert.equal(response.status, 400);
-    assert.deepEqual(await response.json(), { ok: false, error: "product_device_action_invalid" });
+    if (mutation.space_id === unauthorizedSpace) {
+      assert.equal(response.status, 403);
+      assert.deepEqual(await response.json(), {
+        ok: false, error: "product_grant_not_resolved",
+        required_profile: "computer-observe",
+        owner_action: "authorize_in_ordax_owner_permissions",
+        action_dispatched: false,
+      });
+    } else {
+      assert.equal(response.status, 400);
+      assert.deepEqual(await response.json(), { ok: false, error: "product_device_action_invalid" });
+    }
   }
-  assert.equal(catalogReads, 0);
+  assert.equal(catalogReads, 1);
   assert.equal(enqueues, 0);
 });
 

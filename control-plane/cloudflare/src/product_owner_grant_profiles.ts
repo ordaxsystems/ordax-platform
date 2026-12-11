@@ -121,6 +121,11 @@ export const OWNER_MCP_GRANT_PROFILES: Readonly<Record<string, OwnerGrantProfile
   ]),
 });
 
+// Space-scoped device grants are intentionally narrower than device-wide grants.
+export const SPACE_SCOPED_OWNER_GRANT_PROFILES: ReadonlySet<string> = new Set([
+  "computer-observe",
+]);
+
 export function ownerMcpGrantProfile(key: string): OwnerGrantProfile | null {
   // Never resolve inherited Object.prototype members (e.g. "constructor")
   // as grant profiles supplied by an Owner request.

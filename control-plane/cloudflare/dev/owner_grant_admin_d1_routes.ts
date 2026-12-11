@@ -41,6 +41,7 @@ export function handleProductOwnerGrantAdminD1(
       listOwnerMcpRemoteAuthorityD1(db, ownerUserId, deviceId)) as OwnerGrantAdminDeps["listAuthority"],
     listDevices: (async (_currentEnv, ownerUserId) =>
       listOwnerMcpDevicesD1(db, ownerUserId)) as OwnerGrantAdminDeps["listDevices"],
+    allowSpaceScopedGrants: true,
     revokeDevice: (async (_currentEnv, ownerUserId, deviceId) =>
       revokeOwnerProductDeviceD1(db, ownerUserId, deviceId)) as OwnerGrantAdminDeps["revokeDevice"],
     replaceGrantGroup: (async (_currentEnv, input) => {

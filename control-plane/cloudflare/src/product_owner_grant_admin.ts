@@ -10,7 +10,10 @@ import {
   ProductPostgresError,
   type ProductPostgresEnv,
 } from "./product_postgres_store.ts";
-import { ownerMcpGrantProfile } from "./product_owner_grant_profiles.ts";
+import {
+  ownerMcpGrantProfile,
+  SPACE_SCOPED_OWNER_GRANT_PROFILES,
+} from "./product_owner_grant_profiles.ts";
 import { scheduleProductDeviceWake } from "./product_device_wake.ts";
 import {
   inspectOwnerCentralSessionTargets,
@@ -224,6 +227,7 @@ export async function handleProductOwnerGrantAdmin(
     setDevTarget?: typeof setOwnerCentralDevTarget;
     signalWake?: typeof scheduleProductDeviceWake;
     scheduleWake?: (wake: Promise<void>) => void;
+    allowSpaceScopedGrants?: boolean;
     replaceGrantGroup?: typeof replaceOwnerMcpGrantGroup;
     listAuthority?: typeof listOwnerMcpRemoteAuthority;
     revokeGrantGroup?: typeof revokeOwnerMcpGrantGroup;
@@ -488,9 +492,13 @@ export async function handleProductOwnerGrantAdmin(
       if (!CLIENT_ID_RE.test(clientId) || !isCanonicalUuid(deviceId) || !PROFILE_KEY_RE.test(profileKey)
           || spaceId === undefined || projectId === undefined || until === undefined || !profile)
         return json({ ok: false, error: "owner_grant_invalid" }, 400);
-      if (profile.scope === "device" && (spaceId !== null || projectId !== null))
+      const isSpaceScope = spaceId !== null && projectId === null;
+      if (profile.scope === "device" && projectId !== null)
         return json({ ok: false, error: "owner_grant_scope_invalid" }, 400);
       if (profile.scope === "project" && (spaceId === null || projectId === null))
+        return json({ ok: false, error: "owner_grant_scope_invalid" }, 400);
+      if (isSpaceScope && (!deps.allowSpaceScopedGrants
+          || !SPACE_SCOPED_OWNER_GRANT_PROFILES.has(profileKey)))
         return json({ ok: false, error: "owner_grant_scope_invalid" }, 400);
       const result = await (deps.replaceGrantGroup ?? replaceOwnerMcpGrantGroup)(env, {
         ownerUserId: ownerId, deviceId, clientId, profileKey,

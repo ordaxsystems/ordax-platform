@@ -469,6 +469,7 @@ export function validAttestedDeviceActionArguments(action: string, value: unknow
 
 function validCreateBody(body: Json): body is Json & {
   device_id: string;
+  space_id: string | null;
   action: string;
   arguments: Json;
 } {
@@ -479,7 +480,7 @@ function validCreateBody(body: Json): body is Json & {
   }
   return isCanonicalUuid(body.device_id)
     && body.project === null
-    && body.space_id === null;
+    && (body.space_id === null || isCanonicalUuid(body.space_id));
 }
 
 /**
@@ -491,6 +492,7 @@ export function catalogAllowsAttestedDeviceAction(
   catalog: unknown,
   trustedDeviceId: string,
   action: string,
+  spaceId: string | null = null,
 ): boolean {
   if (!isRecord(catalog) || catalog.ok !== true || !Array.isArray(catalog.targets)
     || catalog.targets.length < 1 || catalog.targets.length > 128
@@ -507,7 +509,9 @@ export function catalogAllowsAttestedDeviceAction(
   }
   if (!target || !Array.isArray(target.grant_groups)
     || target.grant_groups.length > 128) return false;
-  if (target.client_connected === true) return productCapabilityAccessMode(action) !== null;
+  // Connected OAuth proves app consent, not authority for an explicitly selected Space.
+  if (target.client_connected === true && spaceId === null)
+    return productCapabilityAccessMode(action) !== null;
   if (target.grant_groups.length < 1) return false;
 
   const profile = requiredProfile(action);
@@ -518,7 +522,11 @@ export function catalogAllowsAttestedDeviceAction(
   for (const rawGroup of target.grant_groups) {
     if (!isRecord(rawGroup) || !Array.isArray(rawGroup.capabilities)
       || rawGroup.capabilities.length < 1 || rawGroup.capabilities.length > 128) return false;
-    if (rawGroup.space_id !== null || rawGroup.project_id !== null) continue;
+    const scopeKind = rawGroup.scope_kind
+      ?? (rawGroup.space_id === null && rawGroup.project_id === null ? "device" : null);
+    if (spaceId === null) {
+      if (scopeKind !== "device" || rawGroup.space_id !== null || rawGroup.project_id !== null) continue;
+    } else if (scopeKind !== "space" || rawGroup.space_id !== spaceId || rawGroup.project_id !== null) continue;
     const expires = rawGroup.valid_until;
     if (expires !== undefined && expires !== null
       && (typeof expires !== "string" || !Number.isFinite(Date.parse(expires)))) return false;
@@ -605,6 +613,7 @@ export function createAttestedDeviceActionHandler(
       return json({ ok: false, error: "product_device_action_invalid" }, 400);
     }
     const targetDeviceId = body.device_id.toLowerCase();
+    const targetSpaceId = body.space_id === null ? null : body.space_id.toLowerCase();
 
     const accessMode = productCapabilityAccessMode(body.action);
     // Reads and desired-state Surface activation use fresh operation IDs;
@@ -621,7 +630,7 @@ export function createAttestedDeviceActionHandler(
         clientKind: identity.clientKind,
         clientId: identity.clientId,
       });
-      if (!catalogAllowsAttestedDeviceAction(catalog, targetDeviceId, body.action)) {
+      if (!catalogAllowsAttestedDeviceAction(catalog, targetDeviceId, body.action, targetSpaceId)) {
         return grantRequired(body.action);
       }
       // Explicitly opt-in. Unknown, malformed, logged-out or stale Desktop
@@ -653,7 +662,7 @@ export function createAttestedDeviceActionHandler(
         return json({ ok: false, error: "product_action_unavailable" }, 503);
       const result: ProductActionEnqueueResult = await enqueue(env, {
         ownerUserId: identity.ownerUserId,
-        spaceId: null,
+        spaceId: targetSpaceId,
         projectId: null,
         deviceId: targetDeviceId,
         clientKind: identity.clientKind,
