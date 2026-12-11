@@ -38,7 +38,7 @@ const signedRequest = () => new Request("https://ordax.example/v3/product/sessio
   headers: { authorization: "Bearer " + token },
 });
 
-test("signed Supabase-style JWT remains valid with the shared bounded JWKS reader", async () => {
+test("signed Product JWT remains valid with the shared bounded JWKS reader", async () => {
   const originalFetch = globalThis.fetch;
   let calls = 0;
   globalThis.fetch = (async () => {
@@ -63,7 +63,7 @@ test("JWKS public-key imports are shared across concurrent verification, not tok
   let imports = 0;
   const isolatedEnv = {
     ...env,
-    PRODUCT_AUTH_JWKS_URL: env.PRODUCT_AUTH_JWKS_URL + "?fixture=shared-crypto-key",
+    PRODUCT_AUTH_JWKS_URL: "https://identity.example/auth/v1/.well-known/jwks-shared.json",
   };
   globalThis.fetch = (async () => {
     fetches++;
@@ -110,7 +110,7 @@ test("oversized/infinite JWKS response is cancelled and does not authorize a JWT
     cancel() { cancelled = true; },
   }), { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch;
   try {
-    const result = await authenticateProductRequest(signedRequest(), { ...env, PRODUCT_AUTH_JWKS_URL: env.PRODUCT_AUTH_JWKS_URL + "?fixture=oversized" });
+    const result = await authenticateProductRequest(signedRequest(), { ...env, PRODUCT_AUTH_JWKS_URL: "https://identity.example/auth/v1/.well-known/jwks-oversized.json" });
     assert.deepEqual(result, { ok: false, error: "product_signing_key_not_found", status: 401 });
     assert.equal(cancelled, true);
     assert.ok(chunksRead >= 17 && chunksRead <= 19, "JWKS size cap failed: " + chunksRead);
@@ -125,7 +125,7 @@ test("unexpectedly large JWKS key collections fail closed", async () => {
     keys: Array.from({ length: 65 }, () => ({ ...publicJwk, kid: "test-key", alg: "RS256" })),
   })) as typeof fetch;
   try {
-    const result = await authenticateProductRequest(signedRequest(), { ...env, PRODUCT_AUTH_JWKS_URL: env.PRODUCT_AUTH_JWKS_URL + "?fixture=too-many-keys" });
+    const result = await authenticateProductRequest(signedRequest(), { ...env, PRODUCT_AUTH_JWKS_URL: "https://identity.example/auth/v1/.well-known/jwks-too-many.json" });
     assert.deepEqual(result, { ok: false, error: "product_signing_key_not_found", status: 401 });
   } finally {
     globalThis.fetch = originalFetch;

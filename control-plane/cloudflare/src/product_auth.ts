@@ -242,7 +242,15 @@ export function productAuthConfigured(env: ProductAuthEnv): boolean {
   try {
     const issuerUrl = new URL(issuer);
     const jwks = new URL(jwksUrl);
-    return issuerUrl.protocol === "https:" && jwks.protocol === "https:";
+    const issuerPrefix = issuerUrl.pathname === "/" ? "/" : issuerUrl.pathname + "/";
+    return issuerUrl.protocol === "https:"
+      && issuerUrl.username === "" && issuerUrl.password === ""
+      && issuerUrl.search === "" && issuerUrl.hash === ""
+      && jwks.protocol === "https:"
+      && jwks.origin === issuerUrl.origin
+      && jwks.username === "" && jwks.password === ""
+      && jwks.search === "" && jwks.hash === ""
+      && jwks.pathname.startsWith(issuerPrefix);
   } catch {
     return false;
   }

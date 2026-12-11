@@ -5,9 +5,9 @@ import { createCanonicalProductMcpGateway } from "../cloudflare/src/product_mcp_
 
 const SECRET = "postgres://private-user:private-password@private-db.invalid/private-db";
 const ENV = {
-  PRODUCT_AUTH_ISSUER: "https://jhfphsjptrpmtnzkpwud.supabase.co/auth/v1",
+  PRODUCT_AUTH_ISSUER: "https://identity.ordax.test/auth/v1",
   PRODUCT_AUTH_AUDIENCE: "authenticated",
-  PRODUCT_AUTH_JWKS_URL: "https://jhfphsjptrpmtnzkpwud.supabase.co/auth/v1/.well-known/jwks.json",
+  PRODUCT_AUTH_JWKS_URL: "https://identity.ordax.test/auth/v1/.well-known/jwks.json",
   POSTGRES: { connectionString: SECRET },
 };
 const response = (body: unknown) => Response.json(body);
@@ -17,7 +17,7 @@ const metadata = () => ({
   token_endpoint: ENV.PRODUCT_AUTH_ISSUER + "/oauth/token",
   registration_endpoint: ENV.PRODUCT_AUTH_ISSUER + "/oauth/clients",
   code_challenge_methods_supported: ["S256"],
-  grant_types_supported: ["authorization_code"],
+  grant_types_supported: ["authorization_code", "refresh_token"],
   response_types_supported: ["code"],
   token_endpoint_auth_methods_supported: ["none"],
 });
