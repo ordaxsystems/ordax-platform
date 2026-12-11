@@ -455,7 +455,7 @@ class McpReleaseContract(unittest.TestCase):
         self.assertNotIn("reinstalar o servidor para adicionar tools", doc)
 
     def test_validation_deploy_requires_full_production_release_gate(self):
-        source = (ROOT / ".github/workflows/ordax-mcp-validation-deploy.yml").read_text(
+        source = (ROOT / ".github/workflows/forge-mcp-production.yml").read_text(
             encoding="utf-8"
         )
         self.assertNotIn("inputs.publish_production == true", source)
@@ -466,7 +466,7 @@ class McpReleaseContract(unittest.TestCase):
         self.assertIn("deploy --dry-run --config wrangler.mcp.toml", source)
 
     def test_public_deployment_smoke_requires_actual_hyperdrive_sql_readiness(self):
-        source = (ROOT / ".github/workflows/ordax-mcp-validation-deploy.yml").read_text(
+        source = (ROOT / ".github/workflows/forge-mcp-production.yml").read_text(
             encoding="utf-8"
         )
         # The OAuth issuer may be healthy while Hyperdrive is disconnected.
@@ -486,7 +486,7 @@ class McpReleaseContract(unittest.TestCase):
         workflows = (
             (".github/workflows/product-mcp-canary.yml", 2, 2),
             (".github/workflows/ordax-mcp-canonical.yml", 2, 2),
-            (".github/workflows/ordax-mcp-validation-deploy.yml", 1, 0),
+            (".github/workflows/forge-mcp-production.yml", 1, 0),
         )
         for name, expected_source_count, expected_test_count in workflows:
             with self.subTest(workflow=name):
