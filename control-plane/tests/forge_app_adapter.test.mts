@@ -72,7 +72,7 @@ test("Forge App adapter exposes no independent health, readiness or OAuth metada
   }
 });
 
-test("Forge App initialize matches the ChatGPT-compatible OrdaX MCP protocol",async()=>{
+test("Forge App initialize matches the ChatGPT-compatible Forge MCP protocol",async()=>{
   const gateway=createForgeAppAdapter(env,{
     authenticateMcp:mcpIdentity as any,
   });

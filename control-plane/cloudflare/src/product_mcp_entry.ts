@@ -1,7 +1,7 @@
 /**
- * Product MCP over the canonical PostgreSQL authority.
+ * Forge MCP remote HTTP ingress over the canonical PostgreSQL authority.
  *
- * This is the direct-user OrdaX Product MCP path for OAuth-connected clients. It may coordinate OAuth, device
+ * This is the direct-user Forge MCP path for OAuth-connected clients. It may coordinate OAuth, device
  * identity, grants and short-lived session attestation, but it MUST NOT relay
  * the user's prompt to a model provider. Historical `product_central_*` names
  * in this entrypoint refer to session/attestation machinery, not to the OrdaX
@@ -90,7 +90,7 @@ type Env = ProductAuthEnv & ProductPostgresEnv & ForgeSupabaseRpcEnv;
 // mcp.ordax.com.br — admission is vendor-neutral, not tied to ChatGPT, Forge
 // or any other AI. The
 // workers.dev hostname is a separate, path-restricted network ingress for the
-// installed OrdaX MCP Runtime when the branded custom domain is unreachable
+// installed Forge MCP Runtime when the branded custom domain is unreachable
 // from a device network. It reuses the same Worker, OAuth checks, PostgreSQL
 // authority and handlers; it is not a second MCP server or fallback authority.
 export const PRODUCT_CANONICAL_MCP_HOSTNAME = "mcp.ordax.com.br";
@@ -545,7 +545,7 @@ export function createCanonicalProductMcpGateway(
       };
       const routingHint = await mcpRoutingHint(request);
       const toolName = routingHint?.toolName ?? null;
-      // Forge-owned tools are dispatched internally by the same OrdaX MCP
+      // Forge-owned tools are dispatched internally by the same Forge MCP
       // ingress. Keep the OrdaX Runtime forge_status tool on its native path.
       if (toolName?.startsWith("forge_") && toolName !== "forge_status") {
         if (!forgeSupabaseRpcConfigured(env)) {

@@ -77,6 +77,6 @@ test("operational guidance is one versioned projection, without dispatch", async
   assert.match(ORDAX_MCP_INSTRUCTIONS, /do not duplicate them in Runtime SQLite/i);
   assert.doesNotMatch(ORDAX_MCP_INSTRUCTIONS, /independent Forge MCP/);
   assert.match(ORDAX_MCP_INSTRUCTIONS, /connected MCP tool input schema/);
-  assert.match(ORDAX_MCP_INSTRUCTIONS, /refresh or reconnect the OrdaX MCP catalog/);
+  assert.match(ORDAX_MCP_INSTRUCTIONS, /refresh or reconnect the Forge MCP catalog/);
   assert.equal(dispatched, 0);
 });

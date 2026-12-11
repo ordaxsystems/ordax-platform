@@ -513,7 +513,7 @@ export function createForgeAppAdapter(env:Env,deps:Dependencies={}){
         protocolVersion:"2025-06-18",
         capabilities:{tools:{listChanged:false}},
         serverInfo:{name:"ordax-forge-app-tools",title:"OrdaX Forge App tools",version:"1"},
-        instructions:"These Forge App tools are routed internally by OrdaX MCP. OrdaX action receipts are authoritative for transport; Forge App Core owns project, Task, Git grants and evidence. When the client has cached only static tools, call forge_catalog_tools to inspect live App-owned input schemas, then forge_tool_dispatch with the exact tool_name and arguments. Writes still need authentic session retry metadata and a valid Task claim.",
+        instructions:"These Forge App tools are routed internally by Forge MCP. OrdaX action receipts are authoritative for transport; Forge App Core owns project, Task, Git grants and evidence. When the client has cached only static tools, call forge_catalog_tools to inspect live App-owned input schemas, then forge_tool_dispatch with the exact tool_name and arguments. Writes still need authentic session retry metadata and a valid Task claim.",
       });
     }
 

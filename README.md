@@ -10,7 +10,7 @@ A [entrada canônica da documentação transversal](https://github.com/ordaxsyst
 - Alterações cross-repo devem atualizar a autoridade primária e somente os links/consumidores afetados, sem sincronização artificial de versões, rebuilds ou PRs.
 
 
-Canonical remote platform repository for OrdaX: provider-neutral Control Plane, OrdaX MCP, PostgreSQL/Supabase integration, Cloudflare edge foundation and provider connectors.
+Canonical remote platform repository for OrdaX: provider-neutral Control Plane, Forge MCP, PostgreSQL/Supabase integration, Cloudflare edge foundation and provider connectors.
 
 ## Estado de continuidade MCP / Aura — 04/11/2026
 
@@ -46,7 +46,7 @@ habilitado em cada Device ou visível na conexão existente.
 
 ## ChatGPT integration
 
-The user-facing integration with ChatGPT is the **OrdaX custom MCP server** (**OrdaX MCP**), not a separate OrdaX “plugin” product.
+The user-facing integration with ChatGPT is **Forge MCP**, the custom MCP server, not a separate OrdaX “plugin” product.
 
 Current ChatGPT setup:
 

@@ -1,4 +1,4 @@
-name: Validate and Maintain OrdaX MCP Production
+name: Validate and Maintain Forge MCP Production
 
 on:
   workflow_dispatch:

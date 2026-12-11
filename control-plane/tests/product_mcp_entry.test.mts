@@ -732,7 +732,7 @@ test("session reports the expanded canonical computer tool count", async () => {
   assert.ok(names.includes("project_create"));
 });
 
-test("OrdaX MCP publishes continuous improvement guidance and the vendor-neutral Forge App projection boundary", async () => {
+test("Forge MCP publishes continuous improvement guidance and the vendor-neutral Forge App projection boundary", async () => {
   const { handlers } = fakeHandlers();
   const gateway = createCanonicalProductMcpGateway(ENV, handlers);
   const session = await gateway(request("ordax_session"));
@@ -763,7 +763,7 @@ test("OrdaX MCP publishes continuous improvement guidance and the vendor-neutral
     body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "initialize" }),
   }));
   const hello = await initialized.json() as any;
-  assert.match(hello.result.instructions, /Continuous improvement is a standing responsibility of every AI using OrdaX MCP/);
+  assert.match(hello.result.instructions, /Continuous improvement is a standing responsibility of every AI using Forge MCP/);
   assert.match(hello.result.instructions, /single public MCP entry/);
 });
 
@@ -858,7 +858,7 @@ test("advertised MCP projection includes device terminal and supervised processe
   assert.equal(rig?.inputSchema.required.includes("project"), false);
 });
 
-test("MCP initialize identifies the official OrdaX Platform and never an obsolete Studio or Control Plane service", async () => {
+test("MCP initialize identifies the official Forge MCP and never an obsolete Studio or Control Plane service", async () => {
   const { handlers } = fakeHandlers();
   const gateway = createCanonicalProductMcpGateway(ENV, handlers);
   const response = await gateway(new Request(MCP_URL, {
@@ -866,9 +866,10 @@ test("MCP initialize identifies the official OrdaX Platform and never an obsolet
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" }),
   }));
   const json = await response.json();
-  assert.equal(json.result.serverInfo.name, "OrdaX Platform");
-  assert.equal(json.result.serverInfo.version, "0.5.0");
-  assert.match(json.result.instructions, /OrdaX Platform MCP/);
+  assert.equal(json.result.serverInfo.name, "Forge MCP");
+  assert.equal(json.result.serverInfo.version, "0.5.1");
+  assert.match(json.result.instructions, /Forge MCP/);
+  assert.doesNotMatch(json.result.instructions, /OrdaX MCP|OrdaX Platform MCP/);
   assert.doesNotMatch(json.result.instructions, /Use ORDAX Studio only/);
 });
 
@@ -1029,7 +1030,7 @@ test("Owner Project binding intent is a trusted Product path but remains default
 });
 
 
-test("one OrdaX MCP discovery merges Forge App tools without name collisions", async () => {
+test("one Forge MCP discovery merges Forge App tools without name collisions", async () => {
   const { handlers } = fakeHandlers();
   const forgeCalls: string[] = [];
   const forgeGateway = async (request: Request) => {
@@ -1061,7 +1062,7 @@ test("one OrdaX MCP discovery merges Forge App tools without name collisions", a
   assert.deepEqual(forgeCalls, ["tools/list"]);
 });
 
-test("Forge tool calls and native executor routes enter through the canonical OrdaX MCP host", async () => {
+test("Forge tool calls and native executor routes enter through the canonical Forge MCP host", async () => {
   const { handlers, calls } = fakeHandlers();
   const paths: string[] = [];
   const forgeGateway = async (request: Request) => {
@@ -1147,7 +1148,7 @@ test("Forge tool execution fails closed when the Forge RPC transport is not conf
 });
 
 
-test("Forge App private API is served only through canonical OrdaX MCP hostname", async () => {
+test("Forge App private API is served only through canonical Forge MCP hostname", async () => {
   const { handlers } = fakeHandlers();
   const paths: string[] = [];
   const forgeGateway = async (request: Request) => {

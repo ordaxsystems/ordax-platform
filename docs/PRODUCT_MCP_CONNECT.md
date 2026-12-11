@@ -1,10 +1,10 @@
-# Conectar o OrdaX ao ChatGPT
+# Conectar o Forge MCP ao ChatGPT
 
 ## Terminologia
 
 No ChatGPT, o OrdaX é conectado como um **servidor MCP personalizado**.
 
-Nome canônico de produto: **OrdaX MCP**.  
+Nome canônico de produto: **Forge MCP**.
 Endpoint canônico: `https://mcp.ordax.com.br/mcp`.
 
 A interface do ChatGPT pode manter essa configuração dentro da área chamada **Plugins**, e o repositório contém arquivos internos com `plugin` no nome para empacotamento e compatibilidade. Isso é detalhe de implementação; a conexão do usuário é um servidor MCP personalizado.
@@ -105,7 +105,7 @@ sem repetir tarefas com efeito incerto.
 
 ## Medição de uso e planos
 
-O OrdaX MCP está recebendo um medidor de chamadas para dimensionar os planos e
+O Forge MCP está recebendo um medidor de chamadas para dimensionar os planos e
 acompanhar o custo operacional com dados reais. A unidade observada é uma
 chamada autenticada e bem-sucedida a uma ferramenta MCP. Inicialização, ping,
 listagem de ferramentas, notificações, chamadas com erro e polling interno não
@@ -256,7 +256,7 @@ Deploys que alterem apenas implementação do Worker, Control Plane, banco, Runt
 
 ### Quando usar “Atualizar ferramentas”
 
-Quando uma release adicionar/remover uma tool ou mudar de forma relevante o schema publicado, usar **Atualizar ferramentas** nas configurações do OrdaX MCP no ChatGPT.
+Quando uma release adicionar/remover uma tool ou mudar de forma relevante o schema publicado, usar **Atualizar ferramentas** nas configurações do Forge MCP no ChatGPT.
 
 Esse refresh:
 
@@ -350,7 +350,7 @@ O browser de testes deve ser uma família própria de capabilities, não uma seq
 
 ## Blender e Unity
 
-Blender e Unity devem continuar como adapters especializados, reutilizando identidade, target, grants, auditoria e transporte do OrdaX MCP.
+Blender e Unity devem continuar como adapters especializados, reutilizando identidade, target, grants, auditoria e transporte do Forge MCP.
 
 Não duplicar backend, autenticação ou fila para cada aplicação. O adapter define operações semânticas específicas; o Control Plane continua sendo a fronteira comum.
 
@@ -376,7 +376,7 @@ A primeira versão pode ser chamada de **básico completo** quando um usuário a
 
 > abra meu projeto, leia e altere os arquivos necessários, mostre o diff, rode o preview, teste a interface, confira o resultado e prepare o commit.
 
-A prova deve usar o OrdaX MCP e o Runtime oficiais, com OAuth, grants, política local e auditoria, sem Desktop Commander como dependência normal e sem bypass via shell.
+A prova deve usar o Forge MCP e o Runtime oficiais, com OAuth, grants, política local e auditoria, sem Desktop Commander como dependência normal e sem bypass via shell.
 
 ## Relação com OrdaX Central
 

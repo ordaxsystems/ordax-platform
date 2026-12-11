@@ -1,8 +1,8 @@
-# OrdaX MCP — endpoint canônico e papel arquitetural
+# Forge MCP — endpoint canônico e papel arquitetural
 
 ## Serviço oficial
 
-**Identidade externa:** `OrdaX`  
+**Identidade externa:** `Forge MCP`
 **Tipo no ChatGPT:** servidor MCP personalizado  
 **Endpoint canônico:** `https://mcp.ordax.com.br/mcp`  
 **Worker:** `ordax-mcp`  
@@ -12,9 +12,15 @@
 **Auth:** OAuth 2.1 / Supabase Auth  
 **Autoridade persistente:** PostgreSQL via Hyperdrive `POSTGRES`
 
-A nomenclatura de produto é **Servidor MCP personalizado do OrdaX** ou, de forma curta, **OrdaX MCP**. A área da interface do ChatGPT pode aparecer sob “Plugins”, e o repositório ainda contém arquivos internos com `plugin` no nome por compatibilidade de empacotamento/review, mas isso não muda a identidade da integração.
+A nomenclatura de produto é **Forge MCP**. O Worker `ordax-mcp` permanece como identificador interno de infraestrutura, não como nome apresentado ao cliente. A área da interface do ChatGPT pode aparecer sob “Plugins”, e o repositório ainda contém arquivos internos com `plugin` no nome por compatibilidade de empacotamento/review, mas isso não muda a identidade da integração.
+
+**Transportes do mesmo produto:** o adaptador local `stdio` é iniciado pelo host MCP e não exige OAuth; o adaptador remoto Streamable HTTP em `https://mcp.ordax.com.br/mcp` exige OAuth 2.1 e mantém grants/identidade do cliente. São duas formas de entrada do mesmo Forge MCP, com fronteiras de segurança distintas — não dois produtos nem dois servidores públicos.
 
 A configuração e o fluxo de atualização estão em [CHATGPT-CUSTOM-MCP-SERVER.md](CHATGPT-CUSTOM-MCP-SERVER.md).
+
+## OAuth e diagnóstico de 401
+
+`product_token_claims_invalid` é emitido quando o bearer JWT falha em um dos claims pré-verificados: `iss`, `aud`, `sub`, `exp`, `nbf`. A descoberta OAuth publicada aponta para o issuer Supabase canônico e o audience esperado é `authenticated`; isso confirma a configuração anunciada, mas não revela os claims do token recebido pelo Worker. A instrumentação candidata registra somente a categoria de falha e o `cf-ray` para correlação — nunca token, subject, client ID ou valores dos claims.
 
 ## Estado e fontes canônicas — 13/11/2026
 
@@ -203,7 +209,7 @@ A economia real depende da frequência de replays terminais e não deve
 ser declarada como uma porcentagem de Hyperdrive antes de medir a
 composição de carga.
 
-### Forge App pelo OrdaX MCP: leitura direta de recibo autorizado — 21/11/2026
+### Forge App pelo Forge MCP: leitura direta de recibo autorizado — 21/11/2026
 
 A ferramenta `forge_action_status` não executa `mcp_resolve` antes do
 `mcp_get`. A resolução da instância era descartada nesse caminho: o recibo

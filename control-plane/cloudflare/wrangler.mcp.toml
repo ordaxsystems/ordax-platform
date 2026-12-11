@@ -1,4 +1,4 @@
-# Canonical OrdaX MCP release target. Not the legacy D1 Control Plane.
+# Canonical Forge MCP remote HTTP release target. Worker resource id remains ordax-mcp; not the legacy D1 Control Plane.
 # This config is NOT a deployment authorization. Gate requires real E2E
 # identity, device enrolment, trusted session attestation and verified DNS/TLS.
 # workers.dev is enabled only as the path-restricted trusted Product client

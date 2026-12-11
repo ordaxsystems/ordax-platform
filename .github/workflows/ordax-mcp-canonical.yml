@@ -1,7 +1,7 @@
 # Official MCP release candidate. Pull requests compile the exact canonical
 # interactive candidate but never deploy it. Production release remains blocked
 # until the real trusted-session/grant E2E evidence is promoted explicitly.
-name: OrdaX MCP Canonical Candidate
+name: Forge MCP Canonical Candidate
 
 on:
   pull_request:

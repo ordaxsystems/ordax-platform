@@ -1,15 +1,15 @@
-# OrdaX no ChatGPT — servidor MCP personalizado
+# Forge MCP no ChatGPT — servidor MCP personalizado
 
 Este documento é a referência canônica para a integração direta do OrdaX com o ChatGPT.
 
 ## Nomenclatura oficial
 
-No produto e na documentação voltada ao usuário, a integração deve ser chamada de **Servidor MCP personalizado do OrdaX** (ou, de forma curta, **OrdaX MCP**).
+No produto e na documentação voltada ao usuário, a integração deve ser chamada de **Forge MCP** (ou, de forma curta, **Forge MCP**).
 
 No ChatGPT, a entrada fica atualmente na área **Plugins**, mas a ação exibida pela interface é **Adicionar servidor MCP personalizado**. Portanto:
 
 - **servidor MCP personalizado** é o objeto que o usuário conecta;
-- **OrdaX MCP** é o serviço remoto que implementa o protocolo e publica as tools;
+- **Forge MCP** é o serviço remoto que implementa o protocolo e publica as tools;
 - `https://mcp.ordax.com.br/mcp` é o endpoint canônico e permanente;
 - **OrdaX Runtime** executa, no dispositivo autorizado, as ações que exigem acesso local;
 - **Control Plane** resolve OAuth, identidade, targets, grants, auditoria e coordenação;
@@ -23,7 +23,7 @@ Configuração canônica:
 
 | Campo | Valor |
 | --- | --- |
-| Nome | OrdaX |
+| Nome | Forge MCP |
 | Tipo | Servidor MCP personalizado |
 | URL do servidor | `https://mcp.ordax.com.br/mcp` |
 | Transporte | Streamable HTTP |
@@ -44,7 +44,7 @@ ChatGPT do usuário
 
 O ChatGPT não acessa `localhost` diretamente e não recebe uma credencial mestra do dispositivo. Descoberta do target, autorização de capability e permissão local são etapas distintas.
 
-## Capacidades Forge publicadas pelo OrdaX MCP
+## Capacidades Forge publicadas pelo Forge MCP
 
 O Forge não possui mais um servidor MCP público separado. A única conexão MCP que o usuário adiciona ao ChatGPT é **OrdaX**, por meio de `https://mcp.ordax.com.br/mcp`, com uma sessão OAuth e uma descoberta única de ferramentas.
 
@@ -54,7 +54,7 @@ Fluxo canônico:
 ChatGPT do usuário
   -> OAuth OrdaX
   -> https://mcp.ordax.com.br/mcp
-  -> OrdaX MCP / Control Plane / grants / auditoria
+  -> Forge MCP / Control Plane / grants / auditoria
        ├─ ferramentas nativas do OrdaX Runtime
        └─ adaptador interno do Forge App
             -> vínculo persistente conta + cliente OAuth -> instância Forge
@@ -66,14 +66,16 @@ ChatGPT do usuário
 Regras de produto e autoridade:
 
 - não cadastrar um segundo servidor MCP, não solicitar uma segunda conexão OAuth e não manter um catálogo público Forge separado;
-- o OrdaX MCP é a única entrada, identidade, descoberta, roteamento e fronteira de autorização do ChatGPT;
+- o Forge MCP é a única entrada, identidade, descoberta, roteamento e fronteira de autorização do ChatGPT;
 - as ferramentas exclusivas do Forge continuam sendo fornecidas pelo App instalado e encaminhadas pelo adaptador interno, usando a mesma identidade OAuth e os recibos PostgreSQL existentes;
 - o Core/SQLite do Forge continua sendo a autoridade dos dados do produto (Tasks, Pages, conteúdo, runs e workspace local). A consolidação da entrada MCP **não** transfere esses dados para outra base nem duplica a autoridade;
 - a presença do Forge é confirmada pelo heartbeat físico; instâncias offline/stale não recebem execução, e a seleção explícita de instância continua protegida por compare-and-swap;
 - as ferramentas Forge são descobertas junto às ferramentas OrdaX em um único `tools/list`. O nome `forge_status` permanece reservado para o estado nativo do OrdaX Runtime; o status do App Forge é publicado como `forge_app_status`;
-- as rotas de registro, presença, lease e recibo do App são transporte interno sob o hostname canônico do OrdaX MCP, não um segundo endpoint MCP para o usuário;
+- as rotas de registro, presença, lease e recibo do App são transporte interno sob o hostname canônico do Forge MCP, não um segundo endpoint MCP para o usuário;
 
 O antigo Cloudflare Access app, o CNAME `cfargotunnel.com` e o Tunnel por máquina foram retirados em 14/11/2026. Não recriá-los como fallback.
+
+A lista de projetos não é hardcoded. O MCP usa `projects_list` para consultar projetos já autorizados e, conforme a solicitação do usuário, descobre/vincula um diretório existente (`project_import`) ou cria um novo (`project_create`). Se o projeto não puder ser identificado pela solicitação, deve pedir esclarecimento; não escolhe o primeiro diretório nem registra todos os repositórios automaticamente.
 
 ## Atualização
 
@@ -106,7 +108,7 @@ OAuth só deve exigir nova autorização quando a própria sessão, consentiment
 
 ## Superfície publicada e snapshot do ChatGPT (19/10/2026 UTC)
 
-O Worker OrdaX MCP publicou **37 ferramentas** na revisão `2026-10-18.3` (30 de sessão/computador + sete de terminal/processos de projeto). **Esse é um retrato datado**, não outro catálogo para manutenção. As fontes executáveis de verdade permanecem `control-plane/cloudflare/src/mcp_http.ts` (contratos `tools/list`) e `control-plane/cloudflare/src/product_mcp_entry.ts` (allowlist do endpoint); os testes canônicos validam a lista exata.
+O Worker Forge MCP publicou **37 ferramentas** na revisão `2026-10-18.3` (30 de sessão/computador + sete de terminal/processos de projeto). **Esse é um retrato datado**, não outro catálogo para manutenção. As fontes executáveis de verdade permanecem `control-plane/cloudflare/src/mcp_http.ts` (contratos `tools/list`) e `control-plane/cloudflare/src/product_mcp_entry.ts` (allowlist do endpoint); os testes canônicos validam a lista exata.
 
 As sete tools adicionais são `terminal_exec`, `process_start`, `process_status`, `process_list`, `process_logs`, `process_write_stdin` e `process_stop`. Não confundir **`computer_processes`**, leitura de processos do Windows com grant `computer-observe`, com as ações nativas **`process_*`**, vinculadas a projeto e autorizadas separadamente. Ferramentas publicadas **não** são prova de grant nem de suporte do Runtime instalado.
 
@@ -117,7 +119,7 @@ Um app conectado ao ChatGPT pode manter um **snapshot anterior de schemas de fer
 Procedimento oficial para **o mesmo app**:
 
 1. Confirmar o Worker no endpoint canônico e os gates de `tools/list` e `/ready`. Não trocar a URL nem registrar um segundo MCP.
-2. Abrir **ChatGPT → Configurações → Plugins → OrdaX MCP → Atualizar/Refresh** (a localização/texto exato podem variar conforme a interface). A atualização de ferramentas deve ser feita na **conexão do app**, não no plugin legado de outro ID.
+2. Abrir **ChatGPT → Configurações → Plugins → Forge MCP → Atualizar/Refresh** (a localização/texto exato podem variar conforme a interface). A atualização de ferramentas deve ser feita na **conexão do app**, não no plugin legado de outro ID.
 3. Revisar as sete novas ações e o escopo solicitado; não aprovar grants de execução implicitamente. Abrir uma nova conversa e selecionar o **mesmo app**; verificar os nomes das sete ações no catálogo efetivamente disponibilizado ao cliente.
 4. Se não existir opção de atualização no app conectado, usar o fluxo oficial de gestão/república do **próprio app Apps SDK**, preservando o registro original e a identidade OAuth. A alteração de metadados de um pacote app-backed não modifica seu registro de ferramentas; não criar cópias ou trocar o endpoint.
 5. Validar separadamente o estado do target por `ordax_targets` e os grants canônicos `project-native-terminal` e `project-native-process` associados ao projeto/Space. Na ausência dos grants, as tools **devem negar** execução. Com grants e Runtime compatível, testar autorização, ação e recibo.
@@ -184,7 +186,7 @@ Esse gate precisa passar sem Desktop Commander como dependência normal do produ
 - conexão e arquitetura: `docs/PRODUCT_MCP_CONNECT.md`;
 - configuração de empacotamento compatível com clientes MCP: `plugins/ordax-chatgpt/mcp.json`.
 
-Arquivos históricos que usam a palavra `plugin` podem permanecer enquanto forem necessários para compatibilidade de build/review. Novos documentos e comunicação de produto devem usar **Servidor MCP personalizado do OrdaX / OrdaX MCP** como nomenclatura canônica.
+Arquivos históricos que usam a palavra `plugin` podem permanecer enquanto forem necessários para compatibilidade de build/review. Novos documentos e comunicação de produto devem usar **Forge MCP / Forge MCP** como nomenclatura canônica.
 
 ## Seleção explícita de instância Forge
 
