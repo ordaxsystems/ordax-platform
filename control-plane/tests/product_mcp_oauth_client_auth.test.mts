@@ -65,7 +65,7 @@ async function verifyWithMockIssuer(
   // Every mocked issuer rotates its signing key. Give each fixture a
   // distinct JWKS URL so the production cache is tested without letting an
   // earlier test's public key leak into a later independent fake issuer.
-  config.PRODUCT_AUTH_JWKS_URL = originalJwksUrl + "?fixture=" + ++mockIssuerGeneration;
+  config.PRODUCT_AUTH_JWKS_URL = issuer + "/.well-known/jwks-fixture-" + ++mockIssuerGeneration + ".json";
   globalThis.fetch = async () => Response.json({ keys: [pair.publicJwk] });
   try {
     await callback(pair.keys.privateKey);
@@ -80,7 +80,7 @@ test("repeated JWT verification reuses JWKS without caching authentication", asy
   const oldFetch = globalThis.fetch;
   const originalJwksUrl = config.PRODUCT_AUTH_JWKS_URL;
   let fetches = 0;
-  config.PRODUCT_AUTH_JWKS_URL = originalJwksUrl + "?reuse=" + ++mockIssuerGeneration;
+  config.PRODUCT_AUTH_JWKS_URL = issuer + "/.well-known/jwks-reuse-" + ++mockIssuerGeneration + ".json";
   globalThis.fetch = async () => {
     fetches++;
     return Response.json({ keys: [pair.publicJwk] });

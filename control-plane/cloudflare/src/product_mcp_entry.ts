@@ -28,7 +28,7 @@ import {
   pruneProductMcpUsage,
   type ProductPostgresEnv,
 } from "./product_postgres_store.ts";
-import { checkCanonicalProductOAuthDiscovery } from "./product_oauth_readiness.ts";
+import { checkProductOAuthDiscovery } from "./product_oauth_readiness.ts";
 import {
   handleProductDeviceCentralSession,
   openCentralSessionFromMcp,
@@ -457,7 +457,7 @@ export function createCanonicalProductMcpGateway(
           supports_remote_actions: false, error: "platform_mcp_unconfigured",
         }, 503);
       }
-      const discovery = await checkCanonicalProductOAuthDiscovery(String(env.PRODUCT_AUTH_ISSUER), discoveryFetch);
+      const discovery = await checkProductOAuthDiscovery(String(env.PRODUCT_AUTH_ISSUER), discoveryFetch);
       // OAuth metadata alone is NOT database readiness. During the Hyperdrive
       // outage, discovery was healthy while all target/heartbeat SQL failed.
       // Do not add a second connection authority or synthesize device state.
