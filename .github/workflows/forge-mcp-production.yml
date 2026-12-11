@@ -168,7 +168,7 @@ jobs:
           assert ready.get('postgres_ready') is True, ready
           assert ready.get('supports_attested_remote_reads') is True, ready
           assert ready.get('supports_remote_actions') is True, ready
-          print('ORDAX_MCP_PUBLIC_ATTESTED_INTERACTIVE_SMOKE=PASS')
+          print('FORGE_MCP_PUBLIC_ATTESTED_INTERACTIVE_SMOKE=PASS')
           PY
 
       - name: Verify workers.dev is trusted Forge MCP ingress and never a second MCP endpoint
@@ -218,4 +218,4 @@ jobs:
           status="$(request_status owner_grants POST /v3/owner/remote-grant-groups '{}')"
           require_status owner_grants "$status" '400 401 403'
 
-          echo 'ORDAX_MCP_TRUSTED_CLIENT_INGRESS_LIVE=PASS'
+          echo 'FORGE_MCP_TRUSTED_CLIENT_INGRESS_LIVE=PASS'
