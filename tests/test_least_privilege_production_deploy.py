@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class LeastPrivilegeProductionDeployTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.workflow = (ROOT / ".github/workflows/ordax-mcp-validation-deploy.yml").read_text(encoding="utf-8")
+        cls.workflow = (ROOT / ".github/workflows/forge-mcp-production.yml").read_text(encoding="utf-8")
         cls.deploy = cls.workflow.split("  deploy-production:", 1)[1]
         cls.wrangler = tomllib.loads(
             (ROOT / "control-plane/cloudflare/wrangler.mcp.toml").read_text(encoding="utf-8")
