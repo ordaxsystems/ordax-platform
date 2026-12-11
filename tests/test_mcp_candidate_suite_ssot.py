@@ -12,7 +12,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "scripts/cloudflare/run_mcp_candidate_tests.sh"
 WORKFLOWS = (
-    ROOT / ".github/workflows/ordax-mcp-validation-deploy.yml",
+    ROOT / ".github/workflows/forge-mcp-production.yml",
     ROOT / ".github/workflows/ordax-mcp-canonical.yml",
     ROOT / ".github/workflows/product-mcp-canary.yml",
 )
@@ -91,7 +91,7 @@ class CanonicalMcpCandidateSuiteTests(unittest.TestCase):
         push = push.split("\n\npermissions:\n", 1)[0]
         self.assertNotIn('"control-plane/tests/*.test.mts"', push)
         self.assertNotIn('"tests/test_mcp_candidate_suite_ssot.py"', push)
-        self.assertNotIn('".github/workflows/ordax-mcp-validation-deploy.yml"', push)
+        self.assertNotIn('".github/workflows/forge-mcp-production.yml"', push)
         for validation_only in (
             '"tests/test_canonical_mcp_release.py"',
             '"scripts/cloudflare/check_mcp_release.py"',
@@ -107,7 +107,7 @@ class CanonicalMcpCandidateSuiteTests(unittest.TestCase):
         for path in (
             ROOT / ".github/workflows/control-plane-ci.yml",
             ROOT / ".github/workflows/ordax-mcp-canonical.yml",
-            ROOT / ".github/workflows/ordax-mcp-validation-deploy.yml",
+            ROOT / ".github/workflows/forge-mcp-production.yml",
         ):
             source = path.read_text("utf-8")
             self.assertIn("deploy --dry-run --config wrangler.mcp.toml", source)
