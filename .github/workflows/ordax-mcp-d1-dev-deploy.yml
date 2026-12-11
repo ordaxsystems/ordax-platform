@@ -109,7 +109,8 @@ jobs:
           assert health.get("ok") is True, health
           assert health.get("backend") == "cloudflare-d1", health
           assert health.get("postgres_dependency") is False, health
-          assert health.get("supabase_dependency") is False, health
+          assert health.get("supabase_database_dependency") is False, health
+          assert health.get("supabase_auth_dependency") is True, health
 
           status, listed = request_json("/mcp", {
               "jsonrpc": "2.0", "id": 1, "method": "tools/list"
