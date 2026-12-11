@@ -5,7 +5,6 @@ on:
   push:
     branches: [main]
     paths:
-      - ".github/workflows/forge-mcp-production.yml"
       - "scripts/cloudflare/check_mcp_release.py"
       - "scripts/cloudflare/assert_canonical_mcp_bundle.py"
       - "scripts/cloudflare/run_mcp_candidate_tests.sh"
