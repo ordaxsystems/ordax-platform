@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = ROOT / ".github" / "workflows" / "ordax-mcp-validation-deploy.yml"
+WORKFLOW = ROOT / ".github" / "workflows" / "forge-mcp-production.yml"
 GUARD = ROOT / "scripts" / "cloudflare" / "check_mcp_release.py"
 
 
