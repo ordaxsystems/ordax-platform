@@ -127,7 +127,7 @@ CREATE TABLE ordax_workspace_resource_bindings_v2 (
   workspace_session_id TEXT NOT NULL
     CHECK(length(workspace_session_id) BETWEEN 1 AND 180 AND workspace_session_id NOT GLOB '*[^A-Za-z0-9_-]*'),
   device_id TEXT NOT NULL REFERENCES product_devices(device_id) ON DELETE RESTRICT
-    CHECK(length(device_id)=36 AND device_id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f]-4[0-9a-f][0-9a-f][0-9a-f]-[89ab][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
+    CHECK(length(device_id)=36 AND device_id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-4[0-9a-f][0-9a-f][0-9a-f]-[89ab][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
   issued_by TEXT NOT NULL DEFAULT 'trusted-runtime-picker' CHECK(issued_by='trusted-runtime-picker'),
   issued_at_ms INTEGER NOT NULL,
   expires_at_ms INTEGER NOT NULL,
