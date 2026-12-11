@@ -5,10 +5,6 @@ on:
   push:
     branches: [main]
     paths:
-      - "scripts/cloudflare/check_mcp_release.py"
-      - "scripts/cloudflare/assert_canonical_mcp_bundle.py"
-      - "scripts/cloudflare/run_mcp_candidate_tests.sh"
-      - "scripts/cloudflare/probe_live_product_mcp.py"
       - "control-plane/cloudflare/wrangler.mcp.toml"
       - "control-plane/cloudflare/production-foundation.json"
       - "control-plane/cloudflare/src/product_mcp_entry.ts"
