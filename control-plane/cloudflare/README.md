@@ -114,15 +114,11 @@ antes de atribuir reducoes de consumo ao codigo.
 
 O workflow [`forge-mcp-production.yml`](../../.github/workflows/forge-mcp-production.yml) é a **única esteira de publicação** do Worker MCP. Faz checkout do SHA canônico, testa o candidato, valida release e bundle exatos, exige `main` atualizada e token Cloudflare somente na fase de publicação, realiza deploy via `wrangler.mcp.toml` e verifica o serviço publicamente. Não provisiona Worker alternativo, D1 ou recursos de produção adicionais.
 
-O release mantém dois estados separados:
-
-1. **Primeira homologação E2E completa:** só poderá ser marcada pronta quando houver evidências independentes reais de OAuth/consent, dispositivos, grants, ações, múltiplos dispositivos e isolamento.
-2. **Manutenção do Worker MCP já publicado:** pode ser autorizada pelo gate próprio apenas com identidade canônica, candidate validation e comprovação da autoridade existente. Não transforma provas ausentes em E2E aprovado.
+A publicação tem **um único gate de produção**: evidências independentes reais de OAuth/consent, identidade de dispositivos, grants, ações, múltiplos dispositivos, receipts e isolamento. Candidate validation e smoke público nunca autorizam manutenção ou publicação por si sós. Enquanto qualquer prova faltar, o job de produção é omitido; não existe bypass para atualizar o Worker publicado.
 
 Verificações disponíveis:
-- `python scripts/cloudflare/check_mcp_release.py --inspect`: lê o estado de primeira homologação (bloqueios continuam explícitos).
+- `python scripts/cloudflare/check_mcp_release.py --inspect`: lê o estado do gate de produção (bloqueios continuam explícitos).
 - `python scripts/cloudflare/check_mcp_release.py --validation-candidate`: valida candidato **sem autorizar produção**.
-- `python scripts/cloudflare/check_mcp_release.py --maintenance-upgrade`: autoriza somente manutenção da instância publicada se todos os requisitos forem atendidos.
 - `python scripts/cloudflare/probe_live_product_mcp.py`: smoke HTTPS público sem segredos. **Não prova consent OAuth, grant físico, execução ou multi-device E2E**.
 - `scripts/cloudflare/run_mcp_candidate_tests.sh`: suítes de candidato. A CI aplica os checks de origem, autenticação, permissões e bundle.
 
