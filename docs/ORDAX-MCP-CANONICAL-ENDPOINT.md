@@ -1,22 +1,29 @@
-# OrdaX MCP — endpoint canônico e papel arquitetural
+# Forge MCP — endpoint canônico e papel arquitetural
 
 ## Serviço oficial
 
-**Identidade externa:** `OrdaX`  
+**Identidade externa:** Forge MCP
 **Tipo no ChatGPT:** servidor MCP personalizado  
 **Endpoint canônico:** `https://mcp.ordax.com.br/mcp`  
-**Worker:** `ordax-mcp`  
+**Worker:** ordax-mcp (slug tecnico existente; nao e nome de produto)
 **Owner de código:** `ordaxsystems/ordax-platform`  
 **Entrypoint:** `control-plane/cloudflare/src/product_mcp_entry.ts`  
 **Transporte:** Streamable HTTP  
 **Auth:** OAuth 2.1 / Supabase Auth  
 **Autoridade persistente:** PostgreSQL via Hyperdrive `POSTGRES`
 
-A nomenclatura de produto é **Servidor MCP personalizado do OrdaX** ou, de forma curta, **OrdaX MCP**. A área da interface do ChatGPT pode aparecer sob “Plugins”, e o repositório ainda contém arquivos internos com `plugin` no nome por compatibilidade de empacotamento/review, mas isso não muda a identidade da integração.
+A nomenclatura atual de produto \u00e9 **Forge MCP**. O nome antigo OrdaX MCP \u00e9 hist\u00f3rico. A \u00e1rea da interface do ChatGPT pode aparecer sob Plugins e o reposit\u00f3rio ainda cont\u00e9m arquivos internos com plugin no nome por compatibilidade de empacotamento/review; isso n\u00e3o muda a identidade da integra\u00e7\u00e3o.
 
 A configuração e o fluxo de atualização estão em [CHATGPT-CUSTOM-MCP-SERVER.md](CHATGPT-CUSTOM-MCP-SERVER.md).
 
 ## Estado e fontes canônicas — 13/11/2026
+
+### Rechecagem operacional — 11/12/2026
+
+- GET /health: 200; o Worker responde e informa auth/postgres configurados.
+- GET /ready: 503; oauth_discovery_ready=true, postgres_ready=false, error=product_postgres_unavailable.
+- A identidade remota Forge MCP ainda nao foi promovida/deployada. A prontidao de banco e gate obrigatorio; nao relaxar o guard nem declarar corte remoto concluido.
+- O endpoint estavel continua https://mcp.ordax.com.br/mcp e o unico Worker continua ordax-mcp.
 
 O contrato oficial continua em `control-plane/cloudflare/production-foundation.json#mcp_release`, com PostgreSQL/Hyperdrive, OAuth 2.1, domínio `mcp.ordax.com.br` e um único Worker `ordax-mcp`. `supports_remote_actions=true` não significa `deployment_ready=true`: o guard de produção exige provas autenticadas de grants, atestação e ações reais.
 
@@ -88,7 +95,7 @@ Não criar `/mcp-v2`, `/mcp-v3` ou um novo cadastro apenas para versionar ferram
 O MCP canônico pertence ao **Modo 1 — ChatGPT direto do usuário** descrito em `docs/ORDAX-AI-CONNECTION-MODES.md`.
 
 ```text
-Usuário -> conta ChatGPT do usuário -> MCP OrdaX -> Runtime autorizado
+Usuário -> conta ChatGPT do usuário -> Forge MCP -> Runtime autorizado
 ```
 
 Neste modo, o OrdaX não recebe a mensagem do usuário para chamar um modelo em nome dele. O ChatGPT já é o ambiente de conversa/inferência e chama o MCP somente para acessar capacidades OrdaX.

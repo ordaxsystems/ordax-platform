@@ -10,7 +10,7 @@ A [entrada canônica da documentação transversal](https://github.com/ordaxsyst
 - Alterações cross-repo devem atualizar a autoridade primária e somente os links/consumidores afetados, sem sincronização artificial de versões, rebuilds ou PRs.
 
 
-Canonical remote platform repository for OrdaX: provider-neutral Control Plane, OrdaX MCP, PostgreSQL/Supabase integration, Cloudflare edge foundation and provider connectors.
+Canonical remote platform repository for OrdaX: provider-neutral Control Plane, Forge MCP remote transport, PostgreSQL/Supabase integration, Cloudflare edge foundation and provider connectors.
 
 ## Estado de continuidade MCP / Aura — 04/11/2026
 
@@ -46,7 +46,7 @@ habilitado em cada Device ou visível na conexão existente.
 
 ## ChatGPT integration
 
-The user-facing integration with ChatGPT is the **OrdaX custom MCP server** (**OrdaX MCP**), not a separate OrdaX “plugin” product.
+The user-facing product identity for the ChatGPT custom MCP server is **Forge MCP**. Its canonical endpoint remains https://mcp.ordax.com.br/mcp (Streamable HTTP + OAuth 2.1). The existing Cloudflare Worker keeps the infrastructure slug ordax-mcp; do not create a second Worker or public endpoint. Platform owns the remote transport, OAuth verification, grants, queue/status, audit and tool projection; Forge owns project-tool semantics and Store/Tasks/Pages; Runtime owns execution on the authorized device. The former OrdaX MCP name is historical product nomenclature, not an instruction to deploy a second service.
 
 Current ChatGPT setup:
 
@@ -75,7 +75,7 @@ The canonical MCP endpoint belongs to the direct-user ChatGPT path:
 User's ChatGPT
   -> OAuth
   -> https://mcp.ordax.com.br/mcp
-  -> OrdaX Control Plane / grants / audit
+  -> Forge MCP Control Plane / grants / audit
   -> authorized OrdaX Runtime
   -> device capabilities
 ```

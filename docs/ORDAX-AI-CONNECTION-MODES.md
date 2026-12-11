@@ -9,7 +9,7 @@ Este documento é a referência canônica para evitar confusão entre o **MCP di
 Fluxo de conversa:
 
 ```text
-Usuário -> conta ChatGPT do próprio usuário -> MCP OrdaX -> Runtime/Studio autorizado
+Forge MCP
 ```
 
 Regras:

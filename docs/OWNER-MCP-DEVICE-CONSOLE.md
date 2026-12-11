@@ -1,4 +1,4 @@
-# OrdaX MCP — Owner device console contract v1
+# Forge MCP — Owner device console contract v1
 
 ## Canonical owners
 - Platform (ordax-platform): identity, consent, devices, grants, revocation, and session choice.
