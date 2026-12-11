@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import re
+import sqlite3
 import tomllib
 import unittest
 from pathlib import Path
@@ -15,6 +17,16 @@ OWNER_AUTH_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0003_p
 OWNER_GRANT_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0004_owner_grant_and_client_projection.sql"
 DEPLOY_WORKFLOW = ROOT / ".github/workflows/ordax-mcp-d1-dev-deploy.yml"
 TARGET_PROJECTION_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0005_product_target_discovery_projection.sql"
+FORGE_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0006_forge_gateway.sql"
+PROJECT_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0007_project_onboarding.sql"
+PROJECT_STORE = ROOT / "control-plane/cloudflare/dev/project_onboarding_d1_store.ts"
+BINDING_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0008_project_device_binding.sql"
+BINDING_STORE = ROOT / "control-plane/cloudflare/dev/project_device_binding_d1_store.ts"
+FORGE_READ_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0009_forge_read_authorization.sql"
+FORGE_READ_STORE = ROOT / "control-plane/cloudflare/dev/forge_read_authorization_d1_store.ts"
+GITHUB_AUTH_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0010_github_authority.sql"
+GITHUB_AUTH_STORE = ROOT / "control-plane/cloudflare/dev/github_authority_d1_store.ts"
+GITHUB_AUTH_ROUTES = ROOT / "control-plane/cloudflare/dev/github_authority_d1_routes.ts"
 
 
 class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
@@ -59,7 +71,7 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         self.assertEqual(bindings[0]["migrations_dir"], "d1-dev/migrations")
         self.assertFalse(any("hyperdrive" in key.lower() for key in config))
 
-    def test_development_worker_has_no_postgres_or_supabase_dependency(self) -> None:
+    def test_development_worker_has_no_postgres_or_supabase_rpc_dependency(self) -> None:
         source = WORKER.read_text(encoding="utf-8")
         config = tomllib.loads(CONFIG.read_text(encoding="utf-8"))
         self.assertNotRegex(
@@ -68,13 +80,19 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         )
         self.assertNotRegex(
             source,
-            r"(?i)\b(?:env\s*\??\.\s*POSTGRES|FORGE_SUPABASE|PRODUCT_AUTH_ISSUER|PRODUCT_AUTH_JWKS_URL)\b",
+            r"(?i)\b(?:env\s*\??\.\s*POSTGRES|FORGE_SUPABASE|ordax_forge_http_rpc_v1|/rest/v1/rpc)\b",
         )
+        self.assertIn("authenticateProductMcpClientRequest", source)
+        self.assertIn("PRODUCT_AUTH_ISSUER", source)
+        self.assertIn("PRODUCT_AUTH_JWKS_URL", config["vars"])
+        self.assertEqual(config["vars"]["PRODUCT_AUTH_AUDIENCE"], "authenticated")
         self.assertFalse(any("hyperdrive" in key.lower() for key in config))
         self.assertFalse(any(
             isinstance(value, str) and "supabase.co" in value.lower()
-            for value in config.values()
+            for key, value in config.items()
+            if key != "vars"
         ))
+        self.assertNotIn("FORGE_SUPABASE_PUBLISHABLE_KEY", config["vars"])
 
     def test_d1_reads_and_token_bound_heartbeat_write(self) -> None:
         source = WORKER.read_text(encoding="utf-8")
@@ -225,6 +243,275 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         self.assertIn("client_id TEXT PRIMARY KEY", migration)
         self.assertIn("deleted_at_ms INTEGER", migration)
 
+
+    def test_forge_d1_schema_enforces_catalog_bound_and_idempotency(self) -> None:
+        db = sqlite3.connect(":memory:")
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("CREATE TABLE product_owners(owner_user_id TEXT PRIMARY KEY)")
+        db.executescript(FORGE_MIGRATION.read_text(encoding="utf-8"))
+        owner = "123e4567-e89b-12d3-a456-426614174000"
+        instance = "123e4567-e89b-12d3-a456-426614174001"
+        client = "123e4567-e89b-12d3-a456-426614174002"
+        db.execute("INSERT INTO product_owners VALUES(?)", (owner,))
+        catalog = json.dumps([{"name": f"forge_tool_{i}"} for i in range(128)])
+        db.execute(
+            "INSERT INTO product_forge_instances(instance_id,owner_user_id,display_name,app_version,"
+            "catalog_json,catalog_digest,reported_online,created_at_ms,updated_at_ms) "
+            "VALUES(?,?,?,?,?,?,1,1,1)",
+            (instance, owner, "DEV Forge", "1.0.0", catalog, "a" * 64),
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.execute(
+                "INSERT INTO product_forge_instances(instance_id,owner_user_id,display_name,app_version,"
+                "catalog_json,catalog_digest,reported_online,created_at_ms,updated_at_ms) "
+                "VALUES(?,?,?,?,?,?,1,1,1)",
+                ("123e4567-e89b-12d3-a456-426614174003", owner, "DEV Forge", "1.0.0",
+                 json.dumps([{} for _ in range(129)]), "b" * 64),
+            )
+        db.execute(
+            "INSERT INTO product_forge_mcp_bindings(owner_user_id,client_id,instance_id,bound_at_ms) "
+            "VALUES(?,?,?,1)",
+            (owner, client, instance),
+        )
+        action = (
+            "123e4567-e89b-12d3-a456-426614174004",
+            "123e4567-e89b-12d3-a456-426614174005",
+            owner, client, instance, "forge_ping", "read", "{}", "idempotency-key-0001",
+            "queued", 1000, 1,
+        )
+        db.execute(
+            "INSERT INTO product_forge_action_requests(request_id,effect_id,owner_user_id,client_id,"
+            "instance_id,tool_name,access_mode,arguments_json,idempotency_key,status,expires_at_ms,created_at_ms) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            action,
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.execute(
+                "INSERT INTO product_forge_action_requests(request_id,effect_id,owner_user_id,client_id,"
+                "instance_id,tool_name,access_mode,arguments_json,idempotency_key,status,expires_at_ms,created_at_ms) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                ("123e4567-e89b-12d3-a456-426614174006",
+                 "123e4567-e89b-12d3-a456-426614174007", owner, client, instance,
+                 "forge_ping", "read", "{}", "idempotency-key-0001", "queued", 1000, 2),
+            )
+        db.close()
+
+
+
+    def test_project_onboarding_migration_preserves_owner_space_and_project_constraints(self) -> None:
+        db = sqlite3.connect(":memory:")
+        db.execute("PRAGMA foreign_keys=ON")
+        db.executescript(MIGRATION.read_text(encoding="utf-8"))
+        db.executescript(OWNER_AUTH_MIGRATION.read_text(encoding="utf-8"))
+        db.executescript(OWNER_GRANT_MIGRATION.read_text(encoding="utf-8"))
+        db.executescript(PROJECT_MIGRATION.read_text(encoding="utf-8"))
+        owner = "123e4567-e89b-12d3-a456-426614174000"
+        space = "123e4567-e89b-12d3-a456-426614174001"
+        project = "123e4567-e89b-12d3-a456-426614174002"
+        db.execute("INSERT INTO product_owners VALUES(?,?,?,?,?,?)",
+                   (owner, "https://issuer.example/auth/v1", owner, "active", 1, 1))
+        db.execute(
+            "INSERT INTO product_spaces(space_id,owner_user_id,name,state,created_at_ms,updated_at_ms,kind) "
+            "VALUES(?,?,?,'active',1,1,'work')", (space, owner, "Workspace"))
+        db.execute(
+            "INSERT INTO product_projects(project_id,space_id,owner_user_id,name,state,created_at_ms,updated_at_ms) "
+            "VALUES(?,?,?,?,'active',1,1)", (project, space, owner, "Project"))
+        db.execute(
+            "INSERT INTO product_project_details(project_id,created_by_user_id,kind,metadata_json,created_at_ms) "
+            "VALUES(?,?,?,'{}',1)", (project, owner, "development"))
+        self.assertEqual(
+            db.execute("SELECT kind FROM product_project_details WHERE project_id=?", (project,)).fetchone()[0],
+            "development")
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.execute(
+                "INSERT INTO product_project_details(project_id,created_by_user_id,kind,metadata_json,created_at_ms) "
+                "VALUES(?,?,?,'{}',1)", (project, owner, "invalid"))
+        db.close()
+
+    def test_project_onboarding_store_fails_closed_and_repeats_authority_at_write(self) -> None:
+        source = PROJECT_STORE.read_text(encoding="utf-8")
+        self.assertIn("ON CONFLICT(issuer,subject_id) DO NOTHING", source)
+        self.assertIn("product_owner_auth_eligibility", source)
+        self.assertIn("account_exists=1", source)
+        self.assertIn("trusted_actor_auth_ineligible", source)
+        self.assertIn("s.owner_user_id", source)
+        self.assertIn("INSERT INTO product_projects", source)
+        self.assertIn("env.DB.batch([", source)
+        self.assertIn("WHERE s.space_id=? AND s.state='active'", source)
+        self.assertIn("m.role='admin'", source)
+        worker = WORKER.read_text(encoding="utf-8")
+        self.assertIn("authenticateProductRequest", worker)
+        self.assertIn("authorizeProductOwnerIdentity", worker)
+        self.assertIn('"/v3/owner/projects"', worker)
+        self.assertIn('"/v3/owner/projects/onboarding"', worker)
+        self.assertNotIn("payload.owner_user_id", worker)
+
+
+
+    def test_project_device_binding_migration_preserves_rows_and_adds_canonical_authority(self) -> None:
+        db = sqlite3.connect(":memory:")
+        db.execute("PRAGMA foreign_keys=ON")
+        for migration in (MIGRATION, OWNER_AUTH_MIGRATION, OWNER_GRANT_MIGRATION, PROJECT_MIGRATION):
+            db.executescript(migration.read_text(encoding="utf-8"))
+        owner = "123e4567-e89b-12d3-a456-426614174000"
+        device = "123e4567-e89b-12d3-a456-426614174001"
+        space = "123e4567-e89b-12d3-a456-426614174002"
+        project = "123e4567-e89b-12d3-a456-426614174003"
+        db.execute("INSERT INTO product_owners VALUES(?,?,?,?,?,?)",
+                   (owner, "https://issuer.example/auth/v1", owner, "active", 1, 1))
+        db.execute("INSERT INTO product_devices(device_id,owner_user_id,display_name,device_kind,channel,state,token_sha256,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?,?,?,?)",
+                   (device, owner, "DEV", "desktop", "development", "active", "a" * 64, 1, 1))
+        db.execute("INSERT INTO product_spaces(space_id,owner_user_id,name,state,created_at_ms,updated_at_ms) VALUES(?,?,?,'active',1,1)",
+                   (space, owner, "Space"))
+        db.execute("INSERT INTO product_projects(project_id,space_id,owner_user_id,name,state,created_at_ms,updated_at_ms) VALUES(?,?,?,?,'active',1,1)",
+                   (project, space, owner, "Project"))
+        db.execute("INSERT INTO product_space_devices(space_id,device_id,state,access_mode,created_at_ms) VALUES(?,?,'active','execute',1)",
+                   (space, device))
+        db.execute("INSERT INTO product_project_device_bindings(project_id,device_id,state,allowed_capabilities_json,created_at_ms,updated_at_ms) VALUES(?,?,'active','[]',1,1)",
+                   (project, device))
+        db.executescript(BINDING_MIGRATION.read_text(encoding="utf-8"))
+        columns = {row[1] for row in db.execute("PRAGMA table_info(product_project_device_bindings)")}
+        self.assertTrue({"binding_id", "local_project_ref", "allowed_capabilities"} <= columns)
+        binding = db.execute("SELECT binding_id,local_project_ref,state,allowed_capabilities FROM product_project_device_bindings").fetchone()
+        self.assertTrue(binding[0])
+        self.assertIsNone(binding[1])
+        self.assertEqual(binding[2:], ("active", "[]"))
+        space_columns = {row[1] for row in db.execute("PRAGMA table_info(product_space_devices)")}
+        self.assertTrue({"granted_by_user_id", "updated_at_ms"} <= space_columns)
+        granted = db.execute("SELECT granted_by_user_id,updated_at_ms FROM product_space_devices").fetchone()
+        self.assertEqual(granted, (None, 1))
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.execute("INSERT INTO product_project_device_bindings(binding_id,project_id,device_id,local_project_ref,state,allowed_capabilities,created_at_ms,updated_at_ms) VALUES(?,?,?,?,'active','[]',2,2)",
+                       ("123e4567-e89b-12d3-a456-426614174004", project, device, "project-2"))
+        db.close()
+
+    def test_project_device_binding_store_and_routes_preserve_two_party_authority(self) -> None:
+        source = BINDING_STORE.read_text(encoding="utf-8")
+        worker = WORKER.read_text(encoding="utf-8")
+        migration = BINDING_MIGRATION.read_text(encoding="utf-8")
+        for rpc in ("createProjectDeviceBindingIntentD1", "readProjectDeviceBindingIntentsD1",
+                    "confirmProjectDeviceBindingD1"):
+            self.assertIn(rpc, source)
+        for invariant in ("product_owner_auth_eligibility", "confirmed_at_ms IS NOT NULL",
+                          "is_anonymous=0", "banned_until_ms<=?", "product_project_connections",
+                          "project_device_binding_authority_changed", "ready_without_grants",
+                          "updated_at_ms=updated_at_ms", "expires_at_ms>?", "300000"):
+            self.assertIn(invariant, source)
+        self.assertIn("product_project_device_binding_intents_pending_uq", migration)
+        self.assertIn("product_project_device_bindings_one_active_uq", migration)
+        self.assertIn("local_project_ref", migration)
+        self.assertIn("allowed_capabilities", migration)
+        self.assertIn("granted_by_user_id", migration)
+        self.assertIn('"/v3/owner/projects/device-binding-intents"', worker)
+        self.assertIn('"/v3/device/transport/project-binding-intents"', worker)
+        self.assertIn('"/v3/device/transport/project-binding-confirm"', worker)
+        self.assertIn("authenticateProductRequest", worker)
+        self.assertIn("x-ordax-device-token", worker)
+        self.assertNotIn("supabase.rpc", source)
+        self.assertNotIn("INSERT INTO product_remote_grant_groups", source)
+
+
+
+    def test_github_authority_reuses_server_oauth_pkce_and_signed_webhook_verifiers(self) -> None:
+        migration = GITHUB_AUTH_MIGRATION.read_text(encoding="utf-8")
+        db = sqlite3.connect(":memory:")
+        db.execute("PRAGMA foreign_keys=ON")
+        db.executescript(MIGRATION.read_text(encoding="utf-8"))
+        db.executescript(PROJECT_MIGRATION.read_text(encoding="utf-8"))
+        db.executescript(BINDING_MIGRATION.read_text(encoding="utf-8"))
+        db.executescript(migration)
+        for table in (
+            "product_owner_github_authorization_challenges",
+            "product_owner_github_repository_candidates",
+            "product_github_webhook_deliveries",
+            "product_github_authority_revocations",
+        ):
+            self.assertIsNotNone(db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name=?", (table,)
+            ).fetchone())
+        store = GITHUB_AUTH_STORE.read_text(encoding="utf-8")
+        for invariant in (
+            "PRODUCT_AUTH_ISSUER", "product_owner_auth_eligibility",
+            "product_owner_github_authorization_challenges", "status='verifying'",
+            "product_owner_github_repository_candidates", "verified_github_user_id",
+            "product_github_authority_revocations", "github_revocation_delivery_id",
+            "processed_at_ms IS NULL", "github_webhook_delivery_conflict",
+        ):
+            self.assertIn(invariant, store)
+        routes = GITHUB_AUTH_ROUTES.read_text(encoding="utf-8")
+        self.assertIn("createOwnerGithubAuthorizationHandler", routes)
+        self.assertIn("createProductGithubWebhookHandler", routes)
+        self.assertIn("createOwnerGithubAuthorizationChallengeD1", routes)
+        self.assertIn("applyGithubAuthorityRevocationD1", routes)
+        self.assertNotIn("product_github_postgres_adapter", routes)
+        owner_server = (ROOT / "control-plane/cloudflare/src/product_owner_github_authorization.ts").read_text(encoding="utf-8")
+        webhook_server = (ROOT / "control-plane/cloudflare/src/product_github_webhook.ts").read_text(encoding="utf-8")
+        for shared_server in (owner_server, webhook_server):
+            self.assertNotRegex(shared_server, r"(?m)^import\s+(?!type\s).+product_postgres_store")
+        postgres_adapter = (ROOT / "control-plane/cloudflare/src/product_github_postgres_adapter.ts").read_text(encoding="utf-8")
+        canonical_entry = (ROOT / "control-plane/cloudflare/src/product_mcp_entry.ts").read_text(encoding="utf-8")
+        self.assertIn("productGithubAuthorizationPostgresDependencies", postgres_adapter)
+        self.assertIn("productGithubWebhookPostgresDependencies", postgres_adapter)
+        self.assertIn("product_github_postgres_adapter.ts", canonical_entry)
+        self.assertIn("exchangeGithubAuthorizationCode", owner_server)
+        self.assertIn("collectVerifiedGithubRepositories", owner_server)
+        self.assertIn("GITHUB_TOKEN_URL", owner_server)
+        self.assertIn("code_challenge_method", owner_server)
+        self.assertIn("verifyGithubWebhookSignature", webhook_server)
+        self.assertIn("crypto.subtle.verify", webhook_server)
+        worker = WORKER.read_text(encoding="utf-8")
+        for symbol in (
+            "PRODUCT_OWNER_GITHUB_AUTHORIZATION_CHALLENGES_PATH",
+            "PRODUCT_OWNER_GITHUB_AUTHORIZATION_COMPLETIONS_PATH",
+            "PRODUCT_OWNER_GITHUB_REPOSITORY_CANDIDATES_PATH",
+            "PRODUCT_OWNER_GITHUB_REPOSITORY_SELECTIONS_PATH",
+            "PRODUCT_GITHUB_WEBHOOK_PATH",
+            "handleOwnerGithubAuthorizationD1",
+            "handleProductGithubWebhookD1",
+        ):
+            self.assertIn(symbol, worker)
+        for route in (
+            "/v3/owner/github/authorization-challenges",
+            "/v3/owner/github/authorization-completions",
+            "/v3/owner/github/repository-candidates",
+            "/v3/owner/github/repository-selections",
+        ):
+            self.assertIn(route, owner_server)
+        self.assertIn("/v3/github/webhook", webhook_server)
+        self.assertIn("product_github_authority_migration_guard", migration)
+        self.assertIn("COALESCE(json_type(c.metadata_json,'$.verified_at'),'null')", migration)
+        self.assertIn("github_revocation_delivery_id", migration)
+        db.close()
+
+    def test_forge_read_authorization_is_fenced_and_uses_only_d1_authority(self) -> None:
+        db = sqlite3.connect(":memory:")
+        db.execute("PRAGMA foreign_keys=ON")
+        db.executescript(MIGRATION.read_text(encoding="utf-8"))
+        migration = FORGE_READ_MIGRATION.read_text(encoding="utf-8")
+        db.executescript(migration)
+        indexes = {row[0] for row in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='index'"
+        )}
+        self.assertIn("product_action_forge_read_fence_idx", indexes)
+        self.assertIn("product_grants_forge_read_lookup_idx", indexes)
+        store = FORGE_READ_STORE.read_text(encoding="utf-8")
+        for invariant in (
+            "r.request_id=?", "r.effect_id=?", "r.attempt_id=?", "r.lease_id=?",
+            "r.execution_epoch=?", "r.agent_instance_id=?", "r.boot_id=?",
+            "r.status='running'", "r.capability='forge.app_read'",
+            "g.profile_key='forge-app-read'", "g.approved_by_user_id=r.owner_user_id",
+            "product_owner_auth_eligibility", "product_client_consents",
+            "product_oauth_clients", "d.token_sha256=?", "d.state='active'",
+            "now + 300000", "ordax.forge-read-authorization/1",
+        ):
+            self.assertIn(invariant, store)
+        self.assertNotIn("input.ownerUserId", store)
+        self.assertNotIn("input.clientId", store)
+        worker = WORKER.read_text(encoding="utf-8")
+        self.assertIn('"/v3/device/transport/forge-read-authorization"', worker)
+        self.assertIn("forgeReadAuthorizationD1", worker)
+        self.assertIn("x-ordax-device-token", worker)
+        db.close()
 
 if __name__ == "__main__":
     unittest.main()

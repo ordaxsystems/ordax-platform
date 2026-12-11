@@ -14,6 +14,8 @@ import {
   reportProductActionD1,
   replaceOwnerMcpGrantGroupD1,
   revokeOwnerMcpGrantGroupD1,
+  replaceRemoteGrantGroupD1,
+  revokeRemoteGrantGroupD1,
   listOwnerMcpDevicesD1,
   listOwnerMcpRemoteAuthorityD1,
   enqueueProductActionD1,
@@ -24,6 +26,10 @@ import {
   listCanonicalProductTargetsD1,
 } from "../cloudflare/dev/product_d1_action_store.ts";
 import { handleProductD1DeviceTransport } from "../cloudflare/dev/product_d1_device_transport.ts";
+import { handleProductOwnerGrantAdminD1 } from "../cloudflare/dev/owner_grant_admin_d1_routes.ts";
+import { handleProductD1McpActionRoutes } from "../cloudflare/dev/product_d1_mcp_action_routes.ts";
+import { handleProductOwnerActionD1Routes } from "../cloudflare/dev/product_action_d1_routes.ts";
+import { env as authEnv, owner as authOwner, token, withIssuer } from "./product_mcp_test_fixtures.mts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS = path.resolve(HERE, "../cloudflare/d1-dev/migrations");
@@ -51,6 +57,8 @@ class SqliteD1 {
     this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0003_product_owner_auth_eligibility.sql"), "utf8"));
     this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0004_owner_grant_and_client_projection.sql"), "utf8"));
     this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0005_product_target_discovery_projection.sql"), "utf8"));
+    this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0007_project_onboarding.sql"), "utf8"));
+    this.database.exec(fs.readFileSync(path.join(MIGRATIONS, "0008_project_device_binding.sql"), "utf8"));
   }
   prepare(sql) { return new SqliteStatement(this.database, sql); }
   async batch(statements) {
@@ -70,14 +78,14 @@ class SqliteD1 {
 
 const sha256 = value => createHash("sha256").update(value, "utf8").digest("hex");
 
-function fixture() {
+function fixture(ownerUserId = randomUUID(), clientId = randomUUID()) {
   const database = new SqliteD1();
   const now = Date.now();
-  const ownerId = randomUUID();
+  const ownerId = ownerUserId;
   const deviceId = randomUUID();
   const grantGroupId = randomUUID();
   const grantId = randomUUID();
-  const clientId = randomUUID();
+
   const tokenSha256 = "ab".repeat(32);
 
   database.database.prepare(
@@ -147,6 +155,117 @@ function contextFrom(job) {
     agentInstanceId: job.agent_instance_id, bootId: job.boot_id,
   };
 }
+
+
+
+test("DEV Owner action routes use the primary Owner JWT and the shared D1 action store", async () => {
+  const f = fixture(authOwner, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+  try {
+    f.database.database.prepare(
+      "UPDATE product_remote_grant_capabilities SET capability='computer.terminal_exec' WHERE grant_id=?",
+    ).run(f.grantId);
+    const jwt = await token({ client_id: null });
+    const env = { ...authEnv, DB: f.database };
+    await withIssuer(async () => {
+      const denied = await handleProductOwnerActionD1Routes(
+        new Request("https://d1-dev.example/v3/owner/actions", { method: "POST" }), env);
+      assert.equal(denied?.status, 401);
+      const create = await handleProductOwnerActionD1Routes(new Request("https://d1-dev.example/v3/owner/actions", {
+        method: "POST",
+        headers: { authorization: "Bearer " + jwt, "content-type": "application/json" },
+        body: JSON.stringify({
+          space_id: null, project_id: null, device_id: f.deviceId,
+          client_kind: "product-mcp", client_id: f.clientId,
+          capability: "computer.terminal_exec", access_mode: "write",
+          payload: { shell: true, command: "echo owner" },
+          idempotency_key: "owner-route-" + randomUUID(),
+          expires_at_ms: Date.now() + 60000,
+        }),
+      }), env);
+      assert.equal(create?.status, 200);
+      const created = await create.json();
+      assert.equal(created.ok, true);
+      assert.equal(created.status, "queued");
+
+      const status = await handleProductOwnerActionD1Routes(new Request(
+        "https://d1-dev.example/v3/owner/actions/" + created.request_id
+          + "?client_kind=product-mcp&client_id=" + f.clientId,
+        { headers: { authorization: "Bearer " + jwt } },
+      ), env);
+      assert.equal(status?.status, 200);
+      const receipt = await status.json();
+      assert.equal(receipt.ok, true);
+      assert.equal(receipt.request_id, created.request_id);
+
+      const history = await handleProductOwnerActionD1Routes(new Request(
+        "https://d1-dev.example/v3/owner/actions/recent?client_id=" + f.clientId
+          + "&device_id=" + f.deviceId + "&pending_only=true&limit=20",
+        { headers: { authorization: "Bearer " + jwt } },
+      ), env);
+      assert.equal(history?.status, 200);
+      const recent = await history.json();
+      assert.equal(recent.ok, true);
+      assert.equal(recent.actions.length, 1);
+      assert.equal(recent.actions[0].request_id, created.request_id);
+    });
+  } finally { f.database.close(); }
+});
+
+test("DEV Product MCP action routes reuse canonical policy and keep Owner/client scope in D1", async () => {
+  const f = fixture(authOwner, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+  try {
+    const capabilityJson = JSON.stringify(["computer.terminal_exec"]);
+    const digest = sha256(capabilityJson);
+    f.database.database.prepare(
+      "UPDATE product_remote_grant_groups SET profile_key='device-native-terminal' WHERE grant_group_id=?",
+    ).run(f.grantGroupId);
+    f.database.database.prepare(
+      "UPDATE product_remote_grant_capabilities SET capability='computer.terminal_exec' WHERE grant_id=?",
+    ).run(f.grantId);
+    f.database.database.prepare(
+      "UPDATE product_device_presence SET capabilities_json=?,capability_digest=?,capability_manifest_digest=? WHERE device_id=?",
+    ).run(capabilityJson, digest, digest, f.deviceId);
+    const jwt = await token();
+    const env = { ...authEnv, DB: f.database };
+    await withIssuer(async () => {
+      const denied = await handleProductD1McpActionRoutes(new Request("https://d1-dev.example/v3/mcp/actions", { method: "POST" }), env);
+      assert.equal(denied?.status, 401);
+      const create = await handleProductD1McpActionRoutes(new Request("https://d1-dev.example/v3/mcp/actions", {
+        method: "POST",
+        headers: { authorization: "Bearer " + jwt, "content-type": "application/json" },
+        body: JSON.stringify({
+          device_id: f.deviceId, action: "computer.terminal_exec",
+          arguments: { shell: true, command: "echo d1" }, project: null, space_id: null,
+        }),
+      }), env);
+      assert.equal(create?.status, 202);
+      const created = await create.json();
+      assert.equal(created.ok, true);
+      assert.equal(created.device_id, f.deviceId);
+      assert.equal(created.status, "queued");
+
+      const status = await handleProductD1McpActionRoutes(new Request(
+        "https://d1-dev.example/v3/mcp/actions/" + created.request_id,
+        { headers: { authorization: "Bearer " + jwt } },
+      ), env);
+      assert.equal(status?.status, 200);
+      const receipt = await status.json();
+      assert.equal(receipt.ok, true);
+      assert.equal(receipt.action.request_id, created.request_id);
+      assert.equal(receipt.action.status, "queued");
+
+      const history = await handleProductD1McpActionRoutes(new Request(
+        "https://d1-dev.example/v3/mcp/actions/recent?device_id=" + f.deviceId + "&pending_only=true&limit=20",
+        { headers: { authorization: "Bearer " + jwt } },
+      ), env);
+      assert.equal(history?.status, 200);
+      const recent = await history.json();
+      assert.equal(recent.ok, true);
+      assert.equal(recent.actions.length, 1);
+      assert.equal(recent.actions[0].request_id, created.request_id);
+    });
+  } finally { f.database.close(); }
+});
 
 test("Device HTTP transport is token-authenticated and preserves the full action fence", async () => {
   const f = fixture();
@@ -490,13 +609,13 @@ test("Owner Project grants require active admin, executable Space device and pro
       "VALUES(?,?,?,?,'active',?,?)",
     ).run(projectId, spaceId, f.ownerId, "Project", now, now);
     f.database.database.prepare(
-      "INSERT INTO product_space_devices(space_id,device_id,state,access_mode,created_at_ms) " +
-      "VALUES(?,?,'active','execute',?)",
-    ).run(spaceId, f.deviceId, now);
+      "INSERT INTO product_space_devices(space_id,device_id,state,access_mode,created_at_ms,granted_by_user_id,updated_at_ms) " +
+      "VALUES(?,?,'active','execute',?,?,?)",
+    ).run(spaceId, f.deviceId, now, f.ownerId, now);
     f.database.database.prepare(
-      "INSERT INTO product_project_device_bindings(project_id,device_id,state,allowed_capabilities_json,created_at_ms,updated_at_ms) " +
-      "VALUES(?,?,'active',?,?,?)",
-    ).run(projectId, f.deviceId, JSON.stringify(["computer.terminal"]), now, now);
+      "INSERT INTO product_project_device_bindings(binding_id,project_id,device_id,local_project_ref,state,allowed_capabilities,created_at_ms,updated_at_ms) " +
+      "VALUES(?,?,?,NULL,'active',?,?,?)",
+    ).run(randomUUID(), projectId, f.deviceId, JSON.stringify(["computer.terminal"]), now, now);
 
     const rejected = await replaceOwnerMcpGrantGroupD1(f.database, {
       ownerUserId: f.ownerId, spaceId, projectId, deviceId: f.deviceId,
@@ -528,13 +647,13 @@ test("Owner Project grants require active admin, executable Space device and pro
       "token_sha256,created_at_ms,updated_at_ms) VALUES(?,?,?,'desktop','development','active',?,?,?)",
     ).run(collaboratorDevice,collaboratorOwner,"Shared Desktop","de".repeat(32),now,now);
     f.database.database.prepare(
-      "INSERT INTO product_space_devices(space_id,device_id,state,access_mode,created_at_ms) " +
-      "VALUES(?,?,'active','execute',?)",
-    ).run(spaceId,collaboratorDevice,now);
+      "INSERT INTO product_space_devices(space_id,device_id,state,access_mode,created_at_ms,granted_by_user_id,updated_at_ms) " +
+      "VALUES(?,?,'active','execute',?,?,?)",
+    ).run(spaceId,collaboratorDevice,now,f.ownerId,now);
     f.database.database.prepare(
-      "INSERT INTO product_project_device_bindings(project_id,device_id,state,allowed_capabilities_json,created_at_ms,updated_at_ms) " +
-      "VALUES(?,?,'active',?,?,?)",
-    ).run(projectId,collaboratorDevice,JSON.stringify(["computer.terminal"]),now,now);
+      "INSERT INTO product_project_device_bindings(binding_id,project_id,device_id,local_project_ref,state,allowed_capabilities,created_at_ms,updated_at_ms) " +
+      "VALUES(?,?,?,NULL,'active',?,?,?)",
+    ).run(randomUUID(),projectId,collaboratorDevice,JSON.stringify(["computer.terminal"]),now,now);
     const sharedGrant = await replaceOwnerMcpGrantGroupD1(f.database,{
       ownerUserId:f.ownerId,spaceId,projectId,deviceId:collaboratorDevice,
       clientId:f.clientId,profileKey:"shared-project",
@@ -583,13 +702,13 @@ test("Project target projection includes a Device shared from another Owner in t
       "VALUES(?,?,?,?,'active',?,?)",
     ).run(projectId,spaceId,f.ownerId,"Shared Project",now,now);
     f.database.database.prepare(
-      "INSERT INTO product_space_devices(space_id,device_id,state,access_mode,created_at_ms) " +
-      "VALUES(?,?,'active','execute',?)",
-    ).run(spaceId,sharedDeviceId,now);
+      "INSERT INTO product_space_devices(space_id,device_id,state,access_mode,created_at_ms,granted_by_user_id,updated_at_ms) " +
+      "VALUES(?,?,'active','execute',?,?,?)",
+    ).run(spaceId,sharedDeviceId,now,f.ownerId,now);
     f.database.database.prepare(
-      "INSERT INTO product_project_device_bindings(project_id,device_id,state,allowed_capabilities_json,created_at_ms,updated_at_ms) " +
-      "VALUES(?,?,'active',?,?,?)",
-    ).run(projectId,sharedDeviceId,JSON.stringify(["computer.terminal"]),now,now);
+      "INSERT INTO product_project_device_bindings(binding_id,project_id,device_id,local_project_ref,state,allowed_capabilities,created_at_ms,updated_at_ms) " +
+      "VALUES(?,?,?,NULL,'active',?,?,?)",
+    ).run(randomUUID(),projectId,sharedDeviceId,JSON.stringify(["computer.terminal"]),now,now);
 
     const granted = await replaceOwnerMcpGrantGroupD1(f.database,{
       ownerUserId:f.ownerId,
@@ -934,5 +1053,148 @@ test("expired queued actions and orphaned running attempts are retired safely", 
       "SELECT reason,decision FROM product_action_audit WHERE request_id=? AND phase='result'",
     ).get(orphan.requestId);
     assert.deepEqual({ ...audit }, { reason: "execution_outcome_unconfirmed", decision: "deny" });
+  } finally { f.database.close(); }
+});
+
+
+test("Owner D1 grant administration reuses canonical JWT boundary and routes every admin operation to D1", async () => {
+  await withIssuer(async () => {
+    const f = fixture(authOwner);
+    try {
+      const bearer = await token({ client_id: null });
+      const routeEnv = { ...authEnv, DB: f.database };
+      const headers = { authorization: "Bearer " + bearer, "content-type": "application/json" };
+      const call = (url, init = {}) => handleProductOwnerGrantAdminD1(
+        new Request("https://mcp.example" + url, { headers, ...init }),
+        routeEnv,
+      );
+
+      const devices = await call("/v3/owner/devices");
+      assert.equal(devices.status, 200);
+      const devicesBody = await devices.json();
+      assert.equal(devicesBody.schema, "ordax.owner-mcp-devices/1");
+      assert.equal(devicesBody.devices[0].device_id, f.deviceId);
+
+      const authority = await call("/v3/owner/remote-authority?device_id=" + f.deviceId);
+      assert.equal(authority.status, 200);
+      const authorityBody = await authority.json();
+      assert.equal(authorityBody.device_id, f.deviceId);
+      assert.equal(authorityBody.grant_groups.length, 1);
+
+      const grant = await call("/v3/owner/remote-grant-groups", {
+        method: "POST",
+        body: JSON.stringify({
+          client_id: f.clientId,
+          device_id: f.deviceId,
+          profile_key: "full-computer-control",
+          space_id: null,
+          project_id: null,
+          valid_until: null,
+        }),
+      });
+      assert.equal(grant.status, 200);
+      const grantBody = await grant.json();
+      assert.equal(grantBody.ok, true);
+      assert.equal(grantBody.scope_kind, "device");
+
+      const revokedGrant = await call(
+        "/v3/owner/remote-grant-groups/" + grantBody.grant_group_id + "?client_id=" + f.clientId,
+        { method: "DELETE" },
+      );
+      assert.equal(revokedGrant.status, 200);
+      assert.equal((await revokedGrant.json()).ok, true);
+
+      const revokedDevice = await call("/v3/owner/devices/" + f.deviceId, { method: "DELETE" });
+      assert.equal(revokedDevice.status, 200);
+      assert.equal((await revokedDevice.json()).revoked, true);
+      assert.equal(f.database.database.prepare(
+        "SELECT state FROM product_devices WHERE device_id=?",
+      ).get(f.deviceId).state, "revoked");
+    } finally {
+      f.database.close();
+    }
+  });
+});
+
+test("generic D1 grant-group RPCs preserve nullable client identity and replace/revoke atomically", async () => {
+  const f = fixture();
+  try {
+    const input = {
+      ownerUserId: f.ownerId, spaceId: null, projectId: null, deviceId: f.deviceId,
+      clientKind: "ordax-web", clientId: null, profileKey: "web.default",
+      capabilities: [
+        { capability: "computer.windows", accessMode: "read" },
+        { capability: "computer.screenshot", accessMode: "read" },
+      ],
+      validUntilMs: null,
+    };
+    const first = await replaceRemoteGrantGroupD1(f.database, input);
+    assert.equal(first.ok, true);
+    assert.equal(first.capability_count, 2);
+    assert.equal(first.scope_kind, "device");
+    const stored = f.database.database.prepare(
+      "SELECT client_id,state FROM product_remote_grant_groups WHERE grant_group_id=?",
+    ).get(first.grant_group_id);
+    assert.equal(stored.client_id, "__ordax_null_client_id__");
+    assert.equal(stored.state, "active");
+
+    const second = await replaceRemoteGrantGroupD1(f.database, {
+      ...input, capabilities: [{ capability: "computer.windows", accessMode: "write" }],
+    });
+    assert.equal(second.ok, true);
+    assert.equal(f.database.database.prepare(
+      "SELECT state FROM product_remote_grant_groups WHERE grant_group_id=?",
+    ).get(first.grant_group_id).state, "revoked");
+    assert.equal(f.database.database.prepare(
+      "SELECT COUNT(*) AS count FROM product_remote_grant_capabilities WHERE grant_group_id=?",
+    ).get(second.grant_group_id).count, 1);
+
+    const revoked = await revokeRemoteGrantGroupD1(f.database, f.ownerId, second.grant_group_id);
+    assert.deepEqual(revoked, {
+      ok: true, grant_group_id: second.grant_group_id, revoked_capabilities: 1,
+    });
+    assert.equal(f.database.database.prepare(
+      "SELECT state FROM product_remote_grant_groups WHERE grant_group_id=?",
+    ).get(second.grant_group_id).state, "revoked");
+    assert.deepEqual(
+      await revokeRemoteGrantGroupD1(f.database, f.ownerId, second.grant_group_id),
+      { ok: false, error: "remote_grant_group_not_found" },
+    );
+  } finally { f.database.close(); }
+});
+
+test("generic D1 grant-group replacement rejects malformed identity, duplicate capability and ineligible Owner", async () => {
+  const f = fixture();
+  try {
+    const input = {
+      ownerUserId: f.ownerId, spaceId: null, projectId: null, deviceId: f.deviceId,
+      clientKind: "ordax-mobile", clientId: null, profileKey: "mobile.default",
+      capabilities: [{ capability: "computer.windows", accessMode: "read" }],
+      validUntilMs: null,
+    };
+    assert.deepEqual(
+      await replaceRemoteGrantGroupD1(f.database, { ...input, clientKind: "legacy" }),
+      { ok: false, error: "remote_grant_invalid" },
+    );
+    assert.deepEqual(
+      await replaceRemoteGrantGroupD1(f.database, { ...input, clientId: "short" }),
+      { ok: false, error: "remote_grant_invalid" },
+    );
+    assert.deepEqual(
+      await replaceRemoteGrantGroupD1(f.database, {
+        ...input, capabilities: [
+          { capability: "computer.windows", accessMode: "read" },
+          { capability: "computer.windows", accessMode: "write" },
+        ],
+      }),
+      { ok: false, error: "remote_grant_invalid" },
+    );
+    f.database.database.prepare(
+      "UPDATE product_owner_auth_eligibility SET confirmed_at_ms=NULL WHERE owner_user_id=?",
+    ).run(f.ownerId);
+    assert.deepEqual(
+      await replaceRemoteGrantGroupD1(f.database, input),
+      { ok: false, error: "product_owner_auth_ineligible" },
+    );
   } finally { f.database.close(); }
 });

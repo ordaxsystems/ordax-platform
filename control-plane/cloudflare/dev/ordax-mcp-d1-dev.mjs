@@ -6,10 +6,34 @@ import {
 import { canonicalDesktopSession } from "../src/product_desktop_session.ts";
 import { isCanonicalUuid } from "../src/product_remote_grant_contract.ts";
 import { readBoundedJsonObject } from "../src/request_json.ts";
+import { authenticateProductMcpClientRequest, authenticateProductRequest, authorizeProductOwnerIdentity } from "../src/product_auth.ts";
+import { createOwnerProjectD1, readOwnerProjectOnboardingStateD1 } from "./project_onboarding_d1_store.ts";
+import { createProjectDeviceBindingIntentD1, readProjectDeviceBindingIntentsD1, confirmProjectDeviceBindingD1 } from "./project_device_binding_d1_store.ts";
+import { forgeReadAuthorizationD1 } from "./forge_read_authorization_d1_store.ts";
+import {
+  handleOwnerGithubAuthorizationD1, handleProductGithubWebhookD1,
+  PRODUCT_OWNER_GITHUB_AUTHORIZATION_CHALLENGES_PATH,
+  PRODUCT_OWNER_GITHUB_AUTHORIZATION_COMPLETIONS_PATH,
+  PRODUCT_OWNER_GITHUB_REPOSITORY_CANDIDATES_PATH,
+  PRODUCT_OWNER_GITHUB_REPOSITORY_SELECTIONS_PATH,
+  PRODUCT_GITHUB_WEBHOOK_PATH,
+} from "./github_authority_d1_routes.ts";
+import { handleProjectWorkspaceResourceD1Routes } from "./project_workspace_resource_d1_routes.ts";
+import {
+  registerForgeInstance, updateForgePresence, resolveForgeMcpInstance,
+  listForgeMcpInstances, selectForgeMcpInstance, pruneForgeMcpInstances,
+  enqueueForgeAction, claimForgeAction, startForgeAction, renewForgeAction,
+  reportForgeAction, getForgeAction,
+} from "./forge_d1_store.ts";
 import {
   handleProductD1DeviceTransport,
   PRODUCT_D1_DEVICE_TRANSPORT_PREFIX,
 } from "./product_d1_device_transport.ts";
+import { handleProductOwnerGrantAdminD1, isProductOwnerGrantAdminD1Path } from "./owner_grant_admin_d1_routes.ts";
+import { handleProductD1McpActionRoutes } from "./product_d1_mcp_action_routes.ts";
+import { handleProductMcpUsageD1Routes } from "./product_d1_mcp_usage_routes.ts";
+import { handleProductDeviceSetupD1Routes } from "./product_d1_device_setup_routes.ts";
+import { handleProductOwnerActionD1Routes } from "./product_action_d1_routes.ts";
 
 const PROTOCOL_VERSION = "2025-03-26";
 const MAX_BODY_BYTES = 64 * 1024;
@@ -56,7 +80,8 @@ async function readD1Status(db) {
     database: "ordax-product-state",
     backend: "cloudflare-d1",
     postgres_dependency: false,
-    supabase_dependency: false,
+    supabase_auth_dependency: true,
+    supabase_database_dependency: false,
     schema_tables: Number(tableCount?.count ?? 0),
     counts: {
       devices: Number(counts?.devices ?? 0),
@@ -67,6 +92,162 @@ async function readD1Status(db) {
     },
     capability_scope: "read-only-development-diagnostics",
   };
+}
+
+
+const OWNER_PROJECTS_PATH = "/v3/owner/projects";
+const OWNER_PROJECT_ONBOARDING_PATH = "/v3/owner/projects/onboarding";
+const OWNER_PROJECT_DEVICE_BINDING_INTENTS_PATH = "/v3/owner/projects/device-binding-intents";
+const DEVICE_PROJECT_BINDING_INTENTS_PATH = "/v3/device/transport/project-binding-intents";
+const DEVICE_PROJECT_BINDING_CONFIRM_PATH = "/v3/device/transport/project-binding-confirm";
+const DEVICE_FORGE_READ_AUTHORIZATION_PATH = "/v3/device/transport/forge-read-authorization";
+
+async function handleOwnerProjectBindingIntent(request, env) {
+  if (request.method !== "POST") return json({ ok:false,error:"method_not_allowed" },405);
+  const identity=await authenticateProductRequest(request,env);
+  if(!identity.ok)return json({ok:false,error:identity.error},identity.status);
+  const owner=authorizeProductOwnerIdentity(identity,env);
+  if(!owner.ok)return json({ok:false,error:owner.error},owner.status);
+  const body=await readBoundedJsonObject(request,16*1024);
+  if(!body||!exactKeys(body,["project_id","device_id"])||Object.keys(body).length!==2)
+    return json({ok:false,error:"project_device_binding_intent_invalid"},400);
+  try {
+    const result=await createProjectDeviceBindingIntentD1(env,{issuer:identity.issuer,ownerUserId:owner.ownerUserId},
+      {projectId:body.project_id,deviceId:body.device_id});
+    return json(result,result.ok?200:403);
+  } catch { return json({ok:false,error:"project_device_binding_d1_unavailable"},503); }
+}
+async function handleDeviceProjectBinding(request,env,confirm=false) {
+  if(request.method!=="POST")return json({ok:false,error:"method_not_allowed"},405);
+  const deviceId=(request.headers.get("x-ordax-device-id")??"").trim().toLowerCase();
+  const token=request.headers.get("x-ordax-device-token")??"";
+  if(!isCanonicalUuid(deviceId)||token.length<32||token.length>512||/[\r\n]/.test(token))
+    return json({ok:false,error:"device_auth_required"},401);
+  const tokenSha256=await sha256Hex(token);
+  const body=confirm?await readBoundedJsonObject(request,16*1024):{};
+  if(confirm&&(!body||!exactKeys(body,["intent_id","local_project_ref"])||Object.keys(body).length!==2))
+    return json({ok:false,error:"project_device_binding_confirmation_invalid"},400);
+  try {
+    const result=confirm
+      ? await confirmProjectDeviceBindingD1(env,{deviceId,tokenSha256,intentId:body.intent_id,localProjectRef:body.local_project_ref})
+      : await readProjectDeviceBindingIntentsD1(env,{deviceId,tokenSha256});
+    const status=result.ok?200:result.error==="device_not_active"?401:409;
+    return json(result,status);
+  } catch { return json({ok:false,error:"project_device_binding_d1_unavailable"},503); }
+}
+async function handleDeviceForgeReadAuthorization(request, env) {
+  if (request.method !== "POST") return json({ ok:false,error:"method_not_allowed" },405);
+  const deviceId = (request.headers.get("x-ordax-device-id") ?? "").trim().toLowerCase();
+  const token = request.headers.get("x-ordax-device-token") ?? "";
+  if (!isCanonicalUuid(deviceId) || token.length < 32 || token.length > 512 || /[\\r\\n]/.test(token))
+    return json({ ok:false,error:"device_auth_required" },401);
+  const body = await readBoundedJsonObject(request, 16 * 1024);
+  const keys = ["request_id","effect_id","attempt_id","lease_id","execution_epoch","agent_instance_id","boot_id"];
+  if (!body || !exactKeys(body,keys) || Object.keys(body).length !== keys.length)
+    return json({ ok:false,error:"forge_read_authorization_invalid" },400);
+  try {
+    const tokenSha256 = await sha256Hex(token);
+    const result = await forgeReadAuthorizationD1(env,{deviceId,tokenSha256,
+      requestId:body.request_id,effectId:body.effect_id,attemptId:body.attempt_id,
+      leaseId:body.lease_id,executionEpoch:body.execution_epoch,
+      agentInstanceId:body.agent_instance_id,bootId:body.boot_id});
+    return json(result,result.ok?200:403);
+  } catch {
+    return json({ok:false,error:"forge_read_authorization_unavailable"},503);
+  }
+}
+async function handleOwnerProjectRequest(request, env, onboarding = false) {
+  if (request.method !== "POST") return json({ ok:false,error:"method_not_allowed" },405);
+  const identity = await authenticateProductRequest(request, env);
+  if (!identity.ok) return json({ ok:false,error:identity.error },identity.status);
+  const owner = authorizeProductOwnerIdentity(identity, env);
+  if (!owner.ok) return json({ ok:false,error:owner.error },owner.status);
+  const body = await readBoundedJsonObject(request, 16 * 1024);
+  const expected = onboarding ? ["device_id"] : ["space_id","name","kind"];
+  if (!body || !isObject(body) || Object.keys(body).length !== expected.length ||
+      Object.keys(body).some((key) => !expected.includes(key))) {
+    return json({ ok:false,error:"owner_project_payload_invalid" },400);
+  }
+  const principal = { issuer: identity.issuer, ownerUserId: owner.ownerUserId };
+  try {
+    const result = onboarding
+      ? await readOwnerProjectOnboardingStateD1(env, principal, { deviceId: body.device_id })
+      : await createOwnerProjectD1(env, principal, { spaceId: body.space_id, name: body.name, kind: body.kind });
+    return json(result, result.ok ? 200 : 403);
+  } catch {
+    return json({ ok:false,error:"owner_project_d1_unavailable" },503);
+  }
+}
+
+const PRODUCT_FORGE_RPC_PATH = "/v3/forge/rpc";
+const FORGE_OPERATIONS = new Set([
+  "mcp_resolve","mcp_instances_list","mcp_instance_select","mcp_instances_prune","mcp_enqueue","mcp_get",
+  "native_register","native_presence","native_claim","native_start","native_renew","native_report",
+]);
+function exactKeys(value, keys) {
+  return isObject(value) && Object.keys(value).every(key => keys.includes(key));
+}
+async function handleForgeRpc(request, env) {
+  if (request.method !== "POST") return json({ ok:false,error:"method_not_allowed" },405);
+  const identity = await authenticateProductMcpClientRequest(request, env);
+  if (!identity.ok) return json({ ok:false,error:identity.error },identity.status);
+  const body = await readBoundedJsonObject(request, 256 * 1024);
+  if (!body || !exactKeys(body,["operation","payload"]) ||
+      typeof body.operation !== "string" || !FORGE_OPERATIONS.has(body.operation) ||
+      !isObject(body.payload)) return json({ ok:false,error:"forge_http_payload_invalid" },400);
+  const payload = body.payload;
+  const principal = { issuer: env.PRODUCT_AUTH_ISSUER, ownerUserId: identity.ownerUserId.toLowerCase(), clientId: identity.clientId };
+  const p = env;
+  const op = body.operation;
+  const keys = {
+    mcp_resolve:[], mcp_instances_list:[],
+    mcp_instance_select:["target_instance_id","expected_instance_id"],
+    mcp_instances_prune:["instance_id","older_than_seconds"],
+    mcp_enqueue:["instance_id","tool_name","access_mode","arguments","idempotency_key","expires_at"],
+    mcp_get:["request_id"],
+    native_register:["instance_id","display_name","app_version","catalog","catalog_digest"],
+    native_presence:["instance_id","online","app_version","catalog","catalog_digest"],
+    native_claim:["instance_id","agent_instance_id","boot_id"],
+    native_start:["instance_id","request_id","attempt_id","lease_id","agent_instance_id","boot_id"],
+    native_renew:["instance_id","request_id","attempt_id","lease_id","agent_instance_id","boot_id"],
+    native_report:["instance_id","request_id","attempt_id","lease_id","agent_instance_id","boot_id","succeeded","result","error_code"],
+  }[op];
+  if (op === "native_report" && (typeof payload.succeeded !== "boolean" ||
+      (payload.error_code !== null && typeof payload.error_code !== "string"))) {
+    return json({ ok:false,error:"forge_http_payload_invalid" },400);
+  }
+  if (!exactKeys(payload,keys) || (op==="mcp_resolve"||op==="mcp_instances_list") && Object.keys(payload).length!==0 ||
+      (op==="mcp_instance_select" && Object.keys(payload).length!==2) ||
+      (op==="mcp_instances_prune" && (Object.keys(payload).length<1 || Object.keys(payload).length>1 ||
+        !("instance_id" in payload) && !("older_than_seconds" in payload))) ||
+      (op==="mcp_enqueue" && Object.keys(payload).length!==6) ||
+      (op==="mcp_get" && Object.keys(payload).length!==1) ||
+      (op==="native_register" && Object.keys(payload).length!==5) ||
+      (op==="native_presence" && Object.keys(payload).length!==5) ||
+      (op==="native_claim" && Object.keys(payload).length!==3) ||
+      (op==="native_start" && Object.keys(payload).length!==6) ||
+      (op==="native_renew" && Object.keys(payload).length!==6) ||
+      (op==="native_report" && Object.keys(payload).length!==9)) {
+    return json({ ok:false,error:"forge_http_payload_invalid" },400);
+  }
+  try {
+    let result;
+    if(op==="mcp_resolve") result=await resolveForgeMcpInstance(p,principal);
+    else if(op==="mcp_instances_list") result=await listForgeMcpInstances(p,principal);
+    else if(op==="mcp_instance_select") result=await selectForgeMcpInstance(p,principal,{targetInstanceId:payload.target_instance_id,expectedInstanceId:payload.expected_instance_id});
+    else if(op==="mcp_instances_prune") result=await pruneForgeMcpInstances(p,principal,{instanceId:payload.instance_id??null,olderThanSeconds:payload.older_than_seconds??null});
+    else if(op==="mcp_enqueue") result=await enqueueForgeAction(p,principal,{instanceId:payload.instance_id,toolName:payload.tool_name,accessMode:payload.access_mode,arguments:payload.arguments,idempotencyKey:payload.idempotency_key,expiresAt:payload.expires_at});
+    else if(op==="mcp_get") result=await getForgeAction(p,principal,{requestId:payload.request_id});
+    else if(op==="native_register") result=await registerForgeInstance(p,principal,{instanceId:payload.instance_id,displayName:payload.display_name,appVersion:payload.app_version,catalog:payload.catalog,catalogDigest:payload.catalog_digest});
+    else if(op==="native_presence") result=await updateForgePresence(p,principal,{instanceId:payload.instance_id,online:payload.online,appVersion:payload.app_version,catalog:payload.catalog,catalogDigest:payload.catalog_digest});
+    else if(op==="native_claim") result=await claimForgeAction(p,principal,{instanceId:payload.instance_id,agentInstanceId:payload.agent_instance_id,bootId:payload.boot_id});
+    else if(op==="native_start") result={ok:await startForgeAction(p,principal,{instanceId:payload.instance_id,requestId:payload.request_id,attemptId:payload.attempt_id,leaseId:payload.lease_id,agentInstanceId:payload.agent_instance_id,bootId:payload.boot_id})};
+    else if(op==="native_renew") { const until=await renewForgeAction(p,principal,{instanceId:payload.instance_id,requestId:payload.request_id,attemptId:payload.attempt_id,leaseId:payload.lease_id,agentInstanceId:payload.agent_instance_id,bootId:payload.boot_id}); result={ok:until!==null,lease_expires_at:until}; }
+    else result=await reportForgeAction(p,principal,{instanceId:payload.instance_id,requestId:payload.request_id,attemptId:payload.attempt_id,leaseId:payload.lease_id,agentInstanceId:payload.agent_instance_id,bootId:payload.boot_id,succeeded:payload.succeeded,result:payload.result??null,errorCode:payload.error_code??null});
+    return json(result);
+  } catch {
+    return json({ ok:false,error:"forge_d1_unavailable" },503);
+  }
 }
 
 const PRODUCT_DEVICE_HEARTBEAT_PATH = "/v3/device/transport/heartbeat";
@@ -316,7 +497,7 @@ async function callTool(db, name) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
     if (url.pathname === "/health") {
@@ -330,14 +511,36 @@ export default {
       }
     }
 
+    if (url.pathname === OWNER_PROJECT_DEVICE_BINDING_INTENTS_PATH) return handleOwnerProjectBindingIntent(request,env);
+    if (url.pathname === DEVICE_PROJECT_BINDING_INTENTS_PATH) return handleDeviceProjectBinding(request,env,false);
+    if (url.pathname === DEVICE_PROJECT_BINDING_CONFIRM_PATH) return handleDeviceProjectBinding(request,env,true);
+    if (url.pathname === DEVICE_FORGE_READ_AUTHORIZATION_PATH) return handleDeviceForgeReadAuthorization(request,env);
+    if ([PRODUCT_OWNER_GITHUB_AUTHORIZATION_CHALLENGES_PATH,PRODUCT_OWNER_GITHUB_AUTHORIZATION_COMPLETIONS_PATH,
+      PRODUCT_OWNER_GITHUB_REPOSITORY_CANDIDATES_PATH,PRODUCT_OWNER_GITHUB_REPOSITORY_SELECTIONS_PATH].includes(url.pathname))
+      return handleOwnerGithubAuthorizationD1(request,env);
+    if (url.pathname === PRODUCT_GITHUB_WEBHOOK_PATH) return handleProductGithubWebhookD1(request,env);
+    if (isProductOwnerGrantAdminD1Path(url.pathname)) return handleProductOwnerGrantAdminD1(request,env);
+    if (url.pathname === OWNER_PROJECTS_PATH) return handleOwnerProjectRequest(request, env, false);
+    if (url.pathname === OWNER_PROJECT_ONBOARDING_PATH) return handleOwnerProjectRequest(request, env, true);
+    if (url.pathname === PRODUCT_FORGE_RPC_PATH) return handleForgeRpc(request, env);
+
     if (url.pathname === PRODUCT_DEVICE_HEARTBEAT_PATH) {
       return handleDeviceHeartbeat(request, env.DB);
     }
 
+    const ownerActionRoutes = await handleProductOwnerActionD1Routes(request, env);
+    if (ownerActionRoutes) return ownerActionRoutes;
+    const actionRoutes = await handleProductD1McpActionRoutes(request, env);
+    if (actionRoutes) return actionRoutes;
+    const workspaceResource = await handleProjectWorkspaceResourceD1Routes(request, env);
+    if (workspaceResource) return workspaceResource;
+    const mcpUsageRoutes = await handleProductMcpUsageD1Routes(request, env, ctx);
+    if (mcpUsageRoutes) return mcpUsageRoutes;
+      const deviceSetupRoutes = await handleProductDeviceSetupD1Routes(request, env);
+      if (deviceSetupRoutes) return deviceSetupRoutes;
     if (url.pathname.startsWith(PRODUCT_D1_DEVICE_TRANSPORT_PREFIX + "/")) {
       return handleProductD1DeviceTransport(request, env.DB);
     }
-
     if (url.pathname !== "/mcp") return json({ error: "not_found" }, 404);
     if (request.method !== "POST") {
       return json({ error: "method_not_allowed" }, 405);

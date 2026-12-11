@@ -82,6 +82,7 @@ import {
   handleProductGithubWebhook,
   PRODUCT_GITHUB_WEBHOOK_PATH,
 } from "./product_github_webhook.ts";
+import { productGithubAuthorizationPostgresDependencies, productGithubWebhookPostgresDependencies } from "./product_github_postgres_adapter.ts";
 import {createForgeAppAdapter} from "./forge_app_adapter.ts";
 import {forgeSupabaseRpcConfigured,type ForgeSupabaseRpcEnv} from "./forge_supabase_rpc.ts";
 
@@ -431,7 +432,7 @@ export function createCanonicalProductMcpGateway(
     // GitHub webhook is intentionally NOT in the workers.dev trusted-client
     // allowlist. Only the canonical branded ingress can reach this signed path.
     if (url.pathname === PRODUCT_GITHUB_WEBHOOK_PATH) {
-      return handleProductGithubWebhook(request, env);
+      return handleProductGithubWebhook(request, env, productGithubWebhookPostgresDependencies);
     }
     const metadata = url.pathname === "/.well-known/oauth-protected-resource";
     if (request.method === "GET" && url.pathname === "/health") {
@@ -514,7 +515,7 @@ export function createCanonicalProductMcpGateway(
         || url.pathname === PRODUCT_OWNER_GITHUB_AUTHORIZATION_COMPLETIONS_PATH
         || url.pathname === PRODUCT_OWNER_GITHUB_REPOSITORY_CANDIDATES_PATH
         || url.pathname === PRODUCT_OWNER_GITHUB_REPOSITORY_SELECTIONS_PATH) {
-      return handleProductOwnerGithubAuthorization(request, env);
+      return handleProductOwnerGithubAuthorization(request, env, productGithubAuthorizationPostgresDependencies);
     }
     if (url.pathname === PRODUCT_OWNER_CENTRAL_SESSION_SELECTIONS_PATH
         || url.pathname === PRODUCT_OWNER_CENTRAL_DEV_TARGET_PATH

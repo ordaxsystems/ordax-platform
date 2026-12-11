@@ -6,6 +6,8 @@ import {
   type ProductIdentity,
 } from "./product_auth.ts";
 import { isCanonicalUuid } from "./product_remote_grant_contract.ts";
+import { canonicalGithubRepositoryFullName } from "./product_github_contract.ts";
+export { canonicalGithubRepositoryFullName } from "./product_github_contract.ts";
 import { hasExactQueryParameters } from "./request_query.ts";
 import type { ProductPostgresEnv } from "./product_postgres_store.ts";
 
@@ -17,23 +19,18 @@ type Dependencies = Readonly<{
   resolve?: (env: ProductPostgresEnv, ownerUserId: string, deviceId: string, repositoryFullName: string) => Promise<Json>;
 }>;
 
-export const PRODUCT_OWNER_PROJECT_SCOPE_PATH = "/v3/owner/project-scope";
-const GITHUB_REPOSITORY_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
-
-const json = (body: unknown, status = 200) => Response.json(body, {
-  status,
-  headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" },
-});
-
-export function canonicalGithubRepositoryFullName(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const normalized = value.trim();
-  if (normalized.length < 3 || normalized.length > 140 || !GITHUB_REPOSITORY_RE.test(normalized)) {
-    return null;
-  }
-  return normalized.toLowerCase();
+function json(value: Json, status = 200): Response {
+  return new Response(JSON.stringify(value), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    },
+  });
 }
 
+export const PRODUCT_OWNER_PROJECT_SCOPE_PATH = "/v3/owner/project-scope";
 function configuredConnectionString(env: ProductPostgresEnv): string | null {
   const raw = (env.POSTGRES?.connectionString ?? "").trim();
   if (!raw) return null;

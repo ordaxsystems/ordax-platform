@@ -68,9 +68,9 @@ async function owner(request: Request, env: Env): Promise<string | Response> {
   return identity.ownerUserId;
 }
 
-function failure(error: unknown): Response {
+function failure(error: unknown, unavailableError = "product_postgres_unavailable"): Response {
   if (error instanceof ProductPostgresError) return json({ ok: false, error: error.code }, error.status);
-  return json({ ok: false, error: "product_postgres_unavailable" }, 503);
+  return json({ ok: false, error: unavailableError }, 503);
 }
 
 // Owner's authenticated selection is distinct from OAuth authorization.
@@ -225,8 +225,11 @@ export async function handleProductOwnerGrantAdmin(
     signalWake?: typeof scheduleProductDeviceWake;
     scheduleWake?: (wake: Promise<void>) => void;
     replaceGrantGroup?: typeof replaceOwnerMcpGrantGroup;
+    listAuthority?: typeof listOwnerMcpRemoteAuthority;
+    revokeGrantGroup?: typeof revokeOwnerMcpGrantGroup;
     listDevices?: typeof listOwnerMcpDevices;
     revokeDevice?: typeof revokeOwnerProductDevice;
+    unavailableError?: string;
   } = {},
 ): Promise<Response> {
   const url = new URL(request.url);
@@ -461,7 +464,7 @@ export async function handleProductOwnerGrantAdmin(
       const deviceId = (url.searchParams.get("device_id") ?? "").toLowerCase();
       if (!isCanonicalUuid(deviceId) || !hasExactQueryParameters(url, ["device_id"]))
         return json({ ok: false, error: "device_id_invalid" }, 400);
-      const result = await listOwnerMcpRemoteAuthority(env, ownerId, deviceId);
+      const result = await (deps.listAuthority ?? listOwnerMcpRemoteAuthority)(env, ownerId, deviceId);
       return json(result, result.ok === false ? 403 : 200);
     }
 
@@ -494,7 +497,7 @@ export async function handleProductOwnerGrantAdmin(
         spaceId, projectId, capabilities: profile.capabilities, validUntil: until,
       });
       const status = result.ok === true ? 200
-        : result.error === "product_mcp_oauth_consent_required" ? 403 : 400;
+        : ["product_mcp_oauth_consent_required", "product_owner_auth_ineligible", "owner_auth_ineligible"].includes(result.error ?? "") ? 403 : 400;
       return json(result, status);
     }
 
@@ -504,13 +507,16 @@ export async function handleProductOwnerGrantAdmin(
       if (!isCanonicalUuid(groupId) || !CLIENT_ID_RE.test(clientId)
           || !hasExactQueryParameters(url, ["client_id"]))
         return json({ ok: false, error: "owner_grant_revoke_invalid" }, 400);
-      const result = await revokeOwnerMcpGrantGroup(env, ownerId, clientId, groupId);
-      return json(result, result.ok === true ? 200 : 404);
+      const result = await (deps.revokeGrantGroup ?? revokeOwnerMcpGrantGroup)(env, ownerId, clientId, groupId);
+      const status = result.ok === true ? 200
+        : ["product_owner_auth_ineligible", "owner_auth_ineligible"].includes(String(result.error)) ? 403
+        : result.error === "remote_grant_group_not_found" ? 404 : 400;
+      return json(result, status);
     }
 
     return json({ ok: false, error: "method_not_allowed" }, 405);
   } catch (error) {
-    return failure(error);
+    return failure(error, deps.unavailableError);
   }
 }
 
