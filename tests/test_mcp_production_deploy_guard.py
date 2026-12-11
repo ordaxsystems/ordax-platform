@@ -28,7 +28,7 @@ class McpProductionDeployGuardTests(unittest.TestCase):
         self.assertIn("deploy --dry-run --config wrangler.mcp.toml", self.candidate)
         self.assertNotIn("CLOUDFLARE_API_TOKEN", self.candidate)
         self.assertNotIn("environment: cloudflare-v3", self.candidate)
-        self.assertNotIn("Deploy canonical production MCP", self.candidate)
+        self.assertNotIn("Deploy canonical Forge MCP", self.candidate)
         self.assertNotRegex(
             self.candidate,
             r"\bwrangler@[\d.]+\s+deploy\s+--config\s+wrangler\.mcp\.toml",
@@ -44,11 +44,11 @@ class McpProductionDeployGuardTests(unittest.TestCase):
         )
         self.assertIn("python scripts/cloudflare/check_mcp_release.py", self.production)
         check = self.production.index("Revalidate exact release mode directly before publication")
-        publish = self.production.index("Deploy canonical production MCP")
+        publish = self.production.index("Deploy canonical Forge MCP")
         self.assertLess(check, publish)
         self.assertIn("CLOUDFLARE_API_TOKEN", self.production)
-        self.assertIn("Verify public attested interactive health and readiness", self.production)
-        self.assertIn("Verify workers.dev is trusted Product ingress", self.production)
+        self.assertIn("Verify public Forge MCP health and readiness", self.production)
+        self.assertIn("Verify workers.dev is trusted Forge MCP ingress", self.production)
         self.assertIn("permissions:\n  contents: read", self.source)
         self.assertNotIn("D1", self.production)
 
@@ -56,7 +56,9 @@ class McpProductionDeployGuardTests(unittest.TestCase):
         source = GUARD.read_text(encoding="utf-8")
         self.assertIn("tests and dry-run bundling only", source)
         self.assertIn("without authorizing public Worker publication", source)
-        self.assertIn("already-published canonical Worker", source)
+        self.assertNotIn("validate_maintenance_upgrade", source)
+        self.assertNotIn("--maintenance-upgrade", source)
+        self.assertNotIn("already-published canonical Worker", source)
         self.assertIn("return 0 if opt.inspect else 3", source)
 
 
