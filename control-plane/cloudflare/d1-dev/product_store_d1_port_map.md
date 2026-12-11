@@ -161,8 +161,8 @@ Migration `0014_product_device_identity.sql` folds the canonical device credenti
 
 DEV route: `POST /v3/device/setup`, behind a verified Supabase product JWT for enrollment; identify uses the device token header. `product_owner_auth_ineligible` maps to 403 (a deliberate adaptation the canonical handler has no mapping for it).
 
-D1 adaptations: no advisory lock and no `FOR UPDATE`, so the 10-per-hour limit is exact only for sequential enrollments; `device_credential_missin stays in the result type for contract compatibility but cannot occur in the D1 layout, where the credential lives on the device row.
+D1 adaptations: no advisory lock and no `FOR UPDATE`, so the 10-per-hour limit is exact only for sequential enrollments; `device_credential_missing` stays in the result type for contract compatibility but cannot occur in the D1 layout, where the credential lives on the device row.
 
-Tests: `control-plane/tests/product_d1_device_identity.test.mts` (23 tests), including the post-CI fixes - the enrll auth failure now returns `error(auth.status, auth.error)` (the previous `auth.response` did not exist and fell through to 404), the `insertDevice` helper seeds the device owner, and the unknown-token worker test sends a well-formed 32-character token (the previous 31-character token was rejected as `device_auth_required` before lookup).
+Tests: `control-plane/tests/product_d1_device_identity.test.mts` (23 tests), including the post-CI fixes - the enroll auth failure now returns `error(auth.status, auth.error)` (the previous `auth.response` did not exist and fell through to 404), the `insertDevice` helper seeds the device owner, and the unknown-token worker test sends a well-formed 32-character token (the previous 31-character token was rejected as `device_auth_required` before lookup).
 
 This route is DEV-only. No D1 remote migration or Worker redeploy is implied by the source change.
