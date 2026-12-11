@@ -55,6 +55,52 @@ test("signed Supabase-style JWT remains valid with the shared bounded JWKS reade
   }
 });
 
+test("invalid Product token claims emit only a safe diagnostic category and Ray ID", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const baseClaims = {
+    iss: env.PRODUCT_AUTH_ISSUER,
+    aud: env.PRODUCT_AUTH_AUDIENCE,
+    sub: "22222222-2222-4222-8222-222222222222",
+    exp: now + 600,
+  };
+  const cases = [
+    ["issuer_mismatch", { ...baseClaims, iss: "https://old-issuer.example" }],
+    ["audience_mismatch", { ...baseClaims, aud: "wrong-audience" }],
+    ["subject_invalid", { ...baseClaims, sub: "not a valid subject" }],
+    ["expiration_missing_or_expired", { ...baseClaims, exp: now - 600 }],
+    ["not_yet_valid", { ...baseClaims, nbf: now + 600 }],
+  ] as const;
+  const warnings: unknown[][] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => { warnings.push(args); };
+  try {
+    for (const [reason, claims] of cases) {
+      const raw = [
+        encode({ alg: "RS256", kid: "test-key" }),
+        encode(claims),
+        "AA",
+      ].join(".");
+      const request = new Request("https://ordax.example/mcp", {
+        headers: { authorization: "Bearer " + raw, "cf-ray": "test-ray-id" },
+      });
+      const result = await authenticateProductRequest(request, env);
+      assert.deepEqual(result, {
+        ok: false, error: "product_token_claims_invalid", status: 401,
+      });
+      const warning = warnings.at(-1);
+      assert.ok(warning);
+      assert.equal(warning[0], "product_auth_claims_rejected");
+      assert.deepEqual(warning[1], { reason, ray_id: "test-ray-id" });
+      assert.equal(JSON.stringify(warning).includes(raw), false);
+      assert.equal(JSON.stringify(warning).includes(baseClaims.sub), false);
+    }
+    assert.equal(warnings.length, cases.length);
+  } finally {
+    console.warn = originalWarn;
+  }
+});
+
 test("JWKS public-key imports are shared across concurrent verification, not token outcomes", async () => {
   const originalFetch = globalThis.fetch;
   const originalImport = crypto.subtle.importKey;

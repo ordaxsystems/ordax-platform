@@ -248,6 +248,28 @@ export function productAuthConfigured(env: ProductAuthEnv): boolean {
   }
 }
 
+type ProductTokenClaimsFailure =
+  | "issuer_mismatch"
+  | "audience_mismatch"
+  | "subject_invalid"
+  | "expiration_missing_or_expired"
+  | "not_yet_valid"
+  | "client_id_type_invalid"
+  | "request_scoped_token_expired";
+
+/** Log only a bounded reason and Cloudflare request correlation ID.
+ * Never log JWTs, claim values, subjects, client IDs or authorization headers.
+ */
+function logProductTokenClaimsRejection(
+  request: Request,
+  reason: ProductTokenClaimsFailure,
+): void {
+  console.warn("product_auth_claims_rejected", {
+    reason,
+    ray_id: request.headers.get("cf-ray"),
+  });
+}
+
 export async function authenticateProductRequest(
   request: Request,
   env: ProductAuthEnv,
@@ -286,13 +308,15 @@ export async function authenticateProductRequest(
   const nbf = typeof payload.nbf === "number" && Number.isFinite(payload.nbf) ? payload.nbf : null;
   const now = Math.floor(Date.now() / 1000);
 
-  if (
-    payload.iss !== issuer
-    || !audienceMatches(payload.aud, audience)
-    || !PRODUCT_SUBJECT_RE.test(subjectId)
-    || exp <= now - CLOCK_SKEW_SECONDS
-    || (nbf !== null && nbf > now + CLOCK_SKEW_SECONDS)
-  ) {
+  let claimsFailure: ProductTokenClaimsFailure | null = null;
+  if (payload.iss !== issuer) claimsFailure = "issuer_mismatch";
+  else if (!audienceMatches(payload.aud, audience)) claimsFailure = "audience_mismatch";
+  else if (!PRODUCT_SUBJECT_RE.test(subjectId)) claimsFailure = "subject_invalid";
+  else if (exp <= now - CLOCK_SKEW_SECONDS) claimsFailure = "expiration_missing_or_expired";
+  else if (nbf !== null && nbf > now + CLOCK_SKEW_SECONDS) claimsFailure = "not_yet_valid";
+
+  if (claimsFailure) {
+    logProductTokenClaimsRejection(request, claimsFailure);
     return { ok: false, error: "product_token_claims_invalid", status: 401 };
   }
 
@@ -322,6 +346,7 @@ export async function authenticateProductRequest(
   if (Object.prototype.hasOwnProperty.call(payload, "client_id")
       && payload.client_id !== null
       && typeof payload.client_id !== "string") {
+    logProductTokenClaimsRejection(request, "client_id_type_invalid");
     return { ok: false, error: "product_token_claims_invalid", status: 401 };
   }
 
@@ -410,6 +435,7 @@ export function requestScopedProductMcpAuthenticator(
     }
     const identity = await (checked ??= authenticateProductMcpClientRequest(source, env));
     if (identity.ok && identity.expiresAt <= Math.floor(Date.now() / 1000) - CLOCK_SKEW_SECONDS) {
+      logProductTokenClaimsRejection(source, "request_scoped_token_expired");
       return { ok: false, error: "product_token_claims_invalid", status: 401 };
     }
     return identity;
