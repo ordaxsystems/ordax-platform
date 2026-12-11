@@ -227,6 +227,7 @@ export async function handleProductOwnerGrantAdmin(
     setDevTarget?: typeof setOwnerCentralDevTarget;
     signalWake?: typeof scheduleProductDeviceWake;
     scheduleWake?: (wake: Promise<void>) => void;
+    allowSpaceScopedGrants?: boolean;
     replaceGrantGroup?: typeof replaceOwnerMcpGrantGroup;
     listAuthority?: typeof listOwnerMcpRemoteAuthority;
     revokeGrantGroup?: typeof revokeOwnerMcpGrantGroup;
@@ -496,7 +497,8 @@ export async function handleProductOwnerGrantAdmin(
         return json({ ok: false, error: "owner_grant_scope_invalid" }, 400);
       if (profile.scope === "project" && (spaceId === null || projectId === null))
         return json({ ok: false, error: "owner_grant_scope_invalid" }, 400);
-      if (isSpaceScope && !SPACE_SCOPED_OWNER_GRANT_PROFILES.has(profileKey))
+      if (isSpaceScope && (!deps.allowSpaceScopedGrants
+          || !SPACE_SCOPED_OWNER_GRANT_PROFILES.has(profileKey)))
         return json({ ok: false, error: "owner_grant_scope_invalid" }, 400);
       const result = await (deps.replaceGrantGroup ?? replaceOwnerMcpGrantGroup)(env, {
         ownerUserId: ownerId, deviceId, clientId, profileKey,
