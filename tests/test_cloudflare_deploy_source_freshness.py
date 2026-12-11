@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FRESHNESS = ROOT / "scripts/cloudflare/assert-current-main.sh"
-WORKFLOW = ROOT / ".github/workflows/ordax-mcp-validation-deploy.yml"
+WORKFLOW = ROOT / ".github/workflows/forge-mcp-production.yml"
 
 
 def run_git(*args: str, cwd: Path) -> None:
