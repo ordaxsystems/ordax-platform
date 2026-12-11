@@ -112,7 +112,7 @@ antes de atribuir reducoes de consumo ao codigo.
 
 ## Validação e publicação
 
-O workflow [`ordax-mcp-validation-deploy.yml`](../../.github/workflows/ordax-mcp-validation-deploy.yml) é a **única esteira de publicação** do Worker MCP. Faz checkout do SHA canônico, testa o candidato, valida release e bundle exatos, exige `main` atualizada e token Cloudflare somente na fase de publicação, realiza deploy via `wrangler.mcp.toml` e verifica o serviço publicamente. Não provisiona Worker alternativo, D1 ou recursos de produção adicionais.
+O workflow [`forge-mcp-production.yml`](../../.github/workflows/forge-mcp-production.yml) é a **única esteira de publicação** do Worker MCP. Faz checkout do SHA canônico, testa o candidato, valida release e bundle exatos, exige `main` atualizada e token Cloudflare somente na fase de publicação, realiza deploy via `wrangler.mcp.toml` e verifica o serviço publicamente. Não provisiona Worker alternativo, D1 ou recursos de produção adicionais.
 
 O release mantém dois estados separados:
 
