@@ -5,7 +5,7 @@ import fs from "node:fs";
 const root = new URL("../cloudflare/", import.meta.url);
 const store = fs.readFileSync(new URL("dev/project_onboarding_d1_store.ts", root), "utf8");
 const migration = fs.readFileSync(new URL("d1-dev/migrations/0007_project_onboarding.sql", root), "utf8");
-const worker = fs.readFileSync(new URL("dev/ordax-mcp-d1-dev.mjs", root), "utf8");
+const worker = fs.readFileSync(new URL("dev/forge-mcp-d1-dev.mjs", root), "utf8");
 
 test("project onboarding D1 slice implements both source RPC contracts", () => {
   assert.match(store, /export async function createOwnerProjectD1\(/);

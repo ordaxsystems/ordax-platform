@@ -1,12 +1,12 @@
-# OrdaX Platform — gateway MCP canônico na Cloudflare
+# Forge MCP — gateway canônico na Cloudflare (OrdaX Platform)
 
-Este diretório mantém o **único Worker MCP publicado** da Platform. A fonte canônica de configuração e segurança é o código, não este documento. Mudanças que alterem a autoridade ou o contrato publicado devem preservar a verificação de CI, as provas da implementação real e os controles de autorização existentes.
+Este diretório mantém a implementação do **único Forge MCP público** da Platform. O identificador técnico legado do Worker em produção será substituído no corte D1, sem criar outro endpoint. A fonte canônica de configuração e segurança é o código, não este documento. Mudanças que alterem a autoridade ou o contrato publicado devem preservar a verificação de CI, as provas da implementação real e os controles de autorização existentes.
 
 ## Autoridade e composição em produção
 
 | Função | Autoridade canônica |
 | --- | --- |
-| Worker MCP e HTTP | `ordax-mcp`, `src/product_mcp_entry.ts` |
+| Worker MCP e HTTP | Forge MCP (identificador técnico legado `ordax-mcp` até o corte D1), `src/product_mcp_entry.ts` |
 | Configuração de deploy | `wrangler.mcp.toml` |
 | Estado e política de release | `production-foundation.json` → `mcp_release` |
 | Validação de release | `scripts/cloudflare/check_mcp_release.py` |
@@ -17,7 +17,7 @@ Este diretório mantém o **único Worker MCP publicado** da Platform. A fonte c
 | Notificação de dispositivo | `DEVICE_WAKE` Durable Object, **somente wake advisory**, sem filas/grants/identidade persistentes |
 | Fluxo de IA Central/Forge | Fronteiras separadas de autorização, sem transformar argumentos de modelo em grants |
 
-**Não existe D1 em produção, dual-write, credencial genérica `service_role`, bearer global `ORDAX_OPERATOR_TOKEN` nem segundo Worker publicável.** O antigo `ordax-control-plane-v3` foi aposentado. Seu entrypoint `src/index.ts`, `wrangler.toml`, workflow, scripts de publicação, migrações D1 e gate de release foram removidos do código canônico. Qualquer reintrodução deve falhar nos testes e no gate de publicação.
+**Estado atual (antes do corte D1): o Worker de produção ainda usa PostgreSQL/Hyperdrive; o Worker Forge MCP D1 permanece isolado em DEV. A decisão vigente é D1 como SSOT operacional após paridade comprovada. Não existe dual-write, credencial genérica `service_role`, bearer global `ORDAX_OPERATOR_TOKEN` nem segundo Worker publicável.** O antigo `ordax-control-plane-v3` foi aposentado. Seu entrypoint `src/index.ts`, `wrangler.toml`, workflow, scripts de publicação, migrações D1 e gate de release foram removidos do código canônico. Qualquer reintrodução deve falhar nos testes e no gate de publicação.
 
 A configuração `wrangler.product-mcp-canary.toml` existe **somente para validação/dry-run sem rota pública**. Ela não é um Worker de produção, autoridade separada ou fallback. O bundle de produção é verificado por `scripts/cloudflare/assert_canonical_mcp_bundle.py`, que inspeciona o **artefato compilado**; `check_mcp_release.py` valida **fonte e autorização**. Essas verificações são complementares e não duplicam o executor.
 

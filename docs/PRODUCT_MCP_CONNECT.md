@@ -4,7 +4,7 @@
 
 No ChatGPT, o Forge MCP é conectado como um servidor MCP personalizado.
 
-Nome canônico de produto: **Forge MCP**. O Worker técnico permanece ordax-mcp.
+Nome canônico de produto: **Forge MCP**. O Worker de produção ainda carrega o identificador técnico legado `ordax-mcp`; ele será renomeado durante o corte D1, sem criar um segundo endpoint.
 Endpoint canônico: `https://mcp.ordax.com.br/mcp`.
 
 A interface do ChatGPT pode manter essa configuração dentro da área chamada **Plugins**, e o repositório contém arquivos internos com `plugin` no nome para empacotamento e compatibilidade. Isso é detalhe de implementação; a conexão do usuário é um servidor MCP personalizado.

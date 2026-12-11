@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import worker from "../cloudflare/dev/ordax-mcp-d1-dev.mjs";
+import worker from "../cloudflare/dev/forge-mcp-d1-dev.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS = path.resolve(HERE, "../cloudflare/d1-dev/migrations");

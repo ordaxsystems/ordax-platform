@@ -71,7 +71,7 @@ jobs:
           printf 'WORKER_BUNDLE=%s\n' "$outdir"
       - name: Build isolated D1 development Worker without deployment authority
         run: |
-          outdir="$RUNNER_TEMP/ordax-mcp-d1-dev-ci-worker"
+          outdir="$RUNNER_TEMP/forge-mcp-d1-dev-ci-worker"
           rm -rf "$outdir"
           (cd control-plane/cloudflare && npx --yes wrangler@4.141.0 deploy --dry-run --config wrangler.d1-dev.toml --outdir "$outdir")
           test -n "$(find "$outdir" -maxdepth 2 -type f -print -quit)"

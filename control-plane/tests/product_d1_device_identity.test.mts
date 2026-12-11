@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
-import worker from "../cloudflare/dev/ordax-mcp-d1-dev.mjs";
+import worker from "../cloudflare/dev/forge-mcp-d1-dev.mjs";
 import {
   authenticateProductDeviceD1,
   enrollProductDeviceD1,

@@ -9,13 +9,13 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKER = ROOT / "control-plane/cloudflare/dev/ordax-mcp-d1-dev.mjs"
+WORKER = ROOT / "control-plane/cloudflare/dev/forge-mcp-d1-dev.mjs"
 CONFIG = ROOT / "control-plane/cloudflare/wrangler.d1-dev.toml"
 MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0001_product_state.sql"
 CAPACITY_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0002_product_action_capacity_attestation.sql"
 OWNER_AUTH_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0003_product_owner_auth_eligibility.sql"
 OWNER_GRANT_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0004_owner_grant_and_client_projection.sql"
-DEPLOY_WORKFLOW = ROOT / ".github/workflows/ordax-mcp-d1-dev-deploy.yml"
+DEPLOY_WORKFLOW = ROOT / ".github/workflows/forge-mcp-d1-dev-deploy.yml"
 TARGET_PROJECTION_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0005_product_target_discovery_projection.sql"
 FORGE_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0006_forge_gateway.sql"
 PROJECT_MIGRATION = ROOT / "control-plane/cloudflare/d1-dev/migrations/0007_project_onboarding.sql"
@@ -33,7 +33,8 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
 
     def test_d1_development_deploy_workflow_cannot_target_production(self) -> None:
         workflow = DEPLOY_WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("ordax-mcp-d1-dev", workflow)
+        self.assertIn("forge-mcp-d1-dev", workflow)
+        self.assertNotIn("ordax-mcp", workflow)
         self.assertIn("wrangler.d1-dev.toml", workflow)
         self.assertIn("cloudflare-v3", workflow)
         self.assertIn("CLOUDFLARE_API_TOKEN", workflow)
@@ -52,13 +53,14 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         ):
             self.assertIn(route, workflow)
         self.assertNotIn("mcp.ordax.com.br", workflow)
-        self.assertNotIn("name: ordax-mcp", workflow.replace("ordax-mcp-d1-dev", ""))
         self.assertNotIn("computer_terminal_exec", workflow)
 
     def test_development_worker_uses_only_the_existing_d1_binding(self) -> None:
         config = tomllib.loads(CONFIG.read_text(encoding="utf-8"))
-        self.assertEqual(config["name"], "ordax-mcp-d1-dev")
-        self.assertEqual(config["main"], "dev/ordax-mcp-d1-dev.mjs")
+        self.assertEqual(config["name"], "forge-mcp-d1-dev")
+        self.assertEqual(config["main"], "dev/forge-mcp-d1-dev.mjs")
+        source = WORKER.read_text(encoding="utf-8")
+        self.assertIn('serverInfo: { name: "Forge MCP"', source)
         self.assertTrue(config["workers_dev"])
         bindings = config["d1_databases"]
         self.assertEqual(len(bindings), 1)

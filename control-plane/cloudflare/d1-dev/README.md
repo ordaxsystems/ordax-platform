@@ -1,17 +1,17 @@
-# OrdaX MCP — Cloudflare D1 development worker
+# Forge MCP — Cloudflare D1 development Worker
 
 This is an **isolated development-only MCP** used while the operational data layer is being moved to Cloudflare D1.
 
 ## Runtime
 
-- Worker: `ordax-mcp-d1-dev`
-- Entry point: `dev/ordax-mcp-d1-dev.mjs`
+- Worker: `forge-mcp-d1-dev`
+- Entry point: `dev/forge-mcp-d1-dev.mjs`
 - Wrangler config: `wrangler.d1-dev.toml`
 - D1 binding: `DB` → `ordax-product-state`
-- Public development endpoint: `https://ordax-mcp-d1-dev.ordaxsystems.workers.dev/mcp`
-- Health endpoint: `https://ordax-mcp-d1-dev.ordaxsystems.workers.dev/health`
+- Public development endpoint: `https://forge-mcp-d1-dev.ordaxsystems.workers.dev/mcp`
+- Health endpoint: `https://forge-mcp-d1-dev.ordaxsystems.workers.dev/health`
 
-This worker has no PostgreSQL or Hyperdrive dependency. Supabase Auth is used only to verify signed user/client identity through issuer, audience and JWKS; all Forge operational state, client projections and consent checks for the DEV Forge endpoint are read from D1. Its public MCP tool surface remains read-only: status, device inventory, recent action receipts (redacted fields only), and schema inventory.
+This Worker has no PostgreSQL or Hyperdrive dependency. Current DEV code still verifies user/client identity through Supabase Auth (issuer, audience and JWKS); this is a known migration gap, not the target architecture. The approved target defers user authentication during development and uses technical/dev identity. Do not treat this DEV Worker as ready for production until that identity boundary and the remaining parity gates are implemented. Its public MCP tool surface remains read-only: status, device inventory, recent action receipts (redacted fields only), and schema inventory.
 
 The unauthenticated MCP endpoint exposes aggregate reads only; it has no model-facing tool that enqueues or executes a computer action. Device Runtime HTTP transport is separate and requires `x-ordax-device-id` plus `x-ordax-device-token`, hashed and checked inside D1.
 

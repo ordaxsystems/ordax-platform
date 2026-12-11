@@ -1,8 +1,8 @@
-# Isolated D1 development MCP. Not the canonical production MCP.
+# Isolated Forge MCP D1 development Worker. Not the canonical production Worker.
 # Public MCP tools are aggregate/read-only; token-authenticated Device Runtime
 # transport endpoints are separate from model-facing tools.
-name = "ordax-mcp-d1-dev"
-main = "dev/ordax-mcp-d1-dev.mjs"
+name = "forge-mcp-d1-dev"
+main = "dev/forge-mcp-d1-dev.mjs"
 compatibility_date = "2026-12-10"
 compatibility_flags = ["nodejs_compat"]
 workers_dev = true

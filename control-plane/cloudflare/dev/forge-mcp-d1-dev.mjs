@@ -583,7 +583,7 @@ export default {
       return rpc(id, {
         protocolVersion: PROTOCOL_VERSION,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "ordax-mcp-d1-dev", version: "0.1.0" },
+        serverInfo: { name: "Forge MCP", version: "0.1.0" },
         instructions:
           "Ambiente de desenvolvimento Cloudflare D1. Ferramentas somente leitura. Nenhuma ferramenta executa ações em computadores reais.",
       });

@@ -7,14 +7,14 @@ on:
       - "control-plane/cloudflare/dev/**"
       - "control-plane/cloudflare/d1-dev/migrations/**"
       - "control-plane/cloudflare/wrangler.d1-dev.toml"
-      - ".github/workflows/ordax-mcp-d1-dev-deploy.yml"
+      - ".github/workflows/forge-mcp-d1-dev-deploy.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ordax-mcp-d1-development
+  group: forge-mcp-d1-development
   cancel-in-progress: false
 
 jobs:
@@ -69,7 +69,7 @@ jobs:
           import urllib.error
           import urllib.request
 
-          base = "https://ordax-mcp-d1-dev.ordaxsystems.workers.dev"
+          base = "https://forge-mcp-d1-dev.ordaxsystems.workers.dev"
           user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36 OrdaX-D1-Dev-Smoke/1.0"
 
           def request_json(path, payload=None):

@@ -5,7 +5,7 @@ import fs from "node:fs";
 const root = new URL("../cloudflare/", import.meta.url);
 const store = fs.readFileSync(new URL("dev/forge_d1_store.ts", root), "utf8");
 const schema = fs.readFileSync(new URL("d1-dev/migrations/0006_forge_gateway.sql", root), "utf8");
-const worker = fs.readFileSync(new URL("dev/ordax-mcp-d1-dev.mjs", root), "utf8");
+const worker = fs.readFileSync(new URL("dev/forge-mcp-d1-dev.mjs", root), "utf8");
 
 test("Forge D1 adapter exports all twelve operations without PostgreSQL transport", () => {
   const exports = [
