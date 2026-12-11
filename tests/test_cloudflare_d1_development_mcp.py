@@ -128,10 +128,10 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
         self.assertNotIn("startProductActionD1", source)
         self.assertNotIn("reportProductActionD1", source)
         for tool in (
-            "ordax_dev_status",
-            "ordax_dev_targets",
-            "ordax_dev_recent_actions",
-            "ordax_dev_schema",
+            "forge_dev_status",
+            "forge_dev_targets",
+            "forge_dev_recent_actions",
+            "forge_dev_schema",
         ):
             self.assertIn(f'name: "{tool}"', source)
         self.assertNotIn("computer_terminal_exec", source)

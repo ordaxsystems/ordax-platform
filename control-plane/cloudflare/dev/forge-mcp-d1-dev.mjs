@@ -415,7 +415,7 @@ async function handleDeviceHeartbeat(request, db) {
 
 const TOOLS = [
   {
-    name: "ordax_dev_status",
+    name: "forge_dev_status",
     description:
       "Diagnóstico somente leitura do MCP de desenvolvimento e do banco D1. Não executa ações em computadores.",
     inputSchema: {
@@ -426,7 +426,7 @@ const TOOLS = [
     },
   },
   {
-    name: "ordax_dev_targets",
+    name: "forge_dev_targets",
     description:
       "Lista dispositivos registrados no D1 com presença resumida. Somente leitura; não envia comandos.",
     inputSchema: {
@@ -437,7 +437,7 @@ const TOOLS = [
     },
   },
   {
-    name: "ordax_dev_recent_actions",
+    name: "forge_dev_recent_actions",
     description:
       "Lista recibos recentes sem expor payloads ou credenciais. Somente leitura.",
     inputSchema: {
@@ -448,7 +448,7 @@ const TOOLS = [
     },
   },
   {
-    name: "ordax_dev_schema",
+    name: "forge_dev_schema",
     description:
       "Lista as tabelas existentes no banco D1 de desenvolvimento. Somente leitura.",
     inputSchema: {
@@ -461,9 +461,9 @@ const TOOLS = [
 ];
 
 async function callTool(db, name) {
-  if (name === "ordax_dev_status") return readD1Status(db);
+  if (name === "forge_dev_status") return readD1Status(db);
 
-  if (name === "ordax_dev_targets") {
+  if (name === "forge_dev_targets") {
     const result = await db.prepare(
       "SELECT d.state, COUNT(*) AS total, " +
         "SUM(CASE WHEN p.online = 1 THEN 1 ELSE 0 END) AS online " +
@@ -474,7 +474,7 @@ async function callTool(db, name) {
     return { states: result.results ?? [], read_only: true };
   }
 
-  if (name === "ordax_dev_recent_actions") {
+  if (name === "forge_dev_recent_actions") {
     const result = await db.prepare(
       "SELECT status, COUNT(*) AS count " +
         "FROM product_action_requests GROUP BY status ORDER BY status",
@@ -482,7 +482,7 @@ async function callTool(db, name) {
     return { status_counts: result.results ?? [], read_only: true };
   }
 
-  if (name === "ordax_dev_schema") {
+  if (name === "forge_dev_schema") {
     const result = await db.prepare(
       "SELECT name FROM sqlite_master " +
         "WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",

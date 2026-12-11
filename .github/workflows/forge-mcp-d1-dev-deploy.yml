@@ -1,3 +1,5 @@
+name: Deploy Forge MCP D1 Development
+
 name: Deploy OrdaX MCP D1 Development
 
 on:
@@ -60,6 +62,9 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: npx --yes wrangler@4.141.0 deploy --config wrangler.d1-dev.toml
 
+      - name: Wait for workers.dev deployment propagation
+        run: sleep 10
+
       - name: Verify development health and aggregate-only MCP surface
         shell: bash
         run: |
@@ -70,7 +75,7 @@ jobs:
           import urllib.request
 
           base = "https://forge-mcp-d1-dev.ordaxsystems.workers.dev"
-          user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36 OrdaX-D1-Dev-Smoke/1.0"
+          user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36 Forge-MCP-D1-Dev-Smoke/1.0"
 
           def request_json(path, payload=None):
               headers = {
@@ -112,6 +117,17 @@ jobs:
           assert health.get("supabase_database_dependency") is False, health
           assert health.get("supabase_auth_dependency") is True, health
 
+          status, initialized = request_json("/mcp", {
+              "jsonrpc": "2.0", "id": 0, "method": "initialize",
+              "params": {
+                  "protocolVersion": "2025-03-26",
+                  "capabilities": {},
+                  "clientInfo": {"name": "forge-mcp-d1-dev-smoke", "version": "1"},
+              },
+          })
+          assert status == 200, initialized
+          assert initialized.get("result", {}).get("serverInfo", {}).get("name") == "Forge MCP", initialized
+
           status, listed = request_json("/mcp", {
               "jsonrpc": "2.0", "id": 1, "method": "tools/list"
           })
@@ -119,10 +135,10 @@ jobs:
           tools = listed.get("result", {}).get("tools", [])
           names = {tool.get("name") for tool in tools}
           expected = {
-              "ordax_dev_status",
-              "ordax_dev_targets",
-              "ordax_dev_recent_actions",
-              "ordax_dev_schema",
+              "forge_dev_status",
+              "forge_dev_targets",
+              "forge_dev_recent_actions",
+              "forge_dev_schema",
           }
           assert names == expected, {"actual": sorted(names), "expected": sorted(expected)}
 
@@ -141,5 +157,5 @@ jobs:
               else:
                   raise AssertionError(f"unauthenticated Device route was not rejected: {route}")
 
-          print("ORDAX_MCP_D1_DEV_DEPLOY_SMOKE=PASS")
+          print("FORGE_MCP_D1_DEV_DEPLOY_SMOKE=PASS")
           PY
