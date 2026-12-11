@@ -49,7 +49,7 @@ function grantGroup(
   };
 }
 
-function catalog(...groups: ReturnType<typeof grantGroup>[]) {
+function catalog(...groups: Array<Record<string, unknown>>) {
   return {
     ok: true,
     targets: [{ device_id: DEVICE, grant_groups: groups }],
