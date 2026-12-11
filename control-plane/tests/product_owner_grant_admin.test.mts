@@ -8,6 +8,7 @@ import {
 } from "../cloudflare/src/product_owner_grant_admin.ts";
 import {
   OWNER_MCP_GRANT_PROFILES,
+  SPACE_SCOPED_OWNER_GRANT_PROFILES,
   ownerMcpGrantProfile,
   productCapabilityAccessMode,
 } from "../cloudflare/src/product_owner_grant_profiles.ts";
@@ -35,6 +36,10 @@ test("owner grant profiles are explicit and observation remains least privilege"
   assert.equal(full.capabilities.some(item => REPOSITORY_CATALOG_DEVICE_ACTIONS.has(item.capability)), false);
   assert.equal(productCapabilityAccessMode("computer.screenshot"),"read");
   assert.equal(productCapabilityAccessMode("computer.click"),"write");
+
+  assert.equal(SPACE_SCOPED_OWNER_GRANT_PROFILES.has(OBSERVE_COMPUTER_CONTROL_MODE), true);
+  assert.equal(SPACE_SCOPED_OWNER_GRANT_PROFILES.has("full-computer-control"), false);
+  assert.equal(SPACE_SCOPED_OWNER_GRANT_PROFILES.has("project-native-process"), false);
 
   const observe=OWNER_MCP_GRANT_PROFILES[OBSERVE_COMPUTER_CONTROL_MODE];
   assert.equal(observe.scope,"device");
@@ -348,5 +353,23 @@ test("Owner grant request never turns missing or blank scope/expiry into global 
     assert.equal(calls[1].spaceId, space);
     assert.equal(calls[1].projectId, project);
     assert.equal(calls[1].validUntil, validExpiry);
+
+    const scopedObserve = await post({
+      client_id: client, device_id: device, profile_key: OBSERVE_COMPUTER_CONTROL_MODE,
+      space_id: space, project_id: null, valid_until: validExpiry,
+    });
+    assert.equal(scopedObserve.status, 200);
+    assert.equal(calls.length, 3);
+    assert.equal(calls[2].spaceId, space);
+    assert.equal(calls[2].projectId, null);
+    assert.equal(calls[2].profileKey, OBSERVE_COMPUTER_CONTROL_MODE);
+
+    const broadSpaceGrant = await post({
+      client_id: client, device_id: device, profile_key: "full-computer-control",
+      space_id: space, project_id: null, valid_until: validExpiry,
+    });
+    assert.equal(broadSpaceGrant.status, 400);
+    assert.deepEqual(await broadSpaceGrant.json(), { ok: false, error: "owner_grant_scope_invalid" });
+    assert.equal(calls.length, 3);
   });
 });
