@@ -91,8 +91,10 @@ class CloudflareMainSourceFreshnessTests(unittest.TestCase):
         self.assertIn("    branches: [main]", workflow)
         self.assertNotIn("  workflow_run:", workflow)
         self.assertNotIn("github.event.workflow_run", workflow)
-        self.assertIn("needs.validate-candidate.outputs.maintenance_ready == 'true'", workflow)
-        self.assertIn("Deploy canonical production MCP", workflow)
+        self.assertNotIn("maintenance_ready", workflow)
+        self.assertNotIn("--maintenance-upgrade", workflow)
+        self.assertIn("if: ${{ needs.validate-candidate.outputs.production_ready == 'true' }}", workflow)
+        self.assertIn("Deploy canonical Forge MCP", workflow)
         self.assertIn("npx --yes wrangler@4.141.0 deploy --config wrangler.mcp.toml", workflow)
 
 
