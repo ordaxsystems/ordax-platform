@@ -42,6 +42,7 @@ import {
 import { createAttestedProjectActionHandler } from "./product_mcp_attested_project_action.ts";
 import { createAttestedProjectContinuityHandler } from "./product_mcp_attested_project_continuity.ts";
 import { createAttestedProjectsListHandler, createAttestedRepositoryCatalogHandler } from "./product_mcp_attested_repository_catalog.ts";
+import { createSystemContextActionRouter } from "./product_mcp_system_context.ts";
 import { createAttestedProjectAdminHandler } from "./product_mcp_attested_project_admin.ts";
 import {
   handleProductDeviceSetup,
@@ -221,6 +222,7 @@ const ATTESTED_PROJECT_BLENDER_TOOLS: ReadonlySet<string> = new Set([
   "blender_save",
 ]);
 const ATTESTED_REPOSITORY_CATALOG_TOOLS: ReadonlySet<string> = new Set(["repository_catalog", "projects_list"]);
+const ATTESTED_SYSTEM_CONTEXT_TOOLS: ReadonlySet<string> = new Set(["ordax_system_context"]);
 const ATTESTED_PROJECT_WORKSPACE_TOOLS: ReadonlySet<string> = new Set([
   "project_inventory", "project_text_read", "project_text_write", "project_text_patch",
   "project_search", "project_read_batch", "project_health", "project_preview_status",
@@ -247,6 +249,7 @@ export const PRODUCT_MCP_DIRECT_TOOLS: ReadonlySet<string> = new Set([
   ...ATTESTED_PROJECT_WORKSPACE_TOOLS,
   ...ATTESTED_PROJECT_ADMIN_TOOLS,
   ...ATTESTED_SPECIAL_TOOLS,
+  ...ATTESTED_SYSTEM_CONTEXT_TOOLS,
 ]);
 type ReadHandlers = Pick<OrdaxMcpHandlers, "session" | "targets" | "getAction" | "recordUsage" | "usageFingerprintKey">;
 function respond(value: unknown, status = 200): Response {
@@ -599,6 +602,7 @@ export function createCanonicalProductMcpGateway(
         && (ATTESTED_DEVICE_ACTION_TOOLS.has(toolName)
           || ATTESTED_REPOSITORY_CATALOG_TOOLS.has(toolName)
           || ATTESTED_PROJECT_ADMIN_TOOLS.has(toolName)
+          || ATTESTED_SYSTEM_CONTEXT_TOOLS.has(toolName)
           || (ATTESTED_PROJECT_BLENDER_TOOLS.has(toolName) && !routingHint?.explicitProject))
         && routingHint?.explicitNonNullSpace) {
         // The canonical device handler accepts space_id=null only. Reject
@@ -617,6 +621,7 @@ export function createCanonicalProductMcpGateway(
           || ATTESTED_PROJECT_BLENDER_TOOLS.has(toolName) || ATTESTED_PROJECT_BROWSER_TOOLS.has(toolName)
           || ATTESTED_PROJECT_WORKSPACE_TOOLS.has(toolName)
           || ATTESTED_PROJECT_ADMIN_TOOLS.has(toolName)
+          || ATTESTED_SYSTEM_CONTEXT_TOOLS.has(toolName)
           || ATTESTED_SPECIAL_TOOLS.has(toolName))) {
         let trusted: AttestedMcpDevice | null = null;
         let pending = false;
@@ -624,7 +629,8 @@ export function createCanonicalProductMcpGateway(
         let ownerChallengeId: string | null = null;
         const deviceScopedTool = ATTESTED_DEVICE_ACTION_TOOLS.has(toolName)
           || ATTESTED_REPOSITORY_CATALOG_TOOLS.has(toolName)
-          || ATTESTED_PROJECT_ADMIN_TOOLS.has(toolName);
+          || ATTESTED_PROJECT_ADMIN_TOOLS.has(toolName)
+          || ATTESTED_SYSTEM_CONTEXT_TOOLS.has(toolName);
         if (deviceScopedTool) {
           // OAuth connection is the app authorization boundary. The exact
           // device_id is supplied by the MCP tool from ordax_targets and is
@@ -694,6 +700,8 @@ export function createCanonicalProductMcpGateway(
                     ? toolName === "projects_list"
                       ? createAttestedProjectsListHandler(env, trusted, wakeDependencies)
                       : createAttestedRepositoryCatalogHandler(env, trusted, wakeDependencies)
+                    : ATTESTED_SYSTEM_CONTEXT_TOOLS.has(toolName)
+                      ? createSystemContextActionRouter(env, trusted, wakeDependencies)
                     : createAttestedDeviceActionHandler(env, trusted, wakeDependencies),
         };
       }

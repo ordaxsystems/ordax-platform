@@ -39,10 +39,10 @@ const TOOLS = parseToolInventory(MCP_HTTP_SOURCE);
   const DEFINED_NOT_DIRECT: string[] = [];
 
 test("catalog inventory has one canonical name per action (no aliases)", () => {
-  // 113 = 110 base + computer_text_read_batch + computer_system_metrics
+  // 114 = 110 base + computer_text_read_batch + computer_system_metrics
   // (integration front: both dispatch distinct actions, both direct)
-  // + forge_host_restart.
-  assert.equal(TOOLS.size, 113);
+  // + forge_host_restart + ordax_system_context (hub-local composite read).
+  assert.equal(TOOLS.size, 114);
   const byAction = new Map<string, string>();
   for (const [name, action] of TOOLS) {
     if (action === null) continue;
@@ -53,7 +53,7 @@ test("catalog inventory has one canonical name per action (no aliases)", () => {
   // Hub-local tools carry no dispatched action.
   assert.deepEqual(
     [...TOOLS].filter(([, action]) => action === null).map(([name]) => name).sort(),
-    ["ordax_action_list", "ordax_action_status", "ordax_profile", "ordax_session", "ordax_targets"],
+    ["ordax_action_list", "ordax_action_status", "ordax_profile", "ordax_session", "ordax_system_context", "ordax_targets"],
   );
   // Scope variants are distinct capabilities, not duplicate names for one
   // action. computer_* is device-scoped; the bare name is project-scoped.
@@ -78,8 +78,8 @@ test("catalog inventory has one canonical name per action (no aliases)", () => {
 });
 
 test("direct surface is the whole inventory; defined-but-not-exposed set is exact", () => {
-  // 113 = the whole definition inventory since P0 #3 (112) + forge_host_restart.
-  assert.equal(PRODUCT_MCP_DIRECT_TOOLS.size, 113);
+  // 114 = the whole definition inventory since P0 #3 (112) + forge_host_restart + ordax_system_context.
+  assert.equal(PRODUCT_MCP_DIRECT_TOOLS.size, 114);
   for (const name of PRODUCT_MCP_DIRECT_TOOLS) {
     assert.ok(TOOLS.has(name), `direct tool ${name} has no definition in TOOLS`);
   }
@@ -115,7 +115,7 @@ test("scope variants keep their grants: removing either side strands a profile",
   for (const profile of ["device-native-process", "project-native-process",
     "device-native-terminal", "project-native-terminal",
     "project-workspace-read", "project-workspace-write", "project-git",
-    "repository-catalog-read", "project-workspace-admin", "app-intelligence-read"]) {
+    "repository-catalog-read", "system-context", "project-workspace-admin", "app-intelligence-read"]) {
     for (const action of capabilities(profile)) {
       if (NO_DIRECT_TOOL.has(action)) continue;
       const tool = [...TOOLS].find(([, itemAction]) => itemAction === action)?.[0];
