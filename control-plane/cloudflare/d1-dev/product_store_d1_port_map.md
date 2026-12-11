@@ -55,9 +55,9 @@ The final-definition column is the last chronological migration in the checked-i
 | 43 | `ordax_record_product_mcp_usage_v1` | `20261022071118_ordax_product_mcp_usage_meter_v1.sql` | **Ported in this slice** |
 | 44 | `ordax_get_product_mcp_usage_v1` | `20261022201500_product_mcp_usage_self_read_v1.sql` | **Ported in this slice** |
 | 45 | `ordax_prune_product_mcp_usage_v1` | `20261022071118_ordax_product_mcp_usage_meter_v1.sql` | **Ported in this slice** |
-| 46 | `ordax_enroll_product_device_v1` | `20261007212500_product_owner_auth_eligibility_v1.sql` | Pending |
-| 47 | `ordax_identify_product_device_v1` | `20261007154000_product_device_identity_v1.sql` | Pending |
-| 48 | `ordax_authenticate_product_device_v1` | `20261007154000_product_device_identity_v1.sql` | Pending |
+| 46 | `ordax_enroll_product_device_v1` | `20261007212500_product_owner_auth_eligibility_v1.sql` | **Ported in this slice** |
+| 47 | `ordax_identify_product_device_v1` | `20261007154000_product_device_identity_v1.sql` | **Ported in this slice** |
+| 48 | `ordax_authenticate_product_device_v1` | `20261007154000_product_device_identity_v1.sql` | **Ported in this slice** |
 
 ## Dependency groups and chronological hardening
 
@@ -81,7 +81,7 @@ The final-definition column is the last chronological migration in the checked-i
 - Workspace Resource authority (#12–15) is ported through migration `0011_project_workspace_resource_authority.sql` and the DEV-only D1 store/routes; the proposal source is not an applied PostgreSQL migration.
 - Owner grant/device administration (#29–33) is ported through the canonical Owner handler with D1 persistence in `dev/owner_grant_admin_d1_routes.ts`; the signed Owner JWT boundary, strict request schema and registered grant profiles are reused without duplicating authorization.
 - Generic grant-group RPCs (#27–28) are implemented by `replaceRemoteGrantGroupD1` and `revokeRemoteGrantGroupD1` in `dev/product_d1_action_store.ts`. Replacement rechecks Owner eligibility and Device/Space/Project authority, enforces the Project capability ceiling, atomically revokes the prior matching profile and inserts the new capability set. The baseline D1 `client_id NOT NULL` constraint is preserved with an internal reserved sentinel for the canonical nullable identity; accepted client IDs cannot collide with it. No new public route is mounted because the canonical PostgreSQL RPCs were storage boundaries, not public endpoints. Central conversation sessions (#34–36) are implemented by `bindProductCentralConversationD1`, `verifyProductCentralConversationD1` and `revokeProductCentralConversationD1` in `dev/product_d1_central_session_store.ts`, backed by migration `0012_central_conversation_bindings.sql`. Only the SHA-256 of the provider correlation marker is stored, never the marker itself. Bind and verify require the Owner to stay eligible (fail-closed) and a live `product-mcp` read grant for the exact client, device and scope, within 30 minutes; exact replay is idempotent. Revocation is never blocked by the eligibility gate, so the system can always revoke. These are trusted-server operations only: no model-facing route and no public HTTP route is mounted. Product heartbeat, presence and capacity (#37–42): targets are listed by `listCanonicalProductTargetsD1` in `dev/product_d1_action_store.ts` (no DEV route: the canonical wrapper has no caller); the heartbeat is served by `handleDeviceHeartbeat` in `dev/ordax-mcp-d1-dev.mjs` (`POST /v3/device/transport/heartbeat`), mirroring the canonical transport's `heartbeatAuthenticated`. No new migration: presence, the six-minute capacity clock and the manifest digest already live in `0001`/`0002`/`0005`. Behavioural coverage is in `control-plane/tests/product_d1_device_heartbeat.test.mts` (11 tests), the first test to drive the DEV worker's `fetch` against an in-memory D1. D1 adaptations: offline heartbeats preserve `last_seen_at_ms` (PostgreSQL clears it; pinned by `tests/test_cloudflare_d1_development_mcp.py`); a shape-valid Desktop attestation is stored as-is (PostgreSQL nulls attestations older than 60 minutes or more than five minutes in the future; login enforcement still applies the ten-minute `desktopSessionFresh` window); target `connected` requires a public OAuth client and listing does not auto-create the `product.target.read` grant (run `ensureProductMcpTargetDiscoveryD1` first); devices owned by another user appear under an active grant; 200-device limit (`product_target_limit_exceeded`); the unauthenticated `#38` entry point has no DEV route (the DEV ingress is authenticated-only, like the canonical transport).
-- Remaining 3 RPCs are pending: device enrollment and identity.
+- All 48 Product Store RPCs are now ported in this branch.
 
 
 ## Project↔Device binding slice (DEV only)
@@ -150,5 +150,19 @@ Migration `0013_product_mcp_usage_meter.sql` adds `product_mcp_usage_monthly` an
 DEV route: `GET /v3/product/usage`, behind a verified Supabase product JWT. No HTTP route exists for recording or pruning: recording has no live caller in DEV, and pruning runs via `ctx.waitUntil` after a self-read. D1 adaptations: shadow-only meter gate plus a key of at least 32 characters; no `FOR SHARE` lock, so concurrent recorders may read a count one behind the winner; `db.batch()` is the transactional boundary.
 
 Tests: `control-plane/tests/product_d1_mcp_usage.test.mts` (19 tests).
+
+This route is DEV-only. No D1 remote migration or Worker redeploy is implied by the source change.
+
+## Product device enrollment and identity slice (DEV only)
+
+Migration `0014_product_device_identity.sql` folds the canonical device credential table into `product_devices` (`0001` already stores `token_sha256` UNIQUE and `machine_binding_sha256`): it adds the partial UNIQUE index on `machine_binding_sha256` and the enrollment window columns (`enrollment_window_started_at_ms`, `enrollment_count`). There is no `device_public_id` column - `device_id` is the public identifier - and revocation in D1 is the device `state`, with no `revoked_at` per credential
+
+`dev/product_d1_device_identity_store.ts` implements RPCs #46-48: `enrollProductDeviceD1`, `identifyProductDeviceD1` and `authenticateProductDeviceD1`. Enrollment keeps the old eligibility gate fail-closed, validates exactly like the canonical function, replays by machine binding with a one-hour window and a limit of 10 enrollments, and adopts a device whose owner is NULL (the canonical replay does not reject  a NULL owner, and the D1 CHECK requires an owner for any state other than `pending_owner`).
+
+DEV route: `POST /v3/device/setup`, behind a verified Supabase product JWT for enrollment; identify uses the device token header. `product_owner_auth_ineligible` maps to 403 (a deliberate adaptation the canonical handler has no mapping for it).
+
+D1 adaptations: no advisory lock and no `FOR UPDATE`, so the 10-per-hour limit is exact only for sequential enrollments; `device_credential_missin stays in the result type for contract compatibility but cannot occur in the D1 layout, where the credential lives on the device row.
+
+Tests: `control-plane/tests/product_d1_device_identity.test.mts` (23 tests), including the post-CI fixes - the enrll auth failure now returns `error(auth.status, auth.error)` (the previous `auth.response` did not exist and fell through to 404), the `insertDevice` helper seeds the device owner, and the unknown-token worker test sends a well-formed 32-character token (the previous 31-character token was rejected as `device_auth_required` before lookup).
 
 This route is DEV-only. No D1 remote migration or Worker redeploy is implied by the source change.
