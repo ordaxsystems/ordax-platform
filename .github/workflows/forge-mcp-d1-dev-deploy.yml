@@ -1,7 +1,5 @@
 name: Deploy Forge MCP D1 Development
 
-name: Deploy OrdaX MCP D1 Development
-
 on:
   push:
     branches: [main]

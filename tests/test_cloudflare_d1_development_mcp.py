@@ -34,6 +34,9 @@ class CloudflareD1DevelopmentMcpContractTests(unittest.TestCase):
     def test_d1_development_deploy_workflow_cannot_target_production(self) -> None:
         workflow = DEPLOY_WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("forge-mcp-d1-dev", workflow)
+        self.assertTrue(workflow.startswith("name: Deploy Forge MCP D1 Development"))
+        self.assertEqual(sum(line.startswith("name:") for line in workflow.splitlines()), 1)
+        self.assertNotIn("OrdaX MCP", workflow)
         self.assertNotIn("ordax-mcp", workflow)
         self.assertIn("wrangler.d1-dev.toml", workflow)
         self.assertIn("cloudflare-v3", workflow)
