@@ -119,12 +119,12 @@ class CanonicalMcpCandidateSuiteTests(unittest.TestCase):
         path = ROOT / ".github/workflows/ordax-mcp-canonical.yml"
         self.assertIn('"scripts/cloudflare/assert_canonical_mcp_bundle.py"', path.read_text("utf-8"))
 
-    def test_validation_release_auto_maintains_existing_worker_and_stays_fail_closed(self):
+    def test_validation_release_requires_full_gate_and_has_no_maintenance_bypass(self):
         source = WORKFLOWS[0].read_text("utf-8")
         self.assertNotIn("inputs.publish_production == true", source)
         self.assertIn("needs.validate-candidate.outputs.production_ready == 'true'", source)
-        self.assertIn("needs.validate-candidate.outputs.maintenance_ready == 'true'", source)
-        self.assertIn("--maintenance-upgrade", source)
+        self.assertNotIn("maintenance_ready", source)
+        self.assertNotIn("--maintenance-upgrade", source)
         self.assertIn("environment: cloudflare-v3", source)
         self.assertIn("deploy --dry-run --config wrangler.mcp.toml", source)
 
