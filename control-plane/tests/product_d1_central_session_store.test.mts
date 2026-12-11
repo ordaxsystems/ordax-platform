@@ -268,3 +268,10 @@ test("central conversation binding requires the exact Project read grant for Pro
     f.database.close();
   }
 });
+
+test("central attestation writes stay unmounted from the shared public D1 Worker", () => {
+  const worker = fs.readFileSync(
+    path.resolve(HERE, "../cloudflare/dev/ordax-mcp-d1-dev.mjs"), "utf8",
+  );
+  assert.doesNotMatch(worker, /product_d1_central_session_store|central-session-binding/);
+});

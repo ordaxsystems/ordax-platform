@@ -78,7 +78,7 @@ async function centralReadGrantEligibleD1(
         "AND d.state='active' AND (gg.valid_until_ms IS NULL OR gg.valid_until_ms>?) " +
         "AND gc.access_mode='read' " +
         "AND ((? IS NULL AND ? IS NULL AND gg.scope_kind='device' " +
-        "AND gc.capability IN ('computer.active_window','computer.processes','computer.screen_info','computer.windows')) " +
+        "AND gc.capability IN ('computer.access_status','computer.active_window','computer.processes','computer.screen_info','computer.windows')) " +
         "OR (? IS NOT NULL AND ? IS NOT NULL AND gg.scope_kind='project' " +
         "AND gc.capability IN ('project.text_read','workspace.directory_list','workspace.file_stat','workspace.text_read'))) " +
         "LIMIT 1",
