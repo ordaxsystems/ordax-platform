@@ -303,7 +303,7 @@ test("Owner grant request never turns missing or blank scope/expiry into global 
       calls.push(input);
       return { ok: true };
     } };
-    const post = async (body: Record<string, unknown>) => handleProductOwnerGrantAdmin(
+    const post = async (body: Record<string, unknown>, allowSpaceScopedGrants = false) => handleProductOwnerGrantAdmin(
       new Request("https://mcp.ordax.com.br/v3/owner/remote-grant-groups", {
         method: "POST",
         headers: {
@@ -312,7 +312,7 @@ test("Owner grant request never turns missing or blank scope/expiry into global 
         },
         body: JSON.stringify(body),
       }),
-      env, deps,
+      env, { ...deps, allowSpaceScopedGrants },
     );
 
     // The old parser silently converted *all* three missing/blank values to
@@ -357,7 +357,7 @@ test("Owner grant request never turns missing or blank scope/expiry into global 
     const scopedObserve = await post({
       client_id: client, device_id: device, profile_key: OBSERVE_COMPUTER_CONTROL_MODE,
       space_id: space, project_id: null, valid_until: validExpiry,
-    });
+    }, true);
     assert.equal(scopedObserve.status, 200);
     assert.equal(calls.length, 3);
     assert.equal(calls[2].spaceId, space);
@@ -371,5 +371,13 @@ test("Owner grant request never turns missing or blank scope/expiry into global 
     assert.equal(broadSpaceGrant.status, 400);
     assert.deepEqual(await broadSpaceGrant.json(), { ok: false, error: "owner_grant_scope_invalid" });
     assert.equal(calls.length, 3);
+
+    const postgresSpaceGrant = await post({
+      client_id: client, device_id: device, profile_key: OBSERVE_COMPUTER_CONTROL_MODE,
+      space_id: space, project_id: null, valid_until: validExpiry,
+    });
+    assert.equal(postgresSpaceGrant.status, 400);
+    assert.deepEqual(await postgresSpaceGrant.json(), { ok: false, error: "owner_grant_scope_invalid" });
+    assert.equal(calls.length, 3, "PostgreSQL production adapter must remain fail-closed until its own migration");
   });
 });
