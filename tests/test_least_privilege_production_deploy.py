@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class LeastPrivilegeProductionDeployTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.workflow = (ROOT / ".github/workflows/ordax-mcp-validation-deploy.yml").read_text(encoding="utf-8")
+        cls.workflow = (ROOT / ".github/workflows/forge-mcp-production.yml").read_text(encoding="utf-8")
         cls.deploy = cls.workflow.split("  deploy-production:", 1)[1]
         cls.wrangler = tomllib.loads(
             (ROOT / "control-plane/cloudflare/wrangler.mcp.toml").read_text(encoding="utf-8")
@@ -24,7 +24,7 @@ class LeastPrivilegeProductionDeployTests(unittest.TestCase):
         self.assertIn("CLOUDFLARE_API_TOKEN", self.workflow)
         self.assertNotIn("ORDAX_OPERATOR_TOKEN", self.workflow)
         self.assertNotIn("verify_cloudflare_v3.py", self.workflow)
-        self.assertIn("Verify public attested interactive health and readiness", self.workflow)
+        self.assertIn("Verify public Forge MCP health and readiness", self.workflow)
         self.assertFalse((ROOT / ".github/workflows/cloudflare-v3-deploy.yml").exists())
 
     def test_routine_deploy_does_not_provision_bound_infrastructure(self) -> None:
@@ -74,7 +74,7 @@ class LeastPrivilegeProductionDeployTests(unittest.TestCase):
         for name in ("deploy-v3.sh", "deploy-production-v3.sh", "bootstrap-worker-v3.sh"):
             self.assertFalse((ROOT / "scripts/cloudflare" / name).exists())
             self.assertNotIn(name, self.workflow)
-        self.assertIn("Deploy canonical production MCP", self.deploy)
+        self.assertIn("Deploy canonical Forge MCP", self.deploy)
 
 
 if __name__ == "__main__":

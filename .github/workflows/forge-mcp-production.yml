@@ -1,4 +1,4 @@
-name: Validate and Maintain OrdaX MCP Production
+name: Validate and Deploy Forge MCP Production
 
 on:
   workflow_dispatch:
@@ -35,7 +35,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ordax-mcp-interactive-validation
+  group: forge-mcp-production-validation
   cancel-in-progress: false
 
 jobs:
@@ -45,7 +45,6 @@ jobs:
     timeout-minutes: 15
     outputs:
       production_ready: ${{ steps.release_gate.outputs.production_ready }}
-      maintenance_ready: ${{ steps.release_gate.outputs.maintenance_ready }}
     steps:
       - name: Checkout exact main source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -69,22 +68,9 @@ jobs:
           set -e
           if [[ "$code" -eq 0 ]]; then
             echo 'production_ready=true' >> "$GITHUB_OUTPUT"
-            echo 'maintenance_ready=false' >> "$GITHUB_OUTPUT"
           elif [[ "$code" -eq 3 ]]; then
             echo 'production_ready=false' >> "$GITHUB_OUTPUT"
             python scripts/cloudflare/check_mcp_release.py --validation-candidate
-            set +e
-            python scripts/cloudflare/check_mcp_release.py --maintenance-upgrade
-            maintenance_code=$?
-            set -e
-            if [[ "$maintenance_code" -eq 0 ]]; then
-              echo 'maintenance_ready=true' >> "$GITHUB_OUTPUT"
-            elif [[ "$maintenance_code" -eq 3 ]]; then
-              echo 'maintenance_ready=false' >> "$GITHUB_OUTPUT"
-            else
-              echo "::error::Unexpected maintenance upgrade guard exit: $maintenance_code"
-              exit "$maintenance_code"
-            fi
           else
             echo "::error::Unexpected production release guard exit: $code"
             exit "$code"
@@ -105,9 +91,7 @@ jobs:
 
   deploy-production:
     needs: validate-candidate
-    if: >-
-      ${{ needs.validate-candidate.outputs.production_ready == 'true' ||
-          needs.validate-candidate.outputs.maintenance_ready == 'true' }}
+    if: ${{ needs.validate-candidate.outputs.production_ready == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: cloudflare-v3
@@ -125,12 +109,7 @@ jobs:
 
       - name: Revalidate exact release mode directly before publication
         shell: bash
-        run: |
-          if [[ "${{ needs.validate-candidate.outputs.production_ready }}" == "true" ]]; then
-            python scripts/cloudflare/check_mcp_release.py
-          else
-            python scripts/cloudflare/check_mcp_release.py --maintenance-upgrade
-          fi
+        run: python scripts/cloudflare/check_mcp_release.py
 
       - name: Install pinned canonical PostgreSQL driver
         run: npm install --prefix control-plane/cloudflare --ignore-scripts --no-audit --no-fund --package-lock=false
@@ -144,13 +123,13 @@ jobs:
             exit 1
           fi
 
-      - name: Deploy canonical production MCP
+      - name: Deploy canonical Forge MCP
         working-directory: control-plane/cloudflare
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: npx --yes wrangler@4.141.0 deploy --config wrangler.mcp.toml
 
-      - name: Verify public attested interactive health and readiness
+      - name: Verify public Forge MCP health and readiness
         shell: bash
         run: |
           python - <<'PY'
@@ -189,15 +168,15 @@ jobs:
           assert ready.get('postgres_ready') is True, ready
           assert ready.get('supports_attested_remote_reads') is True, ready
           assert ready.get('supports_remote_actions') is True, ready
-          print('ORDAX_MCP_PUBLIC_ATTESTED_INTERACTIVE_SMOKE=PASS')
+          print('FORGE_MCP_PUBLIC_ATTESTED_INTERACTIVE_SMOKE=PASS')
           PY
 
-      - name: Verify workers.dev is trusted Product ingress and never a second MCP endpoint
+      - name: Verify workers.dev is trusted Forge MCP ingress and never a second MCP endpoint
         shell: bash
         run: |
           set -euo pipefail
           base='https://ordax-mcp.ordaxsystems.workers.dev'
-          ua='OrdaX-Device-Agent/validation-smoke'
+          ua='Forge-MCP-Device-Agent/validation-smoke'
           tmp="$(mktemp -d)"
           trap 'rm -rf "$tmp"' EXIT
 
@@ -239,4 +218,4 @@ jobs:
           status="$(request_status owner_grants POST /v3/owner/remote-grant-groups '{}')"
           require_status owner_grants "$status" '400 401 403'
 
-          echo 'ORDAX_MCP_TRUSTED_CLIENT_INGRESS_LIVE=PASS'
+          echo 'FORGE_MCP_TRUSTED_CLIENT_INGRESS_LIVE=PASS'
